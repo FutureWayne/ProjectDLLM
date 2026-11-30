@@ -32,6 +32,7 @@ namespace ArenaGameplayTags
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(DamageType_Grenade_AOE, "DamageType.Grenade.AOE", "Damage Tag for Grenade AOE damage.");
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(DamageType_Grenade_DirectHit, "DamageType.Grenade.DirectHit", "Damage Tag for Grenade Direct Hit damage.");
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(DamageType_Grenade_Effect, "DamageType.Grenade.Effect", "Damage Tag for Grenade Effect damage.");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(DamageType_Persistent, "DamageType.Persistent", "Damage repeatedly applied while the target stays in a lingering hazard. Damage feedback is non-directional.");
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(SetByCaller_IncendiaryDamage, "SetByCaller.Incendiary.Damage", "Per-period damage supplied to the Blueprint incendiary GE.");
 
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Ability_Grenade_Duration_Message, "Ability.Grenade.Duration.Message", "Tag for grenade ability duration message.");
