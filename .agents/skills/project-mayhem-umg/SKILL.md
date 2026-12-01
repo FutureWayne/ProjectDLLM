@@ -8,14 +8,15 @@ description: 在 Project Mayhem / Arena 中按 MVC 职责划分制作和审查 U
 ## 开始前
 
 1. 从实际入口找到最接近的既有界面，确认 WBP、父类、创建或激活方式、数据来源、输入路由和刷新时机。检查 HUD/UI Layer、CommonUI 或 GameplayCue 等实际路径。优先复用已接入的控件、样式、材质与数据接口，沿用同目录资产命名。
-2. 根据任务选择下表的实现，结合对应维护文档确认要复用的部分。涉及 C++ 新增、修改或审查时，先完整阅读 [编码规范](../../Docs/CodingStandards.md)。
-3. 涉及配色、材质或状态表现时，先读 [UI 配色参考](references/ui-color-palette.md)，按语义选择颜色。API、蓝图节点与现有接入路径见 [UI 共享阵营调色板](../../Docs/UIColors.md)。
+2. 根据任务选择下表的实现，结合对应维护文档确认要复用的部分。涉及 C++ 新增、修改或审查时，先完整阅读 [编码规范](../../../Docs/CodingStandards.md)。
+3. 涉及配色、材质或状态表现时，先读 [UI 配色参考](references/ui-color-palette.md)，按语义选择颜色。API、蓝图节点与现有接入路径见 [UI 共享阵营调色板](../../../Docs/UIColors.md)。
 
 | 任务 | 参考现有实现 |
 | --- | --- |
-| HUD 数据与动画分离 | [血条](../../Docs/HealthBar.md) 的 `/Game/UI/Hud/HealthBar/W_Healthbar`。原生父类订阅 GAS 生命值并发出初始快照和变化事件，WBP 负责数字插值、材质和伤害/治疗动画。 |
-| 分数、倒计时与状态事件 | [顶部比分栏](../../Docs/TopBar.md) 的 `/Game/UI/Hud/TopBar/WBP_ArenaTopBar`。参考目标比例和时钟状态事件，以及 WBP 里的进度插值和动画。 |
-| 列表项复用与监听清理 | [计分板](../../Docs/ScoreboardListenerLifecycle.md) 的 `/Game/UI/Scoreboard/PlayerRow/W_SB_PlayerStat`。参考重复赋值、重建和世界切换时的监听生命周期。 |
+| 菜单、按钮、页签与弹窗视觉 | [菜单与基础 UI 元素统一视觉设计稿](../../../Docs/MenuUIDesignSpec.md)（含 [交互预览](../../../Docs/Art/MenuUIDesign/InteractivePreview.html)）。定义了 Tron: Legacy 全息光玻璃按钮全状态、光轨导航刃、瞄准括号焦点框、主菜单/房间浏览/双阵营大厅/暂停与弹窗设计，以及共享 SDF 材质与 UMG 资产映射。 |
+| HUD 数据与动画分离 | [血条](../../../Docs/HealthBar.md) 的 `/Game/UI/Hud/HealthBar/W_Healthbar`。原生父类订阅 GAS 生命值并发出初始快照和变化事件，WBP 负责数字插值、材质和伤害/治疗动画。 |
+| 分数、倒计时与状态事件 | [顶部比分栏](../../../Docs/TopBar.md) 的 `/Game/UI/Hud/TopBar/WBP_ArenaTopBar`。参考目标比例和时钟状态事件，以及 WBP 里的进度插值和动画。 |
+| 列表项复用与监听清理 | [计分板](../../../Docs/ScoreboardListenerLifecycle.md) 的 `/Game/UI/Scoreboard/PlayerRow/W_SB_PlayerStat`。参考重复赋值、重建和世界切换时的监听生命周期。 |
 
 ## MVC 职责划分
 

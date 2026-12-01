@@ -7,12 +7,12 @@
 | 规范 | 文件 | 何时必须阅读 |
 | --- | --- | --- |
 | 代码规范 | `Docs/CodingStandards.md` | 新增、修改或审查任何 C++ 源码、`.Build.cs` / `.Target.cs`、插件源码、自动化测试之前 |
-| UMG 制作与配色 | [project-mayhem-umg](Skills/project-mayhem-umg/SKILL.md) | 设计、新增、修改或审查 UMG、Widget Blueprint（WBP）、HUD、菜单、UI 材质，以及为这些界面接入业务数据、交互、状态、配色或动画之前 |
+| UMG 制作与配色 | [project-mayhem-umg](.agents/skills/project-mayhem-umg/SKILL.md) | 设计、新增、修改或审查 UMG、Widget Blueprint（WBP）、HUD、菜单、UI 材质，以及为这些界面接入业务数据、交互、状态、配色或动画之前 |
 | 功能设计与维护说明 | `Docs/*.md` | 修改对应功能（如 `GroundAreaEffects`、`HealthBar`、`RoundRestartNetworking` 等）之前 |
 | 插件补丁说明 | `Plugins/OnlineSubsystemSteam/README.md`、`Plugins/SteamSockets/README.md`、`Plugins/CommonUser/Tests/README.md` | 修改或升级对应插件之前 |
 
 - 涉及代码修改时，先完整阅读 `Docs/CodingStandards.md` 再动手，不凭印象套用通用 UE 风格。
-- 命中 UMG 适用范围时，先读取 `Skills/project-mayhem-umg/SKILL.md` 并按其流程执行，包括只修改蓝图或材质的任务。
+- 命中 UMG 适用范围时，先读取 `.agents/skills/project-mayhem-umg/SKILL.md` 并按其流程执行，包括只修改蓝图或材质的任务。
 
 ## 2. 工作方式
 

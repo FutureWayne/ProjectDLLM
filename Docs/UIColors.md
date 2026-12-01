@@ -1,6 +1,6 @@
 # UI 共享阵营调色板
 
-基础色值集中在 `/Game/UI/Foundation/Colors/DA_ArenaUIColorPalette`。修改颜色时同步更新 [UI 配色参考](../Skills/project-mayhem-umg/references/ui-color-palette.md) 和 [项目色卡](Art/FactionColorPalette.png)。
+基础色值集中在 `/Game/UI/Foundation/Colors/DA_ArenaUIColorPalette`。修改颜色时同步更新 [UI 配色参考](../.agents/skills/project-mayhem-umg/references/ui-color-palette.md) 和 [项目色卡](Art/FactionColorPalette.png)。
 
 ## 类型与接口
 
