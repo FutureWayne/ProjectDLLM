@@ -19,10 +19,10 @@
 
 #define LOCTEXT_NAMESPACE "ArenaMainMenuWidget"
 
-UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_UI_LAYER_MENU, "UI.Layer.Menu");
-
 namespace ArenaMainMenuWidget
 {
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_UI_LAYER_MENU, "UI.Layer.Menu");
+
 	FText GetServiceDisplayName(const UCommonUserSubsystem* UserSubsystem)
 	{
 #if COMMONUSER_OSSV1
@@ -487,7 +487,7 @@ void UArenaMainMenuWidget::PushScreen(const TSoftClassPtr<UCommonActivatableWidg
 	FGameplayTag LayerTag = MenuLayerTag;
 	if (!LayerTag.IsValid())
 	{
-		LayerTag = TAG_UI_LAYER_MENU;
+		LayerTag = ArenaMainMenuWidget::TAG_UI_LAYER_MENU;
 	}
 
 	UCommonUIExtensions::PushContentToLayer_ForPlayer(LocalPlayer, LayerTag, LoadedClass);

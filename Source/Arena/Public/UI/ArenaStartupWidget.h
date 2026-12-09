@@ -7,6 +7,7 @@
 #include "UI/ArenaActivatableWidget.h"
 #include "ArenaStartupWidget.generated.h"
 
+class IInputProcessor;
 class UArenaMenuNavButton;
 class UCommonUserInfo;
 class UWidget;
@@ -121,11 +122,18 @@ private:
 
 	void BindUserSubsystem();
 	void UnbindUserSubsystem();
+	void RegisterAnyInputProcessor();
+	void UnregisterAnyInputProcessor();
+
+	bool HandlePreprocessedKeyDown(const FKeyEvent& InKeyEvent);
+	bool HandlePreprocessedMouseButtonDown(const FPointerEvent& InMouseEvent);
 
 	bool StartOnlineLogin();
 	void SetState(EArenaStartupState NewState, bool bIsInitialSnapshot);
 	FArenaStartupStatusSnapshot BuildSnapshot(EArenaStartupState State, const FText& FailureDetail) const;
 	void PushMainMenu();
+
+	friend class FArenaStartupAnyInputProcessor;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Arena|Menu")
 	TSoftClassPtr<UCommonActivatableWidget> MainMenuWidgetClass;
@@ -149,4 +157,6 @@ private:
 	bool bHasTransitionedToMainMenu = false;
 
 	bool bBoundToUserSubsystem = false;
+
+	TSharedPtr<IInputProcessor> AnyInputProcessor;
 };

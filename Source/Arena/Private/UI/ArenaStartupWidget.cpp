@@ -8,18 +8,21 @@
 #include "Components/Widget.h"
 #include "Engine/GameInstance.h"
 #include "Engine/LocalPlayer.h"
+#include "Framework/Application/IInputProcessor.h"
+#include "Framework/Application/SlateApplication.h"
 #include "InputCoreTypes.h"
 #include "Input/Events.h"
 #include "Misc/App.h"
 #include "NativeGameplayTags.h"
 #include "UI/ArenaMenuNavButton.h"
+#include "Widgets/SWindow.h"
 
 #define LOCTEXT_NAMESPACE "ArenaStartupWidget"
 
-UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_UI_LAYER_MENU, "UI.Layer.Menu");
-
 namespace ArenaStartupWidget
 {
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_UI_LAYER_MENU, "UI.Layer.Menu");
+
 	FText GetBuildInfoText()
 	{
 		return FText::Format(LOCTEXT("BuildInfoFormat", "{0} ({1})"),
@@ -51,10 +54,47 @@ namespace ArenaStartupWidget
 	}
 }
 
+class FArenaStartupAnyInputProcessor final : public IInputProcessor
+{
+public:
+	explicit FArenaStartupAnyInputProcessor(UArenaStartupWidget* InOwner)
+		: Owner(InOwner)
+	{
+	}
+
+	virtual void Tick(const float DeltaTime, FSlateApplication& SlateApp, TSharedRef<ICursor> Cursor) override
+	{
+	}
+
+	virtual bool HandleKeyDownEvent(FSlateApplication& SlateApp, const FKeyEvent& InKeyEvent) override
+	{
+		if (UArenaStartupWidget* StartupWidget = Owner.Get())
+		{
+			return StartupWidget->HandlePreprocessedKeyDown(InKeyEvent);
+		}
+
+		return false;
+	}
+
+	virtual bool HandleMouseButtonDownEvent(FSlateApplication& SlateApp, const FPointerEvent& MouseEvent) override
+	{
+		if (UArenaStartupWidget* StartupWidget = Owner.Get())
+		{
+			return StartupWidget->HandlePreprocessedMouseButtonDown(MouseEvent);
+		}
+
+		return false;
+	}
+
+private:
+	TWeakObjectPtr<UArenaStartupWidget> Owner;
+};
+
 UArenaStartupWidget::UArenaStartupWidget(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
 {
 	InputConfig = EArenaWidgetInputMode::Menu;
+	bSupportsActivationFocus = true;
 }
 
 void UArenaStartupWidget::NativeOnInitialized()
@@ -62,6 +102,7 @@ void UArenaStartupWidget::NativeOnInitialized()
 	Super::NativeOnInitialized();
 
 	SetIsFocusable(true);
+	SetVisibility(ESlateVisibility::Visible);
 
 	if (RetryLoginButton)
 	{
@@ -76,6 +117,7 @@ void UArenaStartupWidget::NativeOnInitialized()
 
 void UArenaStartupWidget::NativeDestruct()
 {
+	UnregisterAnyInputProcessor();
 	UnbindUserSubsystem();
 
 	Super::NativeDestruct();
@@ -85,16 +127,22 @@ void UArenaStartupWidget::NativeOnActivated()
 {
 	Super::NativeOnActivated();
 
+	// Ensure the full-screen welcome surface is hit-testable even when the Blueprint CDO defaults to SelfHitTestInvisible.
+	SetVisibility(ESlateVisibility::Visible);
+
 	bHasTransitionedToMainMenu = false;
 	bPendingLoginRequest = false;
 	LastFailureDetail = FText::GetEmpty();
 
 	BindUserSubsystem();
 	SetState(EArenaStartupState::WaitingForInput, true);
+	RegisterAnyInputProcessor();
+	SetFocus();
 }
 
 void UArenaStartupWidget::NativeOnDeactivated()
 {
+	UnregisterAnyInputProcessor();
 	UnbindUserSubsystem();
 	bPendingLoginRequest = false;
 
@@ -250,6 +298,96 @@ void UArenaStartupWidget::UnbindUserSubsystem()
 	}
 }
 
+void UArenaStartupWidget::RegisterAnyInputProcessor()
+{
+	UnregisterAnyInputProcessor();
+
+	if (!FSlateApplication::IsInitialized() || IsDesignTime())
+	{
+		return;
+	}
+
+	AnyInputProcessor = MakeShared<FArenaStartupAnyInputProcessor>(this);
+	FSlateApplication::Get().RegisterInputPreProcessor(AnyInputProcessor);
+}
+
+void UArenaStartupWidget::UnregisterAnyInputProcessor()
+{
+	if (!AnyInputProcessor.IsValid())
+	{
+		return;
+	}
+
+	if (FSlateApplication::IsInitialized())
+	{
+		FSlateApplication::Get().UnregisterInputPreProcessor(AnyInputProcessor);
+	}
+
+	AnyInputProcessor.Reset();
+}
+
+bool UArenaStartupWidget::HandlePreprocessedKeyDown(const FKeyEvent& InKeyEvent)
+{
+	if (!IsActivated() || CurrentSnapshot.State != EArenaStartupState::WaitingForInput || !IsVisible())
+	{
+		return false;
+	}
+
+	if (InKeyEvent.IsRepeat() || InKeyEvent.GetKey().IsModifierKey())
+	{
+		return false;
+	}
+
+	const TSharedPtr<SWidget> CachedWidget = GetCachedWidget();
+	if (!CachedWidget.IsValid() || !FSlateApplication::IsInitialized())
+	{
+		return false;
+	}
+
+	FSlateApplication& SlateApp = FSlateApplication::Get();
+	const TSharedPtr<SWindow> WidgetWindow = SlateApp.FindWidgetWindow(CachedWidget.ToSharedRef());
+	if (!WidgetWindow.IsValid() || WidgetWindow != SlateApp.GetActiveTopLevelWindow())
+	{
+		return false;
+	}
+
+	RequestStartGame();
+	return true;
+}
+
+bool UArenaStartupWidget::HandlePreprocessedMouseButtonDown(const FPointerEvent& InMouseEvent)
+{
+	if (!IsActivated() || CurrentSnapshot.State != EArenaStartupState::WaitingForInput || !IsVisible())
+	{
+		return false;
+	}
+
+	const TSharedPtr<SWidget> CachedWidget = GetCachedWidget();
+	if (!CachedWidget.IsValid() || !FSlateApplication::IsInitialized())
+	{
+		return false;
+	}
+
+	const FGeometry& CachedGeometry = GetCachedGeometry();
+	if (CachedGeometry.GetLocalSize().IsNearlyZero() || !CachedGeometry.IsUnderLocation(InMouseEvent.GetScreenSpacePosition()))
+	{
+		return false;
+	}
+
+	FSlateApplication& SlateApp = FSlateApplication::Get();
+	const TSharedPtr<SWindow> WidgetWindow = SlateApp.FindWidgetWindow(CachedWidget.ToSharedRef());
+	const FWidgetPath WidgetsUnderMouse = SlateApp.LocateWindowUnderMouse(
+		InMouseEvent.GetScreenSpacePosition(),
+		SlateApp.GetInteractiveTopLevelWindows());
+	if (!WidgetWindow.IsValid() || !WidgetsUnderMouse.IsValid() || WidgetsUnderMouse.GetWindow() != WidgetWindow)
+	{
+		return false;
+	}
+
+	RequestStartGame();
+	return true;
+}
+
 bool UArenaStartupWidget::StartOnlineLogin()
 {
 	const UGameInstance* GameInstance = GetGameInstance();
@@ -396,7 +534,7 @@ void UArenaStartupWidget::PushMainMenu()
 	FGameplayTag LayerTag = MenuLayerTag;
 	if (!LayerTag.IsValid())
 	{
-		LayerTag = TAG_UI_LAYER_MENU;
+		LayerTag = ArenaStartupWidget::TAG_UI_LAYER_MENU;
 	}
 
 	UCommonUIExtensions::PushContentToLayer_ForPlayer(LocalPlayer, LayerTag, MainMenuClass);
