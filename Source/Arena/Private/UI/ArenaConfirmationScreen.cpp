@@ -14,6 +14,7 @@
 #include "Components/DynamicEntryBox.h"
 #include "ICommonInputModule.h"
 #include "UI/ArenaButtonBase.h"
+#include "UI/ArenaMenuNavButton.h"
 
 void UArenaConfirmationScreen::SetupDialog(UCommonGameDialogDescriptor* Descriptor,
 	FCommonMessagingResultDelegate ResultCallback)
@@ -26,6 +27,12 @@ void UArenaConfirmationScreen::SetupDialog(UCommonGameDialogDescriptor* Descript
 	EntryBox_Buttons->Reset<UArenaButtonBase>([](UArenaButtonBase& Button)
 	{
 		Button.OnClicked().Clear();
+	});
+	DefaultFocusButton.Reset();
+
+	const bool bHasDeclineAction = Descriptor->ButtonActions.ContainsByPredicate([](const FConfirmationDialogAction& Action)
+	{
+		return Action.Result == ECommonMessagingResult::Declined;
 	});
 
 	for (const FConfirmationDialogAction& Action : Descriptor->ButtonActions)
@@ -49,9 +56,29 @@ void UArenaConfirmationScreen::SetupDialog(UCommonGameDialogDescriptor* Descript
 		}
 
 		UArenaButtonBase* Button = EntryBox_Buttons->CreateEntry<UArenaButtonBase>();
-		Button->SetTriggeringInputAction(ActionRow);
+		if (const ULocalPlayer* LocalPlayer = GetOwningLocalPlayer())
+		{
+			if (LocalPlayer->ViewportClient)
+			{
+				Button->SetTriggeringInputAction(ActionRow);
+			}
+		}
 		Button->OnClicked().AddUObject(this, &ThisClass::CloseConfirmationWindow, Action.Result);
-		Button->SetButtonText(Action.OptionalDisplayText);
+
+		if (UArenaMenuNavButton* NavButton = Cast<UArenaMenuNavButton>(Button))
+		{
+			const bool bIsDestructiveConfirm = bHasDeclineAction && (Action.Result == ECommonMessagingResult::Confirmed);
+			NavButton->SetNavMetadata(FText::GetEmpty(), Action.OptionalDisplayText, FText::GetEmpty(), bIsDestructiveConfirm);
+		}
+		else
+		{
+			Button->SetButtonText(Action.OptionalDisplayText);
+		}
+
+		if (Action.Result == ECommonMessagingResult::Declined || !DefaultFocusButton.IsValid())
+		{
+			DefaultFocusButton = Button;
+		}
 	}
 	
 	OnResultCallback = ResultCallback;
@@ -67,6 +94,16 @@ void UArenaConfirmationScreen::NativeOnInitialized()
 	Super::NativeOnInitialized();
 	
 	Border_TapToCloseZone->OnMouseButtonDownEvent.BindDynamic(this, &UArenaConfirmationScreen::HandleTapToCloseZoneMouseButtonDown);
+}
+
+UWidget* UArenaConfirmationScreen::NativeGetDesiredFocusTarget() const
+{
+	if (UWidget* FocusTarget = DefaultFocusButton.Get())
+	{
+		return FocusTarget;
+	}
+
+	return Super::NativeGetDesiredFocusTarget();
 }
 
 void UArenaConfirmationScreen::CloseConfirmationWindow(ECommonMessagingResult Result)

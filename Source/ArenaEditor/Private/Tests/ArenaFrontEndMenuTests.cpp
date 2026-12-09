@@ -3,9 +3,20 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "AssetCompilingManager.h"
+#include "Blueprint/WidgetTree.h"
+#include "CommonActionWidget.h"
+#include "CommonButtonBase.h"
 #include "CommonSessionSubsystem.h"
 #include "CommonUserSubsystem.h"
+#include "Components/Border.h"
+#include "Components/DynamicEntryBox.h"
+#include "Components/HorizontalBox.h"
+#include "Components/HorizontalBoxSlot.h"
 #include "Components/Image.h"
+#include "Components/Overlay.h"
+#include "Components/OverlaySlot.h"
+#include "Components/RetainerBox.h"
+#include "Components/TextBlock.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/LocalPlayer.h"
@@ -13,7 +24,10 @@
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "ImageUtils.h"
+#include "Layout/ArrangedChildren.h"
+#include "Layout/WidgetPath.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "Messaging/CommonGameDialog.h"
 #include "Misc/App.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/FileHelper.h"
@@ -23,6 +37,7 @@
 #include "Serialization/BufferArchive.h"
 #include "ShaderCompiler.h"
 #include "Slate/WidgetRenderer.h"
+#include "UI/ArenaConfirmationScreen.h"
 #include "UI/ArenaMainMenuWidget.h"
 #include "UI/ArenaMenuNavButton.h"
 #include "UI/ArenaStartupWidget.h"
@@ -89,7 +104,7 @@ namespace ArenaFrontEndMenuTests
 			&& FMath::IsNearlyEqual(Actual.B, Expected.B, 0.01f);
 	}
 
-	void CapturePreviewIfRendering(UUserWidget* Widget, const FString& FileName)
+	void CapturePreviewIfRendering(UUserWidget* Widget, const FString& FileName, float WarmupDeltaSeconds = 0.0f)
 	{
 		if (!FApp::CanEverRender() || !Widget)
 		{
@@ -104,8 +119,13 @@ namespace ArenaFrontEndMenuTests
 
 		TSharedRef<SWidget> SlateWidget = Widget->TakeWidget();
 		FWidgetRenderer Renderer(false, true);
+		const FGeometry RootGeometry = FGeometry::MakeRoot(FVector2D(1920.0f, 1080.0f), FSlateLayoutTransform());
 		for (int32 Warmup = 0; Warmup < 3; ++Warmup)
 		{
+			if (WarmupDeltaSeconds > 0.0f)
+			{
+				SlateWidget->Tick(RootGeometry, static_cast<double>(Warmup + 1) * WarmupDeltaSeconds, WarmupDeltaSeconds);
+			}
 			Renderer.DrawWidget(SlateWidget, FVector2D(1920.0f, 1080.0f));
 			FlushRenderingCommands();
 			FAssetCompilingManager::Get().FinishAllCompilation();
@@ -164,6 +184,9 @@ bool FArenaFrontEndStartupLifecycleTest::RunTest(const FString& Parameters)
 
 	TSharedRef<SWidget> StartupSlate = StartupWidget->TakeWidget();
 	StartupWidget->ActivateWidget();
+	TestEqual(TEXT("Activated startup screen is hit-testable Visible for click-to-start"),
+		StartupWidget->GetVisibility(), ESlateVisibility::Visible);
+	TestTrue(TEXT("Startup screen supports keyboard focus"), StartupWidget->IsFocusable());
 	ArenaFrontEndMenuTests::CapturePreviewIfRendering(StartupWidget, TEXT("startup-waiting.png"));
 
 	const FArenaStartupStatusSnapshot InitialSnapshot = StartupWidget->GetStartupSnapshot();
@@ -338,7 +361,8 @@ bool FArenaFrontEndMainMenuLifecycleTest::RunTest(const FString& Parameters)
 
 	TSharedRef<SWidget> MainMenuSlate = MainMenu->TakeWidget();
 	MainMenu->ActivateWidget();
-	ArenaFrontEndMenuTests::CapturePreviewIfRendering(MainMenu, TEXT("mainmenu-default.png"));
+	TestTrue(TEXT("MainMenu plays entrance animation on activation"), MainMenu->IsAnyAnimationPlaying());
+	ArenaFrontEndMenuTests::CapturePreviewIfRendering(MainMenu, TEXT("mainmenu-default.png"), 0.25f);
 
 	// Verify all 5 nav blades exist and carry expected semantic metadata.
 	const TCHAR* NonDestructiveNames[] = {
@@ -388,48 +412,195 @@ bool FArenaFrontEndMainMenuLifecycleTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("System BuildInfoText is non-empty"), System.BuildInfoText.IsEmpty());
 	TestFalse(TEXT("System LinkStatusDetail is non-empty"), System.LinkStatusDetail.IsEmpty());
 
-	// Verify shared and faction palette colors on cards and dual faction bar.
+	// Verify shared and faction palette colors on cards, flowing glass background, brand title, and dual faction bar.
 	const FArenaSharedPalette SharedPalette = UArenaUIColorLibrary::GetSharedPalette();
 	const FLinearColor Team1Primary = UArenaUIColorLibrary::GetTeamColor(1, EArenaFactionColorRole::Primary);
 	const FLinearColor Team2Primary = UArenaUIColorLibrary::GetTeamColor(2, EArenaFactionColorRole::Primary);
 
-	for (const TCHAR* CardName : { TEXT("ProfileCardFrame"), TEXT("PlaylistCardFrame"), TEXT("LinkCardFrame") })
+	if (UImage* BgImage = Cast<UImage>(MainMenu->GetWidgetFromName(TEXT("BackgroundImage"))))
 	{
-		if (UImage* Card = Cast<UImage>(MainMenu->GetWidgetFromName(CardName)))
+		UMaterialInstanceDynamic* Mid = BgImage->GetDynamicMaterial();
+		if (TestNotNull(TEXT("MainMenu BackgroundImage dynamic material exists"), Mid))
 		{
-			if (UMaterialInstanceDynamic* Mid = Card->GetDynamicMaterial())
+			FLinearColor ColorValue = FLinearColor::Transparent;
+			TestTrue(TEXT("MainMenu BackgroundImage BackgroundColor matches Shared.Background"),
+				Mid->GetVectorParameterValue(FMaterialParameterInfo(TEXT("BackgroundColor")), ColorValue)
+				&& ArenaFrontEndMenuTests::CheckColorClose(ColorValue, SharedPalette.Background));
+			TestTrue(TEXT("MainMenu BackgroundImage Team1PrimaryColor matches Team 1 Orange Primary"),
+				Mid->GetVectorParameterValue(FMaterialParameterInfo(TEXT("Team1PrimaryColor")), ColorValue)
+				&& ArenaFrontEndMenuTests::CheckColorClose(ColorValue, Team1Primary));
+			TestTrue(TEXT("MainMenu BackgroundImage Team2PrimaryColor matches Team 2 Cyan Primary"),
+				Mid->GetVectorParameterValue(FMaterialParameterInfo(TEXT("Team2PrimaryColor")), ColorValue)
+				&& ArenaFrontEndMenuTests::CheckColorClose(ColorValue, Team2Primary));
+
+			Mid->SetScalarParameterValue(TEXT("TimeOffset"), 1.8f);
+			ArenaFrontEndMenuTests::CapturePreviewIfRendering(MainMenu, TEXT("mainmenu-flow.png"));
+			Mid->SetScalarParameterValue(TEXT("TimeOffset"), 0.0f);
+		}
+	}
+	else
+	{
+		AddError(TEXT("BackgroundImage widget missing from W_MainMenu"));
+	}
+
+	if (UUserWidget* BrandTitle = Cast<UUserWidget>(MainMenu->GetWidgetFromName(TEXT("BrandTitleWidget"))))
+	{
+		if (UImage* ClashBar = Cast<UImage>(BrandTitle->GetWidgetFromName(TEXT("ClashBarImage"))))
+		{
+			UMaterialInstanceDynamic* Mid = ClashBar->GetDynamicMaterial();
+			if (TestNotNull(TEXT("MainMenu BrandTitle ClashBarImage dynamic material exists"), Mid))
 			{
-				FLinearColor GlassColor = FLinearColor::Transparent;
-				TestTrue(FString::Printf(TEXT("%s GlassColor parameter exists"), CardName),
-					Mid->GetVectorParameterValue(FMaterialParameterInfo(TEXT("GlassColor")), GlassColor));
-				TestTrue(FString::Printf(TEXT("%s GlassColor matches Shared.Panel"), CardName),
-					ArenaFrontEndMenuTests::CheckColorClose(GlassColor, SharedPalette.Panel));
+				FLinearColor ColorValue = FLinearColor::Transparent;
+				TestTrue(TEXT("MainMenu BrandTitle ClashBarImage Team1Color matches Team 1 Orange Primary"),
+					Mid->GetVectorParameterValue(FMaterialParameterInfo(TEXT("Team1Color")), ColorValue)
+					&& ArenaFrontEndMenuTests::CheckColorClose(ColorValue, Team1Primary));
+				TestTrue(TEXT("MainMenu BrandTitle ClashBarImage Team2Color matches Team 2 Cyan Primary"),
+					Mid->GetVectorParameterValue(FMaterialParameterInfo(TEXT("Team2Color")), ColorValue)
+					&& ArenaFrontEndMenuTests::CheckColorClose(ColorValue, Team2Primary));
 			}
 		}
 		else
 		{
-			AddError(FString::Printf(TEXT("%s missing from W_MainMenu"), CardName));
+			AddError(TEXT("ClashBarImage missing from MainMenu BrandTitleWidget"));
+		}
+	}
+	else
+	{
+		AddError(TEXT("BrandTitleWidget missing from W_MainMenu"));
+	}
+
+	// Verify QuitGameButton uses the Alert / Destructive style driven by Shared.Critical (never Team 1 Orange).
+	if (QuitBlade)
+	{
+		if (UImage* QuitFrame = Cast<UImage>(QuitBlade->GetWidgetFromName(TEXT("FrameImage"))))
+		{
+			if (UMaterialInstanceDynamic* Mid = QuitFrame->GetDynamicMaterial())
+			{
+				FLinearColor ColorValue = FLinearColor::Transparent;
+				TestTrue(TEXT("QuitGameButton OuterRailColor uses Shared.Critical"),
+					Mid->GetVectorParameterValue(FMaterialParameterInfo(TEXT("OuterRailColor")), ColorValue)
+					&& ArenaFrontEndMenuTests::CheckColorClose(ColorValue, SharedPalette.Critical));
+				TestFalse(TEXT("QuitGameButton OuterRailColor is not Team 1 Orange Primary"),
+					ArenaFrontEndMenuTests::CheckColorClose(ColorValue, Team1Primary));
+				TestTrue(TEXT("QuitGameButton LeftFilamentColor uses Shared.Critical"),
+					Mid->GetVectorParameterValue(FMaterialParameterInfo(TEXT("LeftFilamentColor")), ColorValue)
+					&& ArenaFrontEndMenuTests::CheckColorClose(ColorValue, SharedPalette.Critical));
+				TestTrue(TEXT("QuitGameButton RightFilamentColor uses Shared.Critical"),
+					Mid->GetVectorParameterValue(FMaterialParameterInfo(TEXT("RightFilamentColor")), ColorValue)
+					&& ArenaFrontEndMenuTests::CheckColorClose(ColorValue, SharedPalette.Critical));
+			}
 		}
 	}
 
-	if (UImage* Team1Bar = Cast<UImage>(MainMenu->GetWidgetFromName(TEXT("Team1BarImage"))))
+	// Capture focused/active CTA visual state on QuickplayButton (double-track Cyber Rail + symmetric dual filaments).
+	if (UArenaMenuNavButton* QuickBlade = Cast<UArenaMenuNavButton>(MainMenu->GetWidgetFromName(TEXT("QuickplayButton"))))
 	{
-		TestTrue(TEXT("Team1BarImage matches Team 1 Orange Primary"),
-			ArenaFrontEndMenuTests::CheckColorClose(Team1Bar->GetColorAndOpacity(), Team1Primary));
-	}
-	else
-	{
-		AddError(TEXT("Team1BarImage missing from W_MainMenu"));
+		QuickBlade->SetIsSelectable(true);
+		QuickBlade->SetIsSelected(true, false);
+		ArenaFrontEndMenuTests::CapturePreviewIfRendering(MainMenu, TEXT("mainmenu-focused.png"));
+		if (UImage* QuickFrame = Cast<UImage>(QuickBlade->GetWidgetFromName(TEXT("FrameImage"))))
+		{
+			if (UMaterialInstanceDynamic* Mid = QuickFrame->GetDynamicMaterial())
+			{
+				FLinearColor ColorValue = FLinearColor::Transparent;
+				float RevealValue = 0.0f;
+				TestTrue(TEXT("Focused QuickplayButton OuterRailColor uses Shared.Text"),
+					Mid->GetVectorParameterValue(FMaterialParameterInfo(TEXT("OuterRailColor")), ColorValue)
+					&& ArenaFrontEndMenuTests::CheckColorClose(ColorValue, SharedPalette.Text));
+				TestTrue(TEXT("Focused QuickplayButton LeftFilamentColor matches Team 1 Orange Primary"),
+					Mid->GetVectorParameterValue(FMaterialParameterInfo(TEXT("LeftFilamentColor")), ColorValue)
+					&& ArenaFrontEndMenuTests::CheckColorClose(ColorValue, Team1Primary));
+				TestTrue(TEXT("Focused QuickplayButton RightFilamentColor matches Team 2 Cyan Primary"),
+					Mid->GetVectorParameterValue(FMaterialParameterInfo(TEXT("RightFilamentColor")), ColorValue)
+					&& ArenaFrontEndMenuTests::CheckColorClose(ColorValue, Team2Primary));
+				TestTrue(TEXT("Focused QuickplayButton FilamentReveal is active"),
+					Mid->GetScalarParameterValue(FMaterialParameterInfo(TEXT("FilamentReveal")), RevealValue)
+					&& RevealValue > 0.9f);
+			}
+		}
+		QuickBlade->SetIsSelected(false, false);
+		QuickBlade->SetIsSelectable(false);
+
+		if (UWidget* ActionPrompt = QuickBlade->GetWidgetFromName(TEXT("InputActionWidget")))
+		{
+			TestEqual(TEXT("InputActionWidget stays collapsed on PC (MouseAndKeyboard)"),
+				ActionPrompt->GetVisibility(), ESlateVisibility::Collapsed);
+		}
+
+		// Verify mouse focus never sticks a button in focused state, while keyboard/gamepad navigation focus does.
+		TSharedRef<SWidget> QuickSlate = QuickBlade->TakeWidget();
+		FArrangedChildren Arranged(EVisibility::Visible);
+		Arranged.AddWidget(FArrangedWidget(QuickSlate, FGeometry()));
+		const FWidgetPath FocusedPath(nullptr, Arranged);
+		const FWeakWidgetPath EmptyWeakPath;
+		const FWidgetPath EmptyPath;
+
+		QuickSlate->OnFocusChanging(EmptyWeakPath, FocusedPath, FFocusEvent(EFocusCause::Mouse, 0));
+		TestFalse(TEXT("Mouse click focus does not stick HasFocusPath"), QuickBlade->GetHasFocusPath());
+
+		QuickSlate->OnFocusChanging(EmptyWeakPath, FocusedPath, FFocusEvent(EFocusCause::Navigation, 0));
+		TestTrue(TEXT("Directional navigation activates HasFocusPath"), QuickBlade->GetHasFocusPath());
+
+		const FWeakWidgetPath FocusedWeakPath(FocusedPath);
+		QuickSlate->OnFocusChanging(FocusedWeakPath, EmptyPath, FFocusEvent(EFocusCause::Navigation, 0));
+		TestFalse(TEXT("Removing focus clears HasFocusPath"), QuickBlade->GetHasFocusPath());
 	}
 
-	if (UImage* Team2Bar = Cast<UImage>(MainMenu->GetWidgetFromName(TEXT("Team2BarImage"))))
+	// Verify streamlined MainMenu removed the bottom-left playlist card and heavy corner card frames.
+	for (const TCHAR* RemovedWidgetName : {
+		TEXT("PlaylistCornerSizeBox"),
+		TEXT("PlaylistCardFrame"),
+		TEXT("Team1BarImage"),
+		TEXT("Team2BarImage"),
+		TEXT("ProfileCardFrame"),
+		TEXT("LinkCardFrame"),
+		TEXT("TopEyebrowText") })
 	{
-		TestTrue(TEXT("Team2BarImage matches Team 2 Cyan Primary"),
-			ArenaFrontEndMenuTests::CheckColorClose(Team2Bar->GetColorAndOpacity(), Team2Primary));
+		TestNull(FString::Printf(TEXT("%s is removed from streamlined W_MainMenu"), RemovedWidgetName),
+			MainMenu->GetWidgetFromName(RemovedWidgetName));
+	}
+
+	// Verify minimal borderless corner readouts remain present and palette-driven.
+	if (UTextBlock* ProfileName = Cast<UTextBlock>(MainMenu->GetWidgetFromName(TEXT("ProfileNameText"))))
+	{
+		TestFalse(TEXT("ProfileNameText displays operator name"), ProfileName->GetText().IsEmpty());
+		TestTrue(TEXT("ProfileNameText uses Shared.Text"),
+			ArenaFrontEndMenuTests::CheckColorClose(ProfileName->GetColorAndOpacity().GetSpecifiedColor(), SharedPalette.Text));
 	}
 	else
 	{
-		AddError(TEXT("Team2BarImage missing from W_MainMenu"));
+		AddError(TEXT("ProfileNameText missing from W_MainMenu"));
+	}
+
+	if (UTextBlock* ProfileStatus = Cast<UTextBlock>(MainMenu->GetWidgetFromName(TEXT("ProfileStatusBadgeText"))))
+	{
+		TestFalse(TEXT("ProfileStatusBadgeText displays online status"), ProfileStatus->GetText().IsEmpty());
+	}
+	else
+	{
+		AddError(TEXT("ProfileStatusBadgeText missing from W_MainMenu"));
+	}
+
+	if (UTextBlock* LinkDetail = Cast<UTextBlock>(MainMenu->GetWidgetFromName(TEXT("LinkDetailText"))))
+	{
+		TestFalse(TEXT("LinkDetailText displays system status"), LinkDetail->GetText().IsEmpty());
+		TestTrue(TEXT("LinkDetailText uses Shared.Text"),
+			ArenaFrontEndMenuTests::CheckColorClose(LinkDetail->GetColorAndOpacity().GetSpecifiedColor(), SharedPalette.Text));
+	}
+	else
+	{
+		AddError(TEXT("LinkDetailText missing from W_MainMenu"));
+	}
+
+	if (UTextBlock* BuildInfo = Cast<UTextBlock>(MainMenu->GetWidgetFromName(TEXT("BuildInfoText"))))
+	{
+		TestFalse(TEXT("BuildInfoText displays build info"), BuildInfo->GetText().IsEmpty());
+		TestTrue(TEXT("BuildInfoText uses Shared.TextMuted"),
+			ArenaFrontEndMenuTests::CheckColorClose(BuildInfo->GetColorAndOpacity().GetSpecifiedColor(), SharedPalette.TextMuted));
+	}
+	else
+	{
+		AddError(TEXT("BuildInfoText missing from W_MainMenu"));
 	}
 
 	// Verify nav blade busy state and focus bracket toggling.
@@ -459,6 +630,354 @@ bool FArenaFrontEndMainMenuLifecycleTest::RunTest(const FString& Parameters)
 	MainMenu->DeactivateWidget();
 	MainMenu->ActivateWidget();
 	MainMenu->DeactivateWidget();
+
+	return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaConfirmationDialogLifecycleTest, "Arena.UI.FrontEnd.ConfirmationDialogLifecycle",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FArenaConfirmationDialogLifecycleTest::RunTest(const FString& Parameters)
+{
+	ArenaFrontEndMenuTests::FMenuTestContext Context;
+	if (!TestTrue(TEXT("Test context initialized"), Context.Initialize()))
+	{
+		return false;
+	}
+	ON_SCOPE_EXIT { Context.Shutdown(); };
+
+	UClass* DialogClass = LoadClass<UArenaConfirmationScreen>(nullptr, TEXT("/Game/UI/Foundation/Dialogs/W_ConfirmationDefault.W_ConfirmationDefault_C"));
+	if (!TestNotNull(TEXT("W_ConfirmationDefault class loaded"), DialogClass))
+	{
+		return false;
+	}
+
+	UArenaConfirmationScreen* Dialog = CreateWidget<UArenaConfirmationScreen>(Context.PlayerController, DialogClass);
+	if (!TestNotNull(TEXT("W_ConfirmationDefault instance created"), Dialog))
+	{
+		return false;
+	}
+
+	UCommonGameDialogDescriptor* Descriptor = UCommonGameDialogDescriptor::CreateConfirmationYesNo(
+		FText::FromString(TEXT("QUIT GAME")),
+		FText::FromString(TEXT("Disconnect from the terminal and exit to desktop?")));
+	Dialog->SetupDialog(Descriptor, FCommonMessagingResultDelegate());
+	Dialog->ActivateWidget();
+
+	const FArenaSharedPalette SharedPalette = UArenaUIColorLibrary::GetSharedPalette();
+	const FLinearColor Team1Primary = UArenaUIColorLibrary::GetTeamColor(1, EArenaFactionColorRole::Primary);
+	const FLinearColor Team2Primary = UArenaUIColorLibrary::GetTeamColor(2, EArenaFactionColorRole::Primary);
+
+	UDynamicEntryBox* ButtonBox = Cast<UDynamicEntryBox>(Dialog->GetWidgetFromName(TEXT("EntryBox_Buttons")));
+	if (TestNotNull(TEXT("EntryBox_Buttons present in W_ConfirmationDefault"), ButtonBox))
+	{
+		const TArray<UUserWidget*>& Entries = ButtonBox->GetAllEntries();
+		TestEqual(TEXT("Yes/No confirmation creates 2 buttons"), Entries.Num(), 2);
+
+		UArenaMenuNavButton* YesButton = Entries.IsValidIndex(0) ? Cast<UArenaMenuNavButton>(Entries[0]) : nullptr;
+		UArenaMenuNavButton* NoButton = Entries.IsValidIndex(1) ? Cast<UArenaMenuNavButton>(Entries[1]) : nullptr;
+		TestNotNull(TEXT("YES reuses W_ArenaMenuNavBlade (UArenaMenuNavButton)"), YesButton);
+		TestNotNull(TEXT("NO reuses W_ArenaMenuNavBlade (UArenaMenuNavButton)"), NoButton);
+
+		if (YesButton)
+		{
+			TestTrue(TEXT("YES button is flagged destructive for alert styling"), YesButton->GetIsDestructive());
+			if (UImage* YesFrame = Cast<UImage>(YesButton->GetWidgetFromName(TEXT("FrameImage"))))
+			{
+				if (UMaterialInstanceDynamic* Mid = YesFrame->GetDynamicMaterial())
+				{
+					FLinearColor ColorValue = FLinearColor::Transparent;
+					TestTrue(TEXT("YES OuterRailColor uses Shared.Critical"),
+						Mid->GetVectorParameterValue(FMaterialParameterInfo(TEXT("OuterRailColor")), ColorValue)
+						&& ArenaFrontEndMenuTests::CheckColorClose(ColorValue, SharedPalette.Critical));
+					TestTrue(TEXT("YES LeftFilamentColor uses Shared.Critical"),
+						Mid->GetVectorParameterValue(FMaterialParameterInfo(TEXT("LeftFilamentColor")), ColorValue)
+						&& ArenaFrontEndMenuTests::CheckColorClose(ColorValue, SharedPalette.Critical));
+				}
+			}
+		}
+
+		if (NoButton)
+		{
+			TestFalse(TEXT("NO button is standard non-destructive"), NoButton->GetIsDestructive());
+			TestEqual(TEXT("Default focus target prefers safe NO button"), Dialog->GetDesiredFocusTarget(), Cast<UWidget>(NoButton));
+			if (UImage* NoFrame = Cast<UImage>(NoButton->GetWidgetFromName(TEXT("FrameImage"))))
+			{
+				if (UMaterialInstanceDynamic* Mid = NoFrame->GetDynamicMaterial())
+				{
+					FLinearColor ColorValue = FLinearColor::Transparent;
+					TestTrue(TEXT("NO LeftFilamentColor uses Team 1 Orange Primary"),
+						Mid->GetVectorParameterValue(FMaterialParameterInfo(TEXT("LeftFilamentColor")), ColorValue)
+						&& ArenaFrontEndMenuTests::CheckColorClose(ColorValue, Team1Primary));
+					TestTrue(TEXT("NO RightFilamentColor uses Team 2 Cyan Primary"),
+						Mid->GetVectorParameterValue(FMaterialParameterInfo(TEXT("RightFilamentColor")), ColorValue)
+						&& ArenaFrontEndMenuTests::CheckColorClose(ColorValue, Team2Primary));
+				}
+			}
+
+			// Highlight NO button to capture focused preview over the main menu backdrop.
+			NoButton->SetIsSelectable(true);
+			NoButton->SetIsSelected(true, false);
+		}
+	}
+
+	if (UImage* Vignette = Cast<UImage>(Dialog->GetWidgetFromName(TEXT("DarkVignetteImage"))))
+	{
+		if (UMaterialInstanceDynamic* Mid = Vignette->GetDynamicMaterial())
+		{
+			FLinearColor BgValue = FLinearColor::Transparent;
+			TestTrue(TEXT("DarkVignetteImage BackgroundColor matches Shared.Background"),
+				Mid->GetVectorParameterValue(FMaterialParameterInfo(TEXT("BackgroundColor")), BgValue)
+				&& ArenaFrontEndMenuTests::CheckColorClose(BgValue, SharedPalette.Background));
+		}
+	}
+	else
+	{
+		AddError(TEXT("DarkVignetteImage missing from W_ConfirmationDefault"));
+	}
+
+	// Render composite preview (W_MainMenu behind W_ConfirmationDefault) for visual inspection.
+	if (UClass* MenuClass = LoadClass<UArenaMainMenuWidget>(nullptr, TEXT("/Game/UI/Menu/W_MainMenu.W_MainMenu_C")))
+	{
+		if (UArenaMainMenuWidget* MainMenu = CreateWidget<UArenaMainMenuWidget>(Context.PlayerController, MenuClass))
+		{
+			MainMenu->ActivateWidget();
+			if (UOverlay* MenuRoot = Cast<UOverlay>(MainMenu->GetWidgetFromName(TEXT("RootOverlay"))))
+			{
+				if (UOverlaySlot* DialogSlot = MenuRoot->AddChildToOverlay(Dialog))
+				{
+					DialogSlot->SetHorizontalAlignment(HAlign_Fill);
+					DialogSlot->SetVerticalAlignment(VAlign_Fill);
+				}
+				ArenaFrontEndMenuTests::CapturePreviewIfRendering(MainMenu, TEXT("confirm-quit-default.png"));
+				Dialog->RemoveFromParent();
+			}
+			MainMenu->DeactivateWidget();
+		}
+	}
+
+	Dialog->DeactivateWidget();
+	return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaBoundActionButtonVisualsTest, "Arena.UI.FrontEnd.BoundActionButtonVisuals",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FArenaBoundActionButtonVisualsTest::RunTest(const FString& Parameters)
+{
+	ArenaFrontEndMenuTests::FMenuTestContext Context;
+	if (!TestTrue(TEXT("Test context initialized"), Context.Initialize()))
+	{
+		return false;
+	}
+	ON_SCOPE_EXIT { Context.Shutdown(); };
+
+	UClass* ActionButtonClass = LoadClass<UCommonButtonBase>(nullptr, TEXT("/Game/UI/Foundation/Widgets/BottomBar/W_BoundActionButton.W_BoundActionButton_C"));
+	if (!TestNotNull(TEXT("W_BoundActionButton class loaded"), ActionButtonClass))
+	{
+		return false;
+	}
+
+	UCommonButtonBase* DefaultBtn = CreateWidget<UCommonButtonBase>(Context.PlayerController, ActionButtonClass);
+	UCommonButtonBase* HoveredBtn = CreateWidget<UCommonButtonBase>(Context.PlayerController, ActionButtonClass);
+	if (!TestNotNull(TEXT("Default W_BoundActionButton created"), DefaultBtn)
+		|| !TestNotNull(TEXT("Hovered W_BoundActionButton created"), HoveredBtn))
+	{
+		return false;
+	}
+
+	DefaultBtn->TakeWidget();
+	HoveredBtn->TakeWidget();
+
+	const FArenaSharedPalette SharedPalette = UArenaUIColorLibrary::GetSharedPalette();
+	const FLinearColor Team1Primary = UArenaUIColorLibrary::GetTeamColor(1, EArenaFactionColorRole::Primary);
+	const FLinearColor Team2Primary = UArenaUIColorLibrary::GetTeamColor(2, EArenaFactionColorRole::Primary);
+
+	if (UBorder* ButtonBorder = Cast<UBorder>(DefaultBtn->GetWidgetFromName(TEXT("ButtonBorder"))))
+	{
+		TestEqual(TEXT("ButtonBorder stays frameless (NoDrawType)"), ButtonBorder->Background.DrawAs, ESlateBrushDrawType::NoDrawType);
+	}
+	else
+	{
+		AddError(TEXT("ButtonBorder missing from W_BoundActionButton"));
+	}
+
+	if (UImage* HoverPrompt = Cast<UImage>(DefaultBtn->GetWidgetFromName(TEXT("HoverPromptImage"))))
+	{
+		TestTrue(TEXT("Default HoverPromptImage starts hidden (opacity 0)"), FMath::IsNearlyZero(HoverPrompt->GetRenderOpacity(), 0.01f));
+		if (UMaterialInstanceDynamic* Mid = HoverPrompt->GetDynamicMaterial())
+		{
+			FLinearColor ColorValue = FLinearColor::Transparent;
+			float FlowSpeed = 0.0f;
+			TestTrue(TEXT("HoverPromptImage Team1Color matches Team 1 Orange Primary"),
+				Mid->GetVectorParameterValue(FMaterialParameterInfo(TEXT("Team1Color")), ColorValue)
+				&& ArenaFrontEndMenuTests::CheckColorClose(ColorValue, Team1Primary));
+			TestTrue(TEXT("HoverPromptImage Team2Color matches Team 2 Cyan Primary"),
+				Mid->GetVectorParameterValue(FMaterialParameterInfo(TEXT("Team2Color")), ColorValue)
+				&& ArenaFrontEndMenuTests::CheckColorClose(ColorValue, Team2Primary));
+			TestTrue(TEXT("HoverPromptImage FlowSpeed is active for bottom light flow"),
+				Mid->GetScalarParameterValue(FMaterialParameterInfo(TEXT("FlowSpeed")), FlowSpeed)
+				&& FlowSpeed > 0.1f);
+		}
+	}
+	else
+	{
+		AddError(TEXT("HoverPromptImage missing from W_BoundActionButton"));
+	}
+
+	URetainerBox* KeycapRetainer = Cast<URetainerBox>(DefaultBtn->GetWidgetFromName(TEXT("KeycapRetainer")));
+	TestNotNull(TEXT("KeycapRetainer present in W_BoundActionButton"), KeycapRetainer);
+
+	if (UTextBlock* Label = Cast<UTextBlock>(DefaultBtn->GetWidgetFromName(TEXT("Text_ActionName"))))
+	{
+		TestTrue(TEXT("Text_ActionName uses Shared.Text"),
+			ArenaFrontEndMenuTests::CheckColorClose(Label->GetColorAndOpacity().GetSpecifiedColor(), SharedPalette.Text));
+	}
+	else
+	{
+		AddError(TEXT("Text_ActionName missing from W_BoundActionButton"));
+	}
+
+	// Configure real Escape Back action so we can visually inspect both Default & Flowing Hover over the arena floor.
+	FDataTableRowHandle BackHandle;
+	if (UDataTable* UniversalActions = LoadObject<UDataTable>(nullptr, TEXT("/Game/UI/DT_UniversalActions.DT_UniversalActions")))
+	{
+		BackHandle.DataTable = UniversalActions;
+		BackHandle.RowName = FName(TEXT("DefaultBack"));
+	}
+
+	if (UClass* MenuClass = LoadClass<UArenaMainMenuWidget>(nullptr, TEXT("/Game/UI/Menu/W_MainMenu.W_MainMenu_C")))
+	{
+		if (UArenaMainMenuWidget* MainMenu = CreateWidget<UArenaMainMenuWidget>(Context.PlayerController, MenuClass))
+		{
+			MainMenu->ActivateWidget();
+			if (UOverlay* MenuRoot = Cast<UOverlay>(MainMenu->GetWidgetFromName(TEXT("RootOverlay"))))
+			{
+				UHorizontalBox* ShowcaseRow = NewObject<UHorizontalBox>(MainMenu);
+				if (UHorizontalBoxSlot* S1 = ShowcaseRow->AddChildToHorizontalBox(DefaultBtn))
+				{
+					S1->SetPadding(FMargin(0.0f, 0.0f, 36.0f, 0.0f));
+					S1->SetVerticalAlignment(VAlign_Center);
+				}
+				if (UHorizontalBoxSlot* S2 = ShowcaseRow->AddChildToHorizontalBox(HoveredBtn))
+				{
+					S2->SetVerticalAlignment(VAlign_Center);
+				}
+				if (UOverlaySlot* RowSlot = MenuRoot->AddChildToOverlay(ShowcaseRow))
+				{
+					RowSlot->SetHorizontalAlignment(HAlign_Left);
+					RowSlot->SetVerticalAlignment(VAlign_Bottom);
+					RowSlot->SetPadding(FMargin(48.0f, 0.0f, 0.0f, 44.0f));
+				}
+
+				// Render inside a live FWidgetRenderer so Construct + SRetainerWidget MID stay active across preview captures.
+				if (FApp::CanEverRender())
+				{
+					FAssetCompilingManager::Get().FinishAllCompilation();
+					if (GShaderCompilingManager)
+					{
+						GShaderCompilingManager->FinishAllCompilation();
+					}
+
+					TSharedRef<SWidget> MainMenuSlate = MainMenu->TakeWidget();
+					FWidgetRenderer Renderer(false, true);
+					const FGeometry RootGeometry = FGeometry::MakeRoot(FVector2D(1920.0f, 1080.0f), FSlateLayoutTransform());
+					for (int32 Warmup = 0; Warmup < 3; ++Warmup)
+					{
+						MainMenuSlate->Tick(RootGeometry, static_cast<double>(Warmup + 1) * 0.25, 0.25f);
+						Renderer.DrawWidget(MainMenuSlate, FVector2D(1920.0f, 1080.0f));
+						FlushRenderingCommands();
+						FAssetCompilingManager::Get().FinishAllCompilation();
+						if (GShaderCompilingManager)
+						{
+							GShaderCompilingManager->FinishAllCompilation();
+						}
+					}
+
+					if (KeycapRetainer)
+					{
+						TestNotNull(TEXT("KeycapRetainer creates M_UI_CaliperKeycap effect MID while rendered"), KeycapRetainer->GetEffectMaterial());
+					}
+
+					if (!BackHandle.IsNull())
+					{
+						if (UCommonActionWidget* ActDef = Cast<UCommonActionWidget>(DefaultBtn->GetWidgetFromName(TEXT("InputActionWidget"))))
+						{
+							ActDef->SetInputAction(BackHandle);
+						}
+						if (UCommonActionWidget* ActHov = Cast<UCommonActionWidget>(HoveredBtn->GetWidgetFromName(TEXT("InputActionWidget"))))
+						{
+							ActHov->SetInputAction(BackHandle);
+						}
+					}
+					if (UTextBlock* DefLabel = Cast<UTextBlock>(DefaultBtn->GetWidgetFromName(TEXT("Text_ActionName"))))
+					{
+						DefLabel->SetText(FText::FromString(TEXT("BACK")));
+					}
+					if (UTextBlock* HovLabel = Cast<UTextBlock>(HoveredBtn->GetWidgetFromName(TEXT("Text_ActionName"))))
+					{
+						HovLabel->SetText(FText::FromString(TEXT("BACK")));
+						HovLabel->SetRenderOpacity(1.0f);
+					}
+					UMaterialInstanceDynamic* HoverMid = nullptr;
+					if (UImage* HoverImg = Cast<UImage>(HoveredBtn->GetWidgetFromName(TEXT("HoverPromptImage"))))
+					{
+						HoverImg->SetRenderOpacity(1.0f);
+						HoverMid = HoverImg->GetDynamicMaterial();
+					}
+					if (UImage* KeyHoverImg = Cast<UImage>(HoveredBtn->GetWidgetFromName(TEXT("KeycapHoverOverlay"))))
+					{
+						KeyHoverImg->SetRenderOpacity(1.0f);
+					}
+
+					auto SaveRT = [&](const FString& FileName)
+					{
+						for (int32 Pass = 0; Pass < 2; ++Pass)
+						{
+							++GFrameCounter;
+							if (URetainerBox* DefRet = Cast<URetainerBox>(DefaultBtn->GetWidgetFromName(TEXT("KeycapRetainer"))))
+							{
+								DefRet->RequestRender();
+							}
+							if (URetainerBox* HovRet = Cast<URetainerBox>(HoveredBtn->GetWidgetFromName(TEXT("KeycapRetainer"))))
+							{
+								HovRet->RequestRender();
+							}
+							MainMenuSlate->Tick(RootGeometry, 1.0 + Pass * 0.05, 0.05f);
+							Renderer.DrawWidget(MainMenuSlate, FVector2D(1920.0f, 1080.0f));
+							FlushRenderingCommands();
+							FAssetCompilingManager::Get().FinishAllCompilation();
+							if (GShaderCompilingManager)
+							{
+								GShaderCompilingManager->FinishAllCompilation();
+							}
+						}
+						++GFrameCounter;
+						UTextureRenderTarget2D* RT = Renderer.DrawWidget(MainMenuSlate, FVector2D(1920.0f, 1080.0f));
+						FlushRenderingCommands();
+						if (RT)
+						{
+							FBufferArchive PngBytes;
+							if (FImageUtils::ExportRenderTarget2DAsPNG(RT, PngBytes))
+							{
+								const FString OutPath = FPaths::ProjectSavedDir() / TEXT("FrontEndPreview") / FileName;
+								FFileHelper::SaveArrayToFile(PngBytes, *OutPath);
+							}
+						}
+					};
+
+					SaveRT(TEXT("bound-action-preview.png"));
+					if (HoverMid)
+					{
+						HoverMid->SetScalarParameterValue(TEXT("TimeOffset"), 0.55f);
+						SaveRT(TEXT("bound-action-preview-flow.png"));
+					}
+				}
+				ShowcaseRow->RemoveFromParent();
+			}
+			MainMenu->DeactivateWidget();
+		}
+	}
 
 	return !HasAnyErrors();
 }

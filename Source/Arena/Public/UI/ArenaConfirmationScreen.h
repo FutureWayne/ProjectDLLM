@@ -30,6 +30,7 @@ public:
 
 protected:
 	virtual void NativeOnInitialized() override;
+	virtual UWidget* NativeGetDesiredFocusTarget() const override;
 	virtual void CloseConfirmationWindow(ECommonMessagingResult Result);
 
 #if WITH_EDITOR
@@ -42,6 +43,8 @@ private:
 	FEventReply HandleTapToCloseZoneMouseButtonDown(FGeometry MyGeometry, const FPointerEvent& MouseEvent);
 
 	FCommonMessagingResultDelegate OnResultCallback;
+
+	TWeakObjectPtr<UWidget> DefaultFocusButton;
 
 private:
 	UPROPERTY(Meta = (BindWidget))

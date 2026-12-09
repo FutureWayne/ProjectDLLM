@@ -67,6 +67,12 @@ protected:
 	virtual void NativeOnRemovedFromFocusPath(const FFocusEvent& InFocusEvent) override;
 	// End of UUserWidget interface
 
+	// UCommonButtonBase interface
+	virtual void NativeOnHovered() override;
+	virtual void NativeOnUnhovered() override;
+	virtual void OnInputMethodChanged(ECommonInputType CurrentInputType) override;
+	// End of UCommonButtonBase interface
+
 	/** Metadata changed. The Blueprint refreshes its texts and the destructive accent. */
 	UFUNCTION(BlueprintImplementableEvent, Category = "Arena|Menu")
 	void BP_OnNavMetadataUpdated(const FText& InIndexLabel, const FText& InSubtitleText, bool bInIsDestructive);
@@ -80,6 +86,8 @@ protected:
 	void BP_OnFocusPathChanged(bool bInHasFocusPath);
 
 private:
+	bool IsUsingGamepad() const;
+	void SetFocusPathVisualState(bool bInHasFocusPath);
 	UPROPERTY(EditAnywhere, Category = "Arena|Menu")
 	FText IndexLabel;
 

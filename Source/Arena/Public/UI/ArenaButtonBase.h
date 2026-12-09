@@ -28,6 +28,8 @@ protected:
 	// End of UCommonButtonBase interface
 
 	void RefreshButtonText();
+	void RefreshInputActionVisibility(ECommonInputType CurrentInputType);
+	void RefreshInputActionVisibility();
 	
 	UFUNCTION(BlueprintImplementableEvent)
 	void UpdateButtonText(const FText& InText);
