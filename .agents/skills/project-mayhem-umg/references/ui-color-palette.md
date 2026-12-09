@@ -1,8 +1,8 @@
 # Arena UI 配色参考
 
-调色板资产保存运行时基础色。下表与 [双阵营色卡](../../../Docs/Art/FactionColorPalette.png) 定义录入值和用途。色卡为内嵌 sRGB 配置的 3840 × 2880 PNG。按表中的 sRGB `#RRGGBB` 录入，禁止从缩放或压缩截图取样。改动时同步维护资产、下表和色卡。
+调色板资产保存运行时基础色。下表与 [双阵营色卡](../../../../Docs/Art/FactionColorPalette.png) 定义录入值和用途。色卡为内嵌 sRGB 配置的 3840 × 2880 PNG。按表中的 sRGB `#RRGGBB` 录入，禁止从缩放或压缩截图取样。改动时同步维护资产、下表和色卡。
 
-![双阵营色卡](../../../Docs/Art/FactionColorPalette.png)
+![双阵营色卡](../../../../Docs/Art/FactionColorPalette.png)
 
 ## 阵营颜色
 

@@ -1,0 +1,2476 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PROJECT MAYHEM / ARENA — TRON: LEGACY 统一菜单与按钮视觉设计稿 v2.0</title>
+<style>
+@font-face {
+  font-family: "Orbitron";
+  src: url("./assets/Orbitron.ttf") format("truetype");
+  font-weight: 400 900;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: dark;
+  /* DA_ArenaUIColorPalette — Shared (Neutral Cross-Faction UI) */
+  --bg: #080D12;
+  --panel: #121B23;
+  --text: #DDE8EF;
+  --muted: #8C9CA8;
+  --critical: #FF4D4D;
+
+  /* DA_ArenaUIColorPalette — Team 1 (Orange) */
+  --t1-primary: #FF5A1F;
+  --t1-highlight: #FFB276;
+  --t1-core: #FFF1E6;
+  --t1-secondary: #D94218;
+  --t1-muted: #9A6552;
+  --t1-edge: #673628;
+  --t1-surface: #35201A;
+  --t1-deep: #1D1210;
+
+  /* DA_ArenaUIColorPalette — Team 2 (Cyan) */
+  --t2-primary: #00D8FF;
+  --t2-highlight: #86F2FF;
+  --t2-core: #E6FCFF;
+  --t2-secondary: #009FCC;
+  --t2-muted: #4A8391;
+  --t2-edge: #245363;
+  --t2-surface: #102C38;
+  --t2-deep: #071820;
+
+  /* Active Holographic Accent Tokens (Default: Neutral Shared Ice-White) */
+  --holo: var(--text);
+  --holo-hi: var(--text);
+  --holo-core: var(--text);
+  --holo-dim: var(--muted);
+  --holo-edge: color-mix(in srgb, var(--muted) 42%, transparent);
+  --holo-surface: color-mix(in srgb, var(--panel) 84%, transparent);
+  --holo-deep: color-mix(in srgb, var(--bg) 90%, transparent);
+
+  /* Derived Hairlines & Optical Glass Layers */
+  --line: color-mix(in srgb, var(--muted) 26%, transparent);
+  --line-mid: color-mix(in srgb, var(--muted) 48%, transparent);
+  --line-hi: color-mix(in srgb, var(--text) 78%, transparent);
+  --glass-dark: color-mix(in srgb, var(--bg) 78%, var(--panel) 22%);
+  --glass-panel: color-mix(in srgb, var(--panel) 74%, transparent);
+  --grid-dot: color-mix(in srgb, var(--text) 5%, transparent);
+
+  /* Typography */
+  --font-display: "Orbitron", "Bahnschrift", "Segoe UI", sans-serif;
+  --font-body: "Noto Sans", "Microsoft YaHei UI", "Segoe UI", sans-serif;
+}
+
+/* Optional Interactive Theme Preview Modes (Still 100% DA_ArenaUIColorPalette) */
+body[data-theme="cyan"] {
+  --holo: var(--t2-primary);
+  --holo-hi: var(--t2-highlight);
+  --holo-core: var(--t2-core);
+  --holo-dim: var(--t2-muted);
+  --holo-edge: var(--t2-edge);
+  --holo-surface: color-mix(in srgb, var(--t2-surface) 84%, transparent);
+  --holo-deep: color-mix(in srgb, var(--t2-deep) 92%, transparent);
+}
+body[data-theme="orange"] {
+  --holo: var(--t1-primary);
+  --holo-hi: var(--t1-highlight);
+  --holo-core: var(--t1-core);
+  --holo-dim: var(--t1-muted);
+  --holo-edge: var(--t1-edge);
+  --holo-surface: color-mix(in srgb, var(--t1-surface) 84%, transparent);
+  --holo-deep: color-mix(in srgb, var(--t1-deep) 92%, transparent);
+}
+
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.5 var(--font-body);
+  -webkit-font-smoothing: antialiased;
+}
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: default; }
+
+/* ==========================================================================
+   TOP PREVIEW SWITCHER BAR (Hidden during headless capture)
+   ========================================================================== */
+.studio-bar {
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 11px 24px;
+  background: color-mix(in srgb, var(--bg) 94%, transparent);
+  border-bottom: 1px solid var(--line);
+  backdrop-filter: blur(12px);
+}
+body.capture-mode .studio-bar { display: none; }
+.studio-id {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font: 700 11px/1 var(--font-display);
+  letter-spacing: 0.18em;
+  color: var(--text);
+  white-space: nowrap;
+}
+.studio-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+.studio-tab {
+  min-height: 34px;
+  padding: 0 13px;
+  background: color-mix(in srgb, var(--panel) 60%, transparent);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  transition: 140ms;
+}
+.studio-tab:hover { color: var(--text); border-color: var(--line-mid); }
+.studio-tab[aria-selected="true"] {
+  color: var(--holo-core);
+  border-color: var(--holo);
+  background: color-mix(in srgb, var(--holo) 14%, var(--bg));
+  box-shadow: 0 0 12px color-mix(in srgb, var(--holo) 28%, transparent), inset 0 0 10px color-mix(in srgb, var(--holo) 16%, transparent);
+  clip-path: polygon(6px 0, calc(100% - 6px) 0, 100% 6px, 100% calc(100% - 6px), calc(100% - 6px) 100%, 6px 100%, 0 calc(100% - 6px), 0 6px);
+}
+.studio-controls { display: flex; align-items: center; gap: 6px; }
+.pill-toggle {
+  min-height: 30px;
+  padding: 0 10px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font: 700 10px/1 var(--font-display);
+  letter-spacing: 0.1em;
+}
+.pill-toggle[aria-pressed="true"] {
+  color: var(--holo-core);
+  border-color: var(--holo);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--holo) 30%, transparent);
+}
+
+.view-panel { display: none; }
+.view-panel.active { display: block; }
+
+/* ==========================================================================
+   TRON: LEGACY SIGNATURE PRIMITIVES
+   ========================================================================== */
+.eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font: 700 11px/1 var(--font-display);
+  letter-spacing: 0.24em;
+  color: var(--muted);
+  text-transform: uppercase;
+}
+.tron-slash {
+  display: inline-flex;
+  gap: 3px;
+  align-items: center;
+}
+.tron-slash i {
+  display: block;
+  width: 4px;
+  height: 11px;
+  transform: skew(-26deg);
+  background: var(--holo);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--holo) 65%, transparent);
+}
+.tron-slash i:nth-child(2) { opacity: 0.55; box-shadow: none; }
+.tron-slash i:nth-child(3) { opacity: 0.28; box-shadow: none; }
+
+/* Trailing 3-slash telemetry marks (directly echoes M_UI_TronHealthBar) */
+.tail-slashes {
+  display: inline-flex;
+  gap: 3px;
+  align-items: center;
+  pointer-events: none;
+}
+.tail-slashes i {
+  display: block;
+  width: 5px;
+  height: 10px;
+  transform: skew(-28deg);
+  border: 1px solid currentColor;
+}
+.tail-slashes i:nth-child(1) { opacity: 0.9; background: color-mix(in srgb, currentColor 35%, transparent); }
+.tail-slashes i:nth-child(2) { opacity: 0.52; }
+.tail-slashes i:nth-child(3) { opacity: 0.24; }
+
+/* Glowing Stepped Light-Rail (echoes TopBar & MatchFinale) */
+.tron-rail {
+  position: relative;
+  height: 12px;
+  width: 100%;
+}
+.tron-rail::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 2px;
+  height: 1px;
+  background: linear-gradient(90deg, var(--holo) 0%, color-mix(in srgb, var(--holo) 45%, transparent) 32%, var(--line) 70%, transparent 100%);
+}
+.tron-rail::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 340px;
+  height: 11px;
+  background: var(--holo);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--holo) 75%, transparent);
+  clip-path: polygon(0 0, 36% 0, 40% 72%, 100% 72%, 100% 90%, 39% 90%, 35% 18%, 0 18%);
+}
+
+/* Smoked Optical Holographic Glass Panel (4-corner or top-right chamfer + micro-grid) */
+.holo-frame {
+  position: relative;
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--holo) 5%, transparent), transparent 32%),
+    repeating-linear-gradient(0deg, transparent 0 19px, color-mix(in srgb, var(--text) 2.5%, transparent) 19px 20px),
+    repeating-linear-gradient(90deg, transparent 0 19px, color-mix(in srgb, var(--text) 2.5%, transparent) 19px 20px),
+    color-mix(in srgb, var(--panel) 78%, var(--bg) 22%);
+  border: 1px solid var(--line-mid);
+  box-shadow: inset 0 0 24px color-mix(in srgb, var(--bg) 65%, transparent);
+}
+.holo-frame::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  left: 14px;
+  width: 68px;
+  height: 2px;
+  background: var(--holo);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--holo) 70%, transparent);
+}
+.holo-frame::after {
+  content: "";
+  position: absolute;
+  bottom: -1px;
+  right: 14px;
+  width: 40px;
+  height: 1px;
+  background: color-mix(in srgb, var(--holo) 65%, transparent);
+}
+
+/* Octagonal 4-Corner Chamfered Holographic Container (Inspector / Card / Modal) */
+.octo-panel {
+  --oct: 14px;
+  --oct-color: var(--holo);
+  --oct-border: var(--line-mid);
+  position: relative;
+  isolation: isolate;
+  background: none;
+}
+.octo-panel::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  background: var(--oct-border);
+  clip-path: polygon(
+    evenodd,
+    var(--oct) 0, calc(100% - var(--oct)) 0, 100% var(--oct), 100% calc(100% - var(--oct)),
+    calc(100% - var(--oct)) 100%, var(--oct) 100%, 0 calc(100% - var(--oct)), 0 var(--oct), var(--oct) 0,
+    calc(var(--oct) + 1px) 1px, 1px calc(var(--oct) + 1px), 1px calc(100% - var(--oct) - 1px),
+    calc(var(--oct) + 1px) calc(100% - 1px), calc(100% - var(--oct) - 1px) calc(100% - 1px),
+    calc(100% - 1px) calc(100% - var(--oct) - 1px), calc(100% - 1px) calc(var(--oct) + 1px),
+    calc(100% - var(--oct) - 1px) 1px, calc(var(--oct) + 1px) 1px
+  );
+}
+.octo-panel::after {
+  content: "";
+  position: absolute;
+  inset: 1px;
+  z-index: -1;
+  background:
+    radial-gradient(ellipse 90% 42% at 50% 0%, color-mix(in srgb, var(--oct-color) 11%, transparent), transparent 72%),
+    repeating-linear-gradient(0deg, transparent 0 17px, color-mix(in srgb, var(--text) 2.6%, transparent) 17px 18px),
+    repeating-linear-gradient(90deg, transparent 0 17px, color-mix(in srgb, var(--text) 2.6%, transparent) 17px 18px),
+    color-mix(in srgb, var(--bg) 82%, var(--panel) 18%);
+  clip-path: polygon(
+    calc(var(--oct) - 0.5px) 0, calc(100% - var(--oct) + 0.5px) 0, 100% calc(var(--oct) - 0.5px),
+    100% calc(100% - var(--oct) + 0.5px), calc(100% - var(--oct) + 0.5px) 100%,
+    calc(var(--oct) - 0.5px) 100%, 0 calc(100% - var(--oct) + 0.5px), 0 calc(var(--oct) - 0.5px)
+  );
+}
+.octo-top-beam {
+  position: absolute;
+  top: 0;
+  left: 24px;
+  right: 24px;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--oct-color) 18%, var(--holo-core) 50%, var(--oct-color) 82%, transparent);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--oct-color) 75%, transparent);
+  pointer-events: none;
+}
+
+/* ==========================================================================
+   TRON: LEGACY BUTTON SYSTEM (.tbtn)
+   Optical Smoked Glass · Luminous Circuit Frame · Center Energy Rails ·
+   Detached [ ] Targeting Focus Reticle · Identity-Disc Busy Ring
+   ========================================================================== */
+.tbtn-slot {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+}
+
+/* Detached Tron: Legacy Targeting Focus Brackets [   ] */
+.tbtn-slot .focus-brackets,
+.focus-wrap .focus-brackets {
+  position: absolute;
+  inset: -5px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 110ms, inset 110ms;
+}
+.tbtn-slot[data-focus="true"] .focus-brackets,
+.tbtn:focus-visible ~ .focus-brackets,
+.focus-wrap[data-focus="true"] .focus-brackets {
+  opacity: 1;
+}
+.focus-brackets::before,
+.focus-brackets::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 10px;
+  border: 2px solid var(--focus-color, var(--holo-core));
+  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--focus-color, var(--holo)) 85%, transparent));
+}
+.focus-brackets::before {
+  left: 0;
+  border-right: 0;
+}
+.focus-brackets::after {
+  right: 0;
+  border-left: 0;
+}
+
+/* Core Button */
+.tbtn {
+  --cut: 9px;
+  --accent: var(--holo);
+  --accent-hi: var(--holo-hi);
+  --accent-core: var(--holo-core);
+  --border-a: 0.78;
+  --fill-a: 0.10;
+  --glow-a: 0.34;
+  --rail-a: 0.92;
+  --ink: var(--text);
+  --push: 0px;
+  --box: 44px;
+
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-height: var(--box);
+  min-width: 138px;
+  padding: 0 20px;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: 700 13px/1 var(--font-display);
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  transform: translateY(var(--push));
+  transition: transform 80ms, filter 120ms;
+}
+
+/* Outer glowing circuit wireframe (Octagonal 4-corner chamfer) */
+.tbtn::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  background: color-mix(in srgb, var(--accent) calc(var(--border-a) * 100%), transparent);
+  clip-path: polygon(
+    evenodd,
+    var(--cut) 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% calc(100% - var(--cut)),
+    calc(100% - var(--cut)) 100%, var(--cut) 100%, 0 calc(100% - var(--cut)), 0 var(--cut), var(--cut) 0,
+    calc(var(--cut) + 1.2px) 1.5px, 1.5px calc(var(--cut) + 1.2px), 1.5px calc(100% - var(--cut) - 1.2px),
+    calc(var(--cut) + 1.2px) calc(100% - 1.5px), calc(100% - var(--cut) - 1.2px) calc(100% - 1.5px),
+    calc(100% - 1.5px) calc(100% - var(--cut) - 1.2px), calc(100% - 1.5px) calc(var(--cut) + 1.2px),
+    calc(100% - var(--cut) - 1.2px) 1.5px, calc(var(--cut) + 1.2px) 1.5px
+  );
+}
+
+/* Smoked optical glass interior + luminous energy gradient */
+.tbtn::after {
+  content: "";
+  position: absolute;
+  inset: 1.5px;
+  z-index: -1;
+  background:
+    linear-gradient(180deg,
+      color-mix(in srgb, var(--accent) calc(var(--fill-a) * 145%), transparent) 0%,
+      color-mix(in srgb, var(--accent) calc(var(--fill-a) * 45%), transparent) 48%,
+      color-mix(in srgb, var(--accent) calc(var(--fill-a) * 115%), transparent) 100%),
+    repeating-linear-gradient(90deg, transparent 0 11px, color-mix(in srgb, var(--accent) 4%, transparent) 11px 12px),
+    color-mix(in srgb, var(--bg) 82%, var(--panel) 18%);
+  clip-path: polygon(
+    calc(var(--cut) - 0.5px) 0, calc(100% - var(--cut) + 0.5px) 0, 100% calc(var(--cut) - 0.5px),
+    100% calc(100% - var(--cut) + 0.5px), calc(100% - var(--cut) + 0.5px) 100%,
+    calc(var(--cut) - 0.5px) 100%, 0 calc(100% - var(--cut) + 0.5px), 0 calc(var(--cut) - 0.5px)
+  );
+}
+
+/* Luminous top/bottom center energy core bars on Primary & Critical */
+.tbtn .rail-top,
+.tbtn .rail-bot {
+  position: absolute;
+  left: 22%;
+  right: 22%;
+  height: 2px;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, var(--accent-core) 50%, transparent);
+  opacity: var(--rail-a);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 95%, transparent);
+}
+.tbtn .rail-top { top: 0; }
+.tbtn .rail-bot { bottom: 0; }
+
+/* Primary Luminous Glass CTA */
+.tbtn.primary {
+  --border-a: 0.92;
+  --fill-a: 0.16;
+  --glow-a: 0.44;
+  --ink: var(--accent-core);
+  filter: drop-shadow(0 0 9px color-mix(in srgb, var(--accent) calc(var(--glow-a) * 100%), transparent));
+  text-shadow: 0 0 10px color-mix(in srgb, var(--accent) 65%, transparent);
+}
+.tbtn.primary[data-state="hover"],
+button.tbtn.primary:hover:not(:disabled) {
+  --border-a: 1;
+  --fill-a: 0.34;
+  --glow-a: 0.78;
+  --rail-a: 1;
+}
+.tbtn.primary[data-state="pressed"],
+button.tbtn.primary:active:not(:disabled) {
+  --push: 1px;
+  --border-a: 1;
+  --fill-a: 0.92;
+  --ink: var(--bg);
+  --glow-a: 0.95;
+  text-shadow: none;
+}
+
+/* Secondary Holographic Wireframe Glass */
+.tbtn.secondary {
+  --accent: var(--muted);
+  --accent-hi: var(--text);
+  --accent-core: var(--text);
+  --border-a: 0.58;
+  --fill-a: 0.04;
+  --rail-a: 0;
+  --ink: var(--text);
+  font-family: var(--font-body);
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: none;
+}
+.tbtn.secondary[data-state="hover"],
+button.tbtn.secondary:hover:not(:disabled) {
+  --accent: var(--holo);
+  --border-a: 0.92;
+  --fill-a: 0.14;
+  --rail-a: 0.85;
+  filter: drop-shadow(0 0 7px color-mix(in srgb, var(--holo) 45%, transparent));
+}
+.tbtn.secondary[data-state="pressed"],
+button.tbtn.secondary:active:not(:disabled) {
+  --push: 1px;
+  --accent: var(--holo);
+  --border-a: 0.82;
+  --fill-a: 0.24;
+  --rail-a: 1;
+}
+
+/* Critical Laser Alert Button (Shared.Critical #FF4D4D) */
+.tbtn.critical {
+  --accent: var(--critical);
+  --accent-hi: var(--critical);
+  --accent-core: var(--text);
+  --border-a: 0.82;
+  --fill-a: 0.12;
+  --glow-a: 0.38;
+  --rail-a: 0.85;
+  --ink: var(--critical);
+  filter: drop-shadow(0 0 8px color-mix(in srgb, var(--critical) calc(var(--glow-a) * 100%), transparent));
+}
+.tbtn.critical[data-state="hover"],
+button.tbtn.critical:hover:not(:disabled) {
+  --border-a: 1;
+  --fill-a: 0.32;
+  --glow-a: 0.75;
+  --ink: var(--text);
+  text-shadow: 0 0 10px color-mix(in srgb, var(--critical) 85%, transparent);
+}
+.tbtn.critical[data-state="pressed"],
+button.tbtn.critical:active:not(:disabled) {
+  --push: 1px;
+  --border-a: 1;
+  --fill-a: 0.90;
+  --ink: var(--bg);
+  text-shadow: none;
+}
+
+/* Ghost / Footer Action (Floating keycap + beam underline on hover) */
+.tbtn.ghost {
+  min-width: auto;
+  padding: 0 12px;
+  --border-a: 0;
+  --fill-a: 0;
+  --rail-a: 0;
+  font-family: var(--font-body);
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: none;
+}
+.tbtn.ghost::before, .tbtn.ghost::after { display: none; }
+.tbtn.ghost[data-state="hover"],
+button.tbtn.ghost:hover:not(:disabled) {
+  color: var(--holo-core);
+  text-shadow: 0 0 10px color-mix(in srgb, var(--holo) 60%, transparent);
+  background: linear-gradient(180deg, transparent 92%, var(--holo) 92%);
+}
+.tbtn.ghost[data-state="pressed"] { --push: 1px; opacity: 0.8; }
+
+/* Icon Octagonal Disc Node (44 x 44) */
+.tbtn.icon-node {
+  min-width: 44px;
+  width: 44px;
+  padding: 0;
+  --cut: 10px;
+  --accent: var(--muted);
+  --border-a: 0.65;
+  --fill-a: 0.06;
+  --rail-a: 0;
+  font-size: 16px;
+}
+.tbtn.icon-node[data-state="hover"],
+button.tbtn.icon-node:hover:not(:disabled) {
+  --accent: var(--holo);
+  --border-a: 1;
+  --fill-a: 0.2;
+  filter: drop-shadow(0 0 9px color-mix(in srgb, var(--holo) 60%, transparent));
+}
+.tbtn.icon-node[data-state="pressed"] {
+  --push: 1px;
+  --accent: var(--holo);
+  --fill-a: 0.85;
+  --ink: var(--bg);
+}
+
+/* Faction-Bound Button Modifiers (Strictly DA_ArenaUIColorPalette) */
+.tbtn.f-cyan {
+  --accent: var(--t2-primary);
+  --accent-hi: var(--t2-highlight);
+  --accent-core: var(--t2-core);
+}
+.tbtn.f-orange {
+  --accent: var(--t1-primary);
+  --accent-hi: var(--t1-highlight);
+  --accent-core: var(--t1-core);
+}
+
+/* Disabled (De-Energized Circuit) & Busy */
+.tbtn[data-state="disabled"],
+button.tbtn:disabled {
+  opacity: 0.42;
+  filter: none !important;
+  text-shadow: none !important;
+  --rail-a: 0;
+  --fill-a: 0.02;
+}
+.tbtn[data-state="busy"],
+.tbtn[aria-busy="true"] {
+  --fill-a: 0.14;
+  --border-a: 0.9;
+}
+
+/* Tron Identity-Disc Segmented Radial Spinner */
+.disc-spin {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, currentColor 24%, transparent);
+  border-top-color: currentColor;
+  border-right-color: currentColor;
+  box-shadow: 0 0 8px color-mix(in srgb, currentColor 70%, transparent);
+  display: inline-block;
+  flex: none;
+  animation: spin 850ms linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ==========================================================================
+   TRON: LEGACY LIGHT-RAIL MENU NAV BLADE (.nav-blade)
+   ========================================================================== */
+.nav-blade {
+  --nb-accent: var(--holo);
+  --nb-core: var(--holo-core);
+  position: relative;
+  display: grid;
+  grid-template-columns: 32px 1fr auto;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 60px;
+  padding: 10px 18px 10px 20px;
+  background:
+    linear-gradient(90deg, color-mix(in srgb, var(--nb-accent) 4%, transparent), transparent 45%),
+    color-mix(in srgb, var(--bg) 74%, var(--panel) 26%);
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--line-mid);
+  clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 0 100%);
+  color: var(--muted);
+  text-align: left;
+  transition: 120ms;
+}
+.nav-blade::after {
+  content: "";
+  position: absolute;
+  top: 6px;
+  right: -5px;
+  width: 22px;
+  height: 1px;
+  background: var(--line-mid);
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+.nav-blade .nb-idx {
+  font: 700 11px/1 var(--font-display);
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  opacity: 0.72;
+}
+.nav-blade .nb-title {
+  display: block;
+  font: 700 16px/1.15 var(--font-display);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: inherit;
+}
+.nav-blade .nb-sub {
+  display: block;
+  margin-top: 4px;
+  font: 400 12px/1.2 var(--font-body);
+  color: var(--muted);
+}
+
+.nav-blade:hover,
+.nav-blade[data-state="hover"] {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--nb-accent) 62%, transparent);
+  border-left: 3px solid var(--nb-accent);
+  background:
+    linear-gradient(90deg, color-mix(in srgb, var(--nb-accent) 16%, transparent) 0%, color-mix(in srgb, var(--nb-accent) 4%, transparent) 55%, transparent 100%),
+    color-mix(in srgb, var(--bg) 72%, var(--panel) 28%);
+}
+.nav-blade:hover::after,
+.nav-blade[data-state="hover"]::after { background: var(--nb-accent); }
+
+.nav-blade[data-state="selected"],
+.nav-blade[aria-current="true"] {
+  color: var(--nb-core);
+  border-color: color-mix(in srgb, var(--nb-accent) 88%, transparent);
+  border-left: 4px solid var(--nb-core);
+  background:
+    linear-gradient(90deg, color-mix(in srgb, var(--nb-accent) 26%, transparent) 0%, color-mix(in srgb, var(--nb-accent) 9%, transparent) 58%, color-mix(in srgb, var(--panel) 60%, transparent) 100%),
+    color-mix(in srgb, var(--bg) 78%, transparent);
+  box-shadow: inset 10px 0 24px -10px color-mix(in srgb, var(--nb-accent) 75%, transparent);
+  text-shadow: 0 0 10px color-mix(in srgb, var(--nb-accent) 55%, transparent);
+}
+.nav-blade[data-state="selected"]::after,
+.nav-blade[aria-current="true"]::after {
+  background: var(--nb-core);
+  box-shadow: 0 0 8px var(--nb-accent);
+}
+.nav-blade[data-state="selected"] .nb-idx,
+.nav-blade[aria-current="true"] .nb-idx {
+  color: var(--nb-core);
+  opacity: 1;
+}
+.nav-blade[data-state="pressed"] { transform: translateY(1px); }
+.nav-blade[data-state="disabled"] { opacity: 0.4; pointer-events: none; }
+.nav-blade.danger { --nb-accent: var(--critical); --nb-core: var(--text); }
+.nav-blade.danger:hover { color: var(--critical); }
+
+/* ==========================================================================
+   TRON: LEGACY TAB (.tron-tab)
+   ========================================================================== */
+.tron-tab {
+  --tab-accent: var(--holo);
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 40px;
+  min-width: 112px;
+  padding: 0 16px;
+  background: color-mix(in srgb, var(--bg) 76%, var(--panel) 24%);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font: 700 12px/1 var(--font-display);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  clip-path: polygon(8px 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 0 100%, 0 8px);
+}
+.tron-tab .diamond {
+  width: 6px;
+  height: 6px;
+  transform: rotate(45deg);
+  border: 1px solid currentColor;
+  display: inline-block;
+}
+.tron-tab[data-state="hover"],
+.tron-tab:hover:not(:disabled) {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--tab-accent) 68%, transparent);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--tab-accent) 12%, transparent), color-mix(in srgb, var(--bg) 80%, transparent));
+}
+.tron-tab[data-state^="selected"],
+.tron-tab[aria-selected="true"] {
+  color: var(--holo-core);
+  border-color: color-mix(in srgb, var(--tab-accent) 90%, transparent);
+  border-bottom: 2px solid var(--tab-accent);
+  background: linear-gradient(0deg, color-mix(in srgb, var(--tab-accent) 24%, transparent), color-mix(in srgb, var(--bg) 82%, transparent) 78%);
+  box-shadow: inset 0 -8px 16px -8px color-mix(in srgb, var(--tab-accent) 85%, transparent);
+  text-shadow: 0 0 8px color-mix(in srgb, var(--tab-accent) 55%, transparent);
+}
+.tron-tab[data-state^="selected"] .diamond,
+.tron-tab[aria-selected="true"] .diamond {
+  background: currentColor;
+  box-shadow: 0 0 8px var(--tab-accent);
+}
+.tron-tab[data-state="selected-hover"] {
+  background: linear-gradient(0deg, color-mix(in srgb, var(--tab-accent) 34%, transparent), color-mix(in srgb, var(--bg) 76%, transparent) 82%);
+}
+.tron-tab[data-state="disabled"] { opacity: 0.4; }
+
+/* ==========================================================================
+   OCTAGONAL KEYCAPS, BADGES & TRON SETTINGS CONTROLS
+   ========================================================================== */
+kbd.key {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
+  height: 24px;
+  padding: 0 8px;
+  background: color-mix(in srgb, var(--bg) 85%, var(--panel) 15%);
+  border: 1px solid color-mix(in srgb, var(--holo) 62%, transparent);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--holo) 22%, transparent), inset 0 0 6px color-mix(in srgb, var(--holo) 12%, transparent);
+  clip-path: polygon(5px 0, calc(100% - 5px) 0, 100% 5px, 100% calc(100% - 5px), calc(100% - 5px) 100%, 5px 100%, 0 calc(100% - 5px), 0 5px);
+  font: 700 10px/1 var(--font-display);
+  letter-spacing: 0.08em;
+  color: var(--holo-core);
+}
+kbd.key.pad { border-radius: 999px; clip-path: none; min-width: 24px; padding: 0 6px; }
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 9px;
+  border: 1px solid var(--line-mid);
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  font: 700 10px/1 var(--font-display);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+  clip-path: polygon(5px 0, calc(100% - 5px) 0, 100% 5px, 100% calc(100% - 5px), calc(100% - 5px) 100%, 5px 100%, 0 calc(100% - 5px), 0 5px);
+}
+.badge.bright {
+  color: var(--holo-core);
+  border-color: color-mix(in srgb, var(--holo) 72%, transparent);
+  background: color-mix(in srgb, var(--holo) 12%, var(--bg));
+  box-shadow: 0 0 10px color-mix(in srgb, var(--holo) 25%, transparent);
+}
+.badge.critical {
+  color: var(--critical);
+  border-color: color-mix(in srgb, var(--critical) 78%, transparent);
+  background: color-mix(in srgb, var(--critical) 14%, var(--bg));
+  box-shadow: 0 0 10px color-mix(in srgb, var(--critical) 30%, transparent);
+}
+.badge.t1 {
+  color: var(--t1-highlight);
+  border-color: var(--t1-primary);
+  background: color-mix(in srgb, var(--t1-primary) 16%, var(--t1-deep));
+  box-shadow: 0 0 10px color-mix(in srgb, var(--t1-primary) 30%, transparent);
+}
+.badge.t2 {
+  color: var(--t2-highlight);
+  border-color: var(--t2-primary);
+  background: color-mix(in srgb, var(--t2-primary) 16%, var(--t2-deep));
+  box-shadow: 0 0 10px color-mix(in srgb, var(--t2-primary) 30%, transparent);
+}
+.diamond-dot {
+  width: 6px;
+  height: 6px;
+  transform: rotate(45deg);
+  background: currentColor;
+  box-shadow: 0 0 6px currentColor;
+  display: inline-block;
+  flex: none;
+}
+.diamond-dot.hollow { background: transparent; border: 1px solid currentColor; box-shadow: none; }
+
+/* Tron Circuit Switch */
+.tron-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  background: none;
+  border: 0;
+  padding: 0;
+  font: 700 11px/1 var(--font-display);
+  letter-spacing: 0.12em;
+  color: var(--muted);
+}
+.tron-switch[aria-checked="true"] { color: var(--holo-core); text-shadow: 0 0 8px color-mix(in srgb, var(--holo) 60%, transparent); }
+.tron-switch::after {
+  content: "";
+  width: 44px;
+  height: 18px;
+  border: 1px solid var(--line-mid);
+  padding: 3px;
+  background: linear-gradient(90deg, var(--muted) 0 34%, transparent 34%);
+  background-origin: content-box;
+  background-clip: content-box;
+  clip-path: polygon(5px 0, calc(100% - 5px) 0, 100% 5px, 100% calc(100% - 5px), calc(100% - 5px) 100%, 5px 100%, 0 calc(100% - 5px), 0 5px);
+}
+.tron-switch[aria-checked="true"]::after {
+  border-color: var(--holo);
+  background-image: linear-gradient(90deg, color-mix(in srgb, var(--holo) 22%, transparent) 0 62%, var(--holo-core) 62%);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--holo) 45%, transparent);
+}
+
+/* Tron Segmented Light-Bar Slider (echoing M_UI_TronHealthBar ticks!) */
+.tron-range {
+  display: grid;
+  grid-template-columns: 1fr 48px;
+  gap: 10px;
+  align-items: center;
+  width: 100%;
+}
+.tron-range input[type="range"] {
+  appearance: none;
+  width: 100%;
+  height: 6px;
+  margin: 0;
+  background:
+    repeating-linear-gradient(90deg, transparent 0 24%, var(--bg) 24% 25.2%),
+    linear-gradient(to right, var(--holo) 0 var(--val, 75%), color-mix(in srgb, var(--muted) 28%, transparent) var(--val, 75%));
+  box-shadow: 0 0 8px color-mix(in srgb, var(--holo) 35%, transparent);
+  cursor: pointer;
+}
+.tron-range input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  background: var(--holo-core);
+  border: 1.5px solid var(--bg);
+  transform: rotate(45deg);
+  box-shadow: 0 0 10px var(--holo);
+}
+.tron-range output {
+  font: 700 12px/1 var(--font-display);
+  color: var(--holo-core);
+  text-shadow: 0 0 8px color-mix(in srgb, var(--holo) 50%, transparent);
+  text-align: right;
+}
+
+/* Terminal Input Box */
+.tron-input {
+  width: 100%;
+  min-height: 40px;
+  padding: 0 14px;
+  background: color-mix(in srgb, var(--bg) 88%, var(--panel) 12%);
+  border: 1px solid var(--line-mid);
+  border-left: 2px solid var(--holo);
+  color: var(--text);
+  font-size: 13px;
+  outline: none;
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%);
+}
+.tron-input:focus {
+  border-color: var(--holo);
+  box-shadow: inset 6px 0 16px -8px color-mix(in srgb, var(--holo) 65%, transparent);
+}
+.tron-input::placeholder { color: var(--muted); }
+
+/* ==========================================================================
+   VIEW 01: FOUNDATIONS & TRON BUTTON SYSTEM BOARD (1920 x 1420)
+   ========================================================================== */
+.board-wrap {
+  position: relative;
+  width: 1920px;
+  max-width: 100%;
+  margin: 0 auto;
+  padding: 36px 52px 48px;
+  background:
+    radial-gradient(ellipse 55% 32% at 86% 0%, color-mix(in srgb, var(--holo) 10%, transparent), transparent 64%),
+    radial-gradient(ellipse 40% 25% at 12% 100%, color-mix(in srgb, var(--t2-primary) 6%, transparent), transparent 62%),
+    repeating-linear-gradient(0deg, transparent 0 47px, color-mix(in srgb, var(--muted) 4.5%, transparent) 47px 48px),
+    repeating-linear-gradient(90deg, transparent 0 47px, color-mix(in srgb, var(--muted) 4.5%, transparent) 47px 48px),
+    var(--bg);
+}
+.board-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 24px;
+  margin-bottom: 12px;
+}
+.board-title {
+  margin: 9px 0 0;
+  font: 800 42px/1 var(--font-display);
+  letter-spacing: 0.02em;
+  color: var(--holo-core);
+  text-shadow: 0 0 22px color-mix(in srgb, var(--holo) 45%, transparent);
+}
+.board-sub { margin: 7px 0 0; font-size: 14px; color: var(--muted); }
+.board-meta {
+  text-align: right;
+  font: 700 11px/1.65 var(--font-display);
+  letter-spacing: 0.14em;
+  color: var(--muted);
+}
+
+.spec-top {
+  display: grid;
+  grid-template-columns: 1.28fr 1fr;
+  gap: 18px;
+  margin-top: 18px;
+}
+.card-pad { padding: 16px 20px; }
+.sec-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.sec-head h2 {
+  margin: 0;
+  font: 700 12px/1 var(--font-display);
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--holo-core);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.sec-head span { font-size: 12px; color: var(--muted); }
+
+/* Palette Grid */
+.shared-5 { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+.sw {
+  padding: 8px;
+  background: color-mix(in srgb, var(--bg) 86%, transparent);
+  border: 1px solid var(--line);
+}
+.sw-bar {
+  height: 24px;
+  margin-bottom: 6px;
+  border: 1px solid color-mix(in srgb, var(--text) 16%, transparent);
+}
+.sw strong { display: block; font-size: 11px; color: var(--text); }
+.sw code { display: block; font: 700 10px/1.4 var(--font-display); color: var(--muted); }
+.sw small { display: block; font-size: 10px; color: var(--muted); }
+
+.faction-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+.f-box {
+  padding: 9px 11px;
+  background: color-mix(in srgb, var(--bg) 86%, transparent);
+  border: 1px solid var(--line);
+}
+.f-head {
+  display: flex;
+  justify-content: space-between;
+  font: 700 10px/1 var(--font-display);
+  letter-spacing: 0.12em;
+  margin-bottom: 7px;
+}
+.f-ramp { display: grid; grid-template-columns: repeat(8, 1fr); gap: 3px; }
+.f-ramp div { height: 20px; border: 1px solid color-mix(in srgb, var(--text) 12%, transparent); }
+.f-lbl { display: grid; grid-template-columns: repeat(8, 1fr); gap: 3px; margin-top: 3px; font-size: 9px; color: var(--muted); text-align: center; }
+
+/* Anatomy Blueprint Box */
+.anatomy-grid {
+  display: grid;
+  grid-template-columns: 1.15fr 0.85fr;
+  gap: 12px;
+}
+.anatomy-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 18px 14px;
+  background: color-mix(in srgb, var(--bg) 90%, transparent);
+  border: 1px solid var(--line);
+}
+.anatomy-notes {
+  display: grid;
+  gap: 7px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.anatomy-notes div {
+  padding: 7px 10px;
+  background: color-mix(in srgb, var(--bg) 85%, transparent);
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--holo);
+}
+.anatomy-notes strong {
+  color: var(--text);
+  font-family: var(--font-display);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  margin-right: 6px;
+}
+
+/* Matrix Table */
+.matrix-wrap { margin-top: 18px; }
+table.matrix { width: 100%; border-spacing: 0; table-layout: fixed; }
+table.matrix thead th {
+  padding: 10px 8px;
+  font: 700 10.5px/1 var(--font-display);
+  letter-spacing: 0.14em;
+  color: var(--muted);
+  text-transform: uppercase;
+  border-bottom: 1px solid var(--line);
+  text-align: center;
+}
+table.matrix thead th:first-child { text-align: left; padding-left: 18px; width: 226px; }
+table.matrix tbody th {
+  padding: 13px 10px 13px 18px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  font-weight: 700;
+}
+table.matrix tbody th small {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--muted);
+}
+table.matrix tbody td {
+  padding: 13px 8px;
+  text-align: center;
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+}
+table.matrix tbody tr:last-child th,
+table.matrix tbody tr:last-child td { border-bottom: 0; }
+
+/* Bottom Row of Foundations: Faction Variants + Tabs + Tron Controls */
+.spec-bot {
+  display: grid;
+  grid-template-columns: 1.18fr 1.02fr 0.95fr;
+  gap: 18px;
+  margin-top: 18px;
+}
+.faction-demo-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.f-demo-col {
+  padding: 12px;
+  border: 1px solid var(--line);
+  display: grid;
+  gap: 10px;
+  justify-items: stretch;
+}
+.tab-6 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.tab-cell {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 10px 6px;
+  background: color-mix(in srgb, var(--bg) 86%, transparent);
+  border: 1px solid var(--line);
+}
+.tab-cell small { font-size: 10.5px; color: var(--muted); }
+.ctrl-stack { display: grid; gap: 9px; }
+.ctrl-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  background: color-mix(in srgb, var(--bg) 86%, transparent);
+  border: 1px solid var(--line);
+  font-size: 12.5px;
+}
+
+/* ==========================================================================
+   FULL-SCREEN 1920x1080 GAME UI STAGE
+   ========================================================================== */
+.screen-1080 {
+  position: relative;
+  width: 1920px;
+  height: 1080px;
+  max-width: 100%;
+  margin: 0 auto;
+  overflow: hidden;
+  background: var(--bg);
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+}
+.grid-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 52% 38% at 84% 6%, color-mix(in srgb, var(--holo) 10%, transparent), transparent 64%),
+    radial-gradient(ellipse 40% 35% at 15% 94%, color-mix(in srgb, var(--t2-primary) 5%, transparent), transparent 65%),
+    repeating-linear-gradient(0deg, transparent 0 63px, color-mix(in srgb, var(--muted) 4%, transparent) 63px 64px),
+    repeating-linear-gradient(90deg, transparent 0 63px, color-mix(in srgb, var(--muted) 4%, transparent) 63px 64px),
+    var(--bg);
+}
+.action-bar {
+  position: relative;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 68px;
+  padding: 0 84px;
+  background: color-mix(in srgb, var(--bg) 90%, transparent);
+  border-top: 1px solid color-mix(in srgb, var(--holo) 34%, transparent);
+  box-shadow: 0 -1px 16px color-mix(in srgb, var(--holo) 10%, transparent);
+  backdrop-filter: blur(10px);
+}
+.action-prompts { display: flex; align-items: center; gap: 26px; }
+.prompt-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font: 700 12px/1 var(--font-display);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text);
+}
+.action-meta {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  font: 700 10.5px/1 var(--font-display);
+  letter-spacing: 0.16em;
+  color: var(--muted);
+}
+
+/* ---------- VIEW 02: MAIN MENU ---------- */
+.mm-bg {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background:
+    radial-gradient(ellipse 36% 44% at 64% 48%, color-mix(in srgb, var(--t2-primary) 13%, transparent), transparent 70%),
+    radial-gradient(ellipse 24% 34% at 54% 44%, color-mix(in srgb, var(--t1-primary) 10%, transparent), transparent 68%),
+    linear-gradient(90deg, var(--bg) 0%, var(--bg) 68%, color-mix(in srgb, var(--bg) 76%, transparent) 74%, color-mix(in srgb, var(--bg) 16%, transparent) 84%, color-mix(in srgb, var(--bg) 12%, transparent) 100%),
+    linear-gradient(180deg, color-mix(in srgb, var(--bg) 84%, transparent) 0%, transparent 18%, transparent 76%, var(--bg) 100%),
+    url("../../../Content/Splash/Splash.png") right center / cover no-repeat;
+}
+.mm-disc-watermark {
+  position: absolute;
+  left: -130px;
+  top: 160px;
+  width: 680px;
+  height: 680px;
+  z-index: 1;
+  pointer-events: none;
+  opacity: 0.14;
+}
+.mm-top {
+  position: relative;
+  z-index: 4;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  padding: 50px 84px 0;
+}
+.mm-body {
+  position: relative;
+  z-index: 4;
+  display: grid;
+  grid-template-columns: 460px 1fr 380px;
+  align-items: end;
+  gap: 32px;
+  padding: 0 84px 44px;
+}
+.mm-wordmark {
+  margin: 12px 0 14px;
+  font: 800 66px/0.94 var(--font-display);
+  letter-spacing: 0.02em;
+  color: var(--holo-core);
+  text-shadow: 0 0 28px color-mix(in srgb, var(--holo) 52%, transparent), 0 0 4px var(--holo-core);
+}
+.mm-nav-stack { display: grid; gap: 10px; margin-top: 26px; }
+.mm-divider {
+  height: 1px;
+  margin: 5px 0;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--holo) 45%, transparent), var(--line) 55%, transparent);
+}
+.mm-profile {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 13px 20px;
+  min-width: 330px;
+}
+.disc-avatar {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 1.5px solid var(--holo);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--holo) 45%, transparent), inset 0 0 10px color-mix(in srgb, var(--holo) 22%, transparent);
+  display: grid;
+  place-items: center;
+  font: 800 13px/1 var(--font-display);
+  color: var(--holo-core);
+  background: var(--bg);
+  flex: none;
+}
+
+/* ---------- VIEW 03: SESSION BROWSER ---------- */
+.page-header { position: relative; z-index: 4; padding: 44px 84px 0; }
+.page-header-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 24px;
+  margin-bottom: 14px;
+}
+.page-h1 {
+  margin: 8px 0 0;
+  font: 800 50px/1 var(--font-display);
+  letter-spacing: 0.02em;
+  color: var(--holo-core);
+  text-shadow: 0 0 20px color-mix(in srgb, var(--holo) 40%, transparent);
+}
+.browser-work {
+  position: relative;
+  z-index: 4;
+  display: grid;
+  grid-template-columns: 1fr 390px;
+  gap: 26px;
+  padding: 20px 84px 24px;
+  min-height: 0;
+}
+.browser-toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+table.session-tbl { width: 100%; border-spacing: 0; }
+table.session-tbl thead th {
+  padding: 12px 14px;
+  font: 700 10.5px/1 var(--font-display);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--muted);
+  text-align: left;
+  border-bottom: 1px solid var(--line-mid);
+}
+.s-row td {
+  padding: 15px 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--muted) 15%, transparent);
+  font-size: 13.5px;
+}
+.s-row:hover td { background: color-mix(in srgb, var(--holo) 6%, transparent); }
+.s-row.selected td {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--holo) 16%, transparent), color-mix(in srgb, var(--holo) 5%, transparent));
+  border-top: 1px solid color-mix(in srgb, var(--holo) 68%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--holo) 68%, transparent);
+}
+.s-row.selected td:first-child { box-shadow: inset 4px 0 0 var(--holo-core); }
+.s-row.full { opacity: 0.5; }
+.seg-meter { display: inline-flex; align-items: center; gap: 10px; font: 700 12px/1 var(--font-display); }
+.seg-track {
+  width: 72px;
+  height: 5px;
+  background: repeating-linear-gradient(90deg, transparent 0 11px, var(--bg) 11px 13px), var(--line);
+  position: relative;
+}
+.seg-track span {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  background: repeating-linear-gradient(90deg, var(--holo) 0 11px, transparent 11px 13px);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--holo) 70%, transparent);
+}
+.ping-val { font: 700 13px/1 var(--font-display); color: var(--holo-core); }
+.ping-val.crit { color: var(--critical); text-shadow: 0 0 8px color-mix(in srgb, var(--critical) 65%, transparent); }
+
+/* ---------- VIEW 04: DUAL-FACTION TRON LOBBY ---------- */
+.lobby-work {
+  position: relative;
+  z-index: 4;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  gap: 18px;
+  padding: 18px 84px 24px;
+}
+.lobby-teams {
+  display: grid;
+  grid-template-columns: 1fr 144px 1fr;
+  gap: 22px;
+  align-items: stretch;
+}
+.f-col {
+  --fc-pri: var(--t1-primary);
+  --fc-hi: var(--t1-highlight);
+  --fc-core: var(--t1-core);
+  --fc-mut: var(--t1-muted);
+  --fc-edge: var(--t1-edge);
+  --fc-surf: var(--t1-surface);
+  --fc-deep: var(--t1-deep);
+
+  position: relative;
+  isolation: isolate;
+  padding: 22px;
+  display: flex;
+  flex-direction: column;
+}
+.f-col.cyan {
+  --fc-pri: var(--t2-primary);
+  --fc-hi: var(--t2-highlight);
+  --fc-core: var(--t2-core);
+  --fc-mut: var(--t2-muted);
+  --fc-edge: var(--t2-edge);
+  --fc-surf: var(--t2-surface);
+  --fc-deep: var(--t2-deep);
+}
+.f-col::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  background: color-mix(in srgb, var(--fc-pri) 62%, var(--fc-edge));
+  clip-path: polygon(
+    evenodd,
+    16px 0, calc(100% - 16px) 0, 100% 16px, 100% calc(100% - 16px),
+    calc(100% - 16px) 100%, 16px 100%, 0 calc(100% - 16px), 0 16px, 16px 0,
+    17px 1.5px, 1.5px 17px, 1.5px calc(100% - 17px), 17px calc(100% - 1.5px),
+    calc(100% - 17px) calc(100% - 1.5px), calc(100% - 1.5px) calc(100% - 17px),
+    calc(100% - 1.5px) 17px, calc(100% - 17px) 1.5px, 17px 1.5px
+  );
+}
+.f-col::after {
+  content: "";
+  position: absolute;
+  inset: 1.5px;
+  z-index: -1;
+  background:
+    radial-gradient(ellipse 90% 35% at 50% 0%, color-mix(in srgb, var(--fc-pri) 22%, transparent), transparent 72%),
+    repeating-linear-gradient(0deg, transparent 0 21px, color-mix(in srgb, var(--fc-pri) 4%, transparent) 21px 22px),
+    linear-gradient(180deg, color-mix(in srgb, var(--fc-surf) 76%, var(--bg)), color-mix(in srgb, var(--fc-deep) 88%, var(--bg)) 78%);
+  clip-path: polygon(
+    15.5px 0, calc(100% - 15.5px) 0, 100% 15.5px, 100% calc(100% - 15.5px),
+    calc(100% - 15.5px) 100%, 15.5px 100%, 0 calc(100% - 15.5px), 0 15.5px
+  );
+}
+.f-col-beam {
+  position: absolute;
+  top: 0;
+  left: 24px;
+  right: 24px;
+  height: 3px;
+  background: linear-gradient(90deg, transparent, var(--fc-pri) 15%, var(--fc-core) 50%, var(--fc-pri) 85%, transparent);
+  box-shadow: 0 0 16px var(--fc-pri);
+}
+.f-col-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding-bottom: 14px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--fc-pri) 35%, transparent);
+}
+.f-col-head h2 {
+  margin: 0;
+  font: 800 23px/1 var(--font-display);
+  letter-spacing: 0.1em;
+  color: var(--fc-pri);
+  text-shadow: 0 0 16px color-mix(in srgb, var(--fc-pri) 65%, transparent);
+}
+.p-rows { display: grid; gap: 10px; flex: 1; }
+.p-slot {
+  display: grid;
+  grid-template-columns: 34px 1fr auto auto;
+  align-items: center;
+  gap: 14px;
+  min-height: 62px;
+  padding: 0 16px;
+  background: color-mix(in srgb, var(--bg) 62%, var(--fc-surf) 38%);
+  border: 1px solid var(--fc-edge);
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%);
+}
+.p-slot.local {
+  border-color: var(--fc-pri);
+  border-left: 4px solid var(--fc-core);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--fc-pri) 22%, var(--fc-surf)), color-mix(in srgb, var(--bg) 58%, var(--fc-surf)));
+  box-shadow: inset 10px 0 22px -10px var(--fc-pri);
+}
+.p-slot.empty {
+  background: color-mix(in srgb, var(--bg) 66%, transparent);
+  border: 1px dashed var(--fc-edge);
+  clip-path: none;
+  color: var(--muted);
+}
+.vs-disc {
+  position: relative;
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  border: 1.5px solid color-mix(in srgb, var(--holo) 58%, transparent);
+  box-shadow: 0 0 18px color-mix(in srgb, var(--holo) 24%, transparent), inset 0 0 18px color-mix(in srgb, var(--holo) 16%, transparent);
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+}
+.vs-disc::before {
+  content: "";
+  position: absolute;
+  inset: 7px;
+  border-radius: 50%;
+  border: 1.5px dashed color-mix(in srgb, var(--holo) 45%, transparent);
+}
+.vs-disc span {
+  font: 800 22px/1 var(--font-display);
+  letter-spacing: 0.08em;
+  color: var(--holo-core);
+  text-shadow: 0 0 12px color-mix(in srgb, var(--holo) 65%, transparent);
+}
+
+/* ---------- VIEW 05: PAUSE OVERLAY + TRON MODAL DIALOGS ---------- */
+.pause-stage {
+  position: relative;
+  width: 1920px;
+  height: 1080px;
+  max-width: 100%;
+  margin: 0 auto;
+  background: var(--bg);
+  display: grid;
+  grid-template-columns: 1.04fr 0.96fr;
+  overflow: hidden;
+}
+.pause-left {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 44px 52px 32px;
+  border-right: 1px solid color-mix(in srgb, var(--holo) 30%, transparent);
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--bg) 96%, transparent) 0%, color-mix(in srgb, var(--bg) 82%, transparent) 22%, color-mix(in srgb, var(--bg) 78%, transparent) 100%),
+    linear-gradient(90deg, color-mix(in srgb, var(--bg) 96%, transparent) 0%, color-mix(in srgb, var(--bg) 84%, transparent) 58%, color-mix(in srgb, var(--bg) 68%, transparent) 100%),
+    radial-gradient(ellipse 68% 54% at 62% 52%, color-mix(in srgb, var(--t2-primary) 12%, transparent), transparent 68%), repeating-linear-gradient(0deg, transparent 0 47px, color-mix(in srgb, var(--muted) 5%, transparent) 47px 48px), repeating-linear-gradient(90deg, transparent 0 47px, color-mix(in srgb, var(--muted) 5%, transparent) 47px 48px), var(--bg);
+}
+.dialogs-right {
+  padding: 44px 52px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  background:
+    radial-gradient(ellipse 65% 42% at 80% 8%, color-mix(in srgb, var(--holo) 9%, transparent), transparent 64%),
+    repeating-linear-gradient(0deg, transparent 0 47px, color-mix(in srgb, var(--muted) 3.5%, transparent) 47px 48px),
+    repeating-linear-gradient(90deg, transparent 0 47px, color-mix(in srgb, var(--muted) 3.5%, transparent) 47px 48px),
+    var(--bg);
+}
+.tron-modal {
+  padding: 22px 26px 20px;
+}
+.tron-modal.crit {
+  --oct-color: var(--critical);
+  --oct-border: color-mix(in srgb, var(--critical) 72%, transparent);
+}
+.tron-toast {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 11px 16px;
+  background: color-mix(in srgb, var(--bg) 82%, var(--panel) 18%);
+  border: 1px solid color-mix(in srgb, var(--holo) 45%, transparent);
+  border-left: 3px solid var(--holo-core);
+  box-shadow: inset 8px 0 18px -10px color-mix(in srgb, var(--holo) 75%, transparent);
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%);
+}
+.tron-toast.crit {
+  border-color: color-mix(in srgb, var(--critical) 65%, transparent);
+  border-left: 3px solid var(--critical);
+  box-shadow: inset 8px 0 18px -10px var(--critical);
+}
+
+dialog.live-dialog {
+  width: min(520px, calc(100% - 32px));
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: var(--text);
+}
+dialog.live-dialog::backdrop {
+  background: color-mix(in srgb, var(--bg) 84%, transparent);
+  backdrop-filter: blur(4px);
+}
+</style>
+</head>
+<body data-theme="neutral">
+
+<!-- ==================== INTERACTIVE PREVIEW BAR ==================== -->
+<nav class="studio-bar" aria-label="视图与阵营色切换">
+  <div class="studio-id">
+    <span class="tron-slash"><i></i><i></i><i></i></span>
+    MAYHEM // TRON: LEGACY UI v2.0
+  </div>
+  <div class="studio-tabs" role="tablist">
+    <button class="studio-tab" role="tab" data-view="foundations" aria-selected="true">01 TRON 按钮与视觉基础</button>
+    <button class="studio-tab" role="tab" data-view="mainmenu" aria-selected="false">02 主菜单 W_MainMenu</button>
+    <button class="studio-tab" role="tab" data-view="browser" aria-selected="false">03 房间浏览 W_SessionBrowser</button>
+    <button class="studio-tab" role="tab" data-view="lobby" aria-selected="false">04 双阵营大厅 W_Lobby</button>
+    <button class="studio-tab" role="tab" data-view="pause" aria-selected="false">05 暂停菜单与弹窗系统</button>
+  </div>
+  <div class="studio-controls">
+    <button class="pill-toggle" data-set-theme="neutral" aria-pressed="true">SHARED</button>
+    <button class="pill-toggle" data-set-theme="cyan" aria-pressed="false" style="color:var(--t2-primary)">CYAN</button>
+    <button class="pill-toggle" data-set-theme="orange" aria-pressed="false" style="color:var(--t1-primary)">ORANGE</button>
+    <button class="pill-toggle" id="toggle-input" aria-pressed="false">KBM</button>
+  </div>
+</nav>
+
+<!-- ==================================================================================
+     VIEW 01: TRON LEGACY FOUNDATIONS & BUTTON SYSTEM SHEET
+     ================================================================================== -->
+<section class="view-panel active" id="view-foundations">
+  <div class="board-wrap">
+    <header class="board-header">
+      <div>
+        <div class="eyebrow"><span class="tron-slash"><i></i><i></i><i></i></span>PROJECT MAYHEM // TRON: LEGACY UI SYSTEM v2.0</div>
+        <h1 class="board-title">HOLOGRAPHIC UI &amp; BUTTON SPEC</h1>
+        <p class="board-sub">参考《创：战纪》全息光玻璃、发光能量双轨、八角切角、分离式瞄准括号焦点框与 Identity-Disc 环形加载器重做，100% 遵循 DA_ArenaUIColorPalette 21 色</p>
+      </div>
+      <div class="board-meta">
+        STYLE DNA: TRON LEGACY × TOPBAR / HEALTHBAR<br>
+        PALETTE: DA_ArenaUIColorPalette (21 sRGB)<br>
+        GLASS: SMOKED OBSIDIAN + EMISSIVE LIGHT RAILS
+      </div>
+    </header>
+    <div class="tron-rail"></div>
+
+    <!-- Top Row: Palette + Tron Button Anatomy -->
+    <div class="spec-top">
+      <div class="holo-frame card-pad">
+        <div class="sec-head">
+          <h2><span class="diamond-dot"></span>01 · 光路色彩语义映射 DA_ARENAUICOLORPALETTE</h2>
+          <span>跨阵营菜单采用冰白全息光（Shared）；阵营语境无缝切换青蓝 / 橙红光路</span>
+        </div>
+        <div class="shared-5">
+          <div class="sw">
+            <div class="sw-bar" style="background:var(--bg)"></div>
+            <strong>Shared.Background</strong><code>#080D12</code><small>暗黑玻璃基底 / 实心反白字</small>
+          </div>
+          <div class="sw">
+            <div class="sw-bar" style="background:var(--panel)"></div>
+            <strong>Shared.Panel</strong><code>#121B23</code><small>烟熏玻璃面板 / 暗格底面</small>
+          </div>
+          <div class="sw">
+            <div class="sw-bar" style="background:var(--text);box-shadow:0 0 12px color-mix(in srgb,var(--text) 55%,transparent)"></div>
+            <strong>Shared.Text</strong><code>#DDE8EF</code><small>全息白热光核 / 能量导轨</small>
+          </div>
+          <div class="sw">
+            <div class="sw-bar" style="background:var(--muted)"></div>
+            <strong>Shared.TextMuted</strong><code>#8C9CA8</code><small>外围线框 / 刻度 / 辅文</small>
+          </div>
+          <div class="sw">
+            <div class="sw-bar" style="background:var(--critical);box-shadow:0 0 12px color-mix(in srgb,var(--critical) 65%,transparent)"></div>
+            <strong>Shared.Critical</strong><code>#FF4D4D</code><small>危险激光边 / 断线警示</small>
+          </div>
+        </div>
+        <div class="faction-2">
+          <div class="f-box" style="border-color:var(--t1-edge)">
+            <div class="f-head"><span style="color:var(--t1-primary)">TEAM 1 · ORANGE LIGHT CIRCUIT</span><span style="color:var(--muted)">#FF5A1F</span></div>
+            <div class="f-ramp">
+              <div style="background:var(--t1-core)"></div><div style="background:var(--t1-highlight)"></div>
+              <div style="background:var(--t1-primary)"></div><div style="background:var(--t1-secondary)"></div>
+              <div style="background:var(--t1-muted)"></div><div style="background:var(--t1-edge)"></div>
+              <div style="background:var(--t1-surface)"></div><div style="background:var(--t1-deep)"></div>
+            </div>
+            <div class="f-lbl"><span>Core</span><span>High</span><span>Pri</span><span>Sec</span><span>Mut</span><span>Edge</span><span>Surf</span><span>Deep</span></div>
+          </div>
+          <div class="f-box" style="border-color:var(--t2-edge)">
+            <div class="f-head"><span style="color:var(--t2-primary)">TEAM 2 · CYAN LIGHT CIRCUIT</span><span style="color:var(--muted)">#00D8FF</span></div>
+            <div class="f-ramp">
+              <div style="background:var(--t2-core)"></div><div style="background:var(--t2-highlight)"></div>
+              <div style="background:var(--t2-primary)"></div><div style="background:var(--t2-secondary)"></div>
+              <div style="background:var(--t2-muted)"></div><div style="background:var(--t2-edge)"></div>
+              <div style="background:var(--t2-surface)"></div><div style="background:var(--t2-deep)"></div>
+            </div>
+            <div class="f-lbl"><span>Core</span><span>High</span><span>Pri</span><span>Sec</span><span>Mut</span><span>Edge</span><span>Surf</span><span>Deep</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="holo-frame card-pad">
+        <div class="sec-head">
+          <h2><span class="diamond-dot"></span>02 · TRON 按钮结构拆解 ANATOMY</h2>
+          <span>发光能量双轨 · 八角烟熏玻璃 · 分离式瞄准焦点框</span>
+        </div>
+        <div class="anatomy-grid">
+          <div class="anatomy-stage">
+            <div class="tbtn-slot" data-focus="true">
+              <span class="tbtn primary" data-state="hover" style="--box:52px;min-width:210px;font-size:14px">
+                <span class="rail-top"></span><span class="rail-bot"></span>
+                <span>DEPLOY</span>
+                <span class="tail-slashes"><i></i><i></i><i></i></span>
+              </span>
+              <span class="focus-brackets"></span>
+            </div>
+            <div style="font:700 10px/1.4 var(--font-display);letter-spacing:0.12em;color:var(--muted);text-align:center">
+              OCTAGONAL GLASS + CORE RAIL BLOOM + [ ] RETICLE
+            </div>
+          </div>
+          <div class="anatomy-notes">
+            <div><strong>01 OCTAGONAL GLASS</strong>9px 四角 45° 切角烟熏玻璃，内含微网格，告别扁平实心色块。</div>
+            <div><strong>02 CORE LIGHT RAILS</strong>上下居中白热发光导轨 + 光学辉光，悬停时玻璃内部充能提亮。</div>
+            <div><strong>03 [ ] TARGET RETICLE</strong>焦点态使用分离式发光瞄准括号（+5px 外扩），手柄导航极易识别。</div>
+            <div><strong>04 TAIL SLASHES ///</strong>复用血条同源 3 段递减斜切尾块与 Identity-Disc 环形加载器。</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Middle Row: 6x6 Tron Button Matrix -->
+    <div class="holo-frame matrix-wrap">
+      <div style="padding:13px 18px 8px" class="sec-head">
+        <h2><span class="diamond-dot"></span>03 · TRON: LEGACY 统一按钮与导航全状态矩阵</h2>
+        <span>高 44px（导航刃 60px）· 悬停充能辉光 · 按下瞬间白热脉冲 (+1px) · 禁用断电熄灭 (42%)</span>
+      </div>
+      <table class="matrix">
+        <thead>
+          <tr>
+            <th>层级与用途</th>
+            <th>DEFAULT 待机充能</th>
+            <th>HOVER 能量激活</th>
+            <th>PRESSED 脉冲触发</th>
+            <th>FOCUS 瞄准括号焦点</th>
+            <th>DISABLED 断电熄灭</th>
+            <th>BUSY 身份盘加载</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th>Primary 光核主操作<small>开始匹配、应用、确认 · 双轨白热辉光</small></th>
+            <td><span class="tbtn primary" data-state="default"><span class="rail-top"></span><span class="rail-bot"></span>PLAY NOW</span></td>
+            <td><span class="tbtn primary" data-state="hover"><span class="rail-top"></span><span class="rail-bot"></span>PLAY NOW</span></td>
+            <td><span class="tbtn primary" data-state="pressed"><span class="rail-top"></span><span class="rail-bot"></span>PLAY NOW</span></td>
+            <td><span class="tbtn-slot" data-focus="true"><span class="tbtn primary" data-state="default"><span class="rail-top"></span><span class="rail-bot"></span>PLAY NOW</span><span class="focus-brackets"></span></span></td>
+            <td><span class="tbtn primary" data-state="disabled"><span class="rail-top"></span><span class="rail-bot"></span>PLAY NOW</span></td>
+            <td><span class="tbtn primary" data-state="busy"><span class="rail-top"></span><span class="rail-bot"></span><span class="disc-spin"></span>JOINING</span></td>
+          </tr>
+          <tr>
+            <th>Secondary 全息线框次操作<small>取消、刷新、恢复默认 · 悬停点亮双轨</small></th>
+            <td><span class="tbtn secondary" data-state="default"><span class="rail-top"></span><span class="rail-bot"></span>Restore Default</span></td>
+            <td><span class="tbtn secondary" data-state="hover"><span class="rail-top"></span><span class="rail-bot"></span>Restore Default</span></td>
+            <td><span class="tbtn secondary" data-state="pressed"><span class="rail-top"></span><span class="rail-bot"></span>Restore Default</span></td>
+            <td><span class="tbtn-slot" data-focus="true"><span class="tbtn secondary" data-state="default"><span class="rail-top"></span><span class="rail-bot"></span>Restore Default</span><span class="focus-brackets"></span></span></td>
+            <td><span class="tbtn secondary" data-state="disabled"><span class="rail-top"></span><span class="rail-bot"></span>Restore Default</span></td>
+            <td><span class="tbtn secondary" data-state="busy"><span class="rail-top"></span><span class="rail-bot"></span><span class="disc-spin"></span>Refreshing</span></td>
+          </tr>
+          <tr>
+            <th>Critical 激光危险操作<small>离开对局、退出游戏 · Shared.Critical</small></th>
+            <td><span class="tbtn critical" data-state="default"><span class="rail-top"></span><span class="rail-bot"></span>Leave Match</span></td>
+            <td><span class="tbtn critical" data-state="hover"><span class="rail-top"></span><span class="rail-bot"></span>Leave Match</span></td>
+            <td><span class="tbtn critical" data-state="pressed"><span class="rail-top"></span><span class="rail-bot"></span>Leave Match</span></td>
+            <td><span class="tbtn-slot" data-focus="true" style="--focus-color:var(--critical)"><span class="tbtn critical" data-state="default"><span class="rail-top"></span><span class="rail-bot"></span>Leave Match</span><span class="focus-brackets"></span></span></td>
+            <td><span class="tbtn critical" data-state="disabled"><span class="rail-top"></span><span class="rail-bot"></span>Leave Match</span></td>
+            <td><span class="tbtn critical" data-state="busy"><span class="rail-top"></span><span class="rail-bot"></span><span class="disc-spin"></span>Leaving</span></td>
+          </tr>
+          <tr>
+            <th>Ghost 光束底栏操作<small>返回、键鼠/手柄动作条 · 八角键帽</small></th>
+            <td><span class="tbtn ghost" data-state="default"><kbd class="key">ESC</kbd> Back</span></td>
+            <td><span class="tbtn ghost" data-state="hover"><kbd class="key">ESC</kbd> Back</span></td>
+            <td><span class="tbtn ghost" data-state="pressed"><kbd class="key">ESC</kbd> Back</span></td>
+            <td><span class="tbtn-slot" data-focus="true"><span class="tbtn ghost" data-state="default"><kbd class="key">ESC</kbd> Back</span><span class="focus-brackets"></span></span></td>
+            <td><span class="tbtn ghost" data-state="disabled"><kbd class="key">ESC</kbd> Back</span></td>
+            <td><span style="color:var(--muted);opacity:.5">—</span></td>
+          </tr>
+          <tr>
+            <th>Icon 八角身份节点<small>44×44 · 关闭、刷新、展开</small></th>
+            <td><span class="tbtn icon-node" data-state="default">×</span></td>
+            <td><span class="tbtn icon-node" data-state="hover">×</span></td>
+            <td><span class="tbtn icon-node" data-state="pressed">×</span></td>
+            <td><span class="tbtn-slot" data-focus="true"><span class="tbtn icon-node" data-state="default">×</span><span class="focus-brackets"></span></span></td>
+            <td><span class="tbtn icon-node" data-state="disabled">×</span></td>
+            <td><span class="tbtn icon-node" data-state="busy"><span class="disc-spin"></span></span></td>
+          </tr>
+          <tr>
+            <th>Menu Nav 光轨导航刃<small>主菜单 / 暂停菜单 · 发光左柱 + /// 尾块</small></th>
+            <td><div class="nav-blade" style="min-height:44px;padding:6px 12px;gap:8px;grid-template-columns:22px 1fr auto"><span class="nb-idx">02</span><span class="nb-title" style="font-size:12px">HOST</span><span class="tail-slashes"><i></i><i></i><i></i></span></div></td>
+            <td><div class="nav-blade" data-state="hover" style="min-height:44px;padding:6px 12px;gap:8px;grid-template-columns:22px 1fr auto"><span class="nb-idx">02</span><span class="nb-title" style="font-size:12px">HOST</span><span class="tail-slashes"><i></i><i></i><i></i></span></div></td>
+            <td><div class="nav-blade" data-state="pressed" style="min-height:44px;padding:6px 12px;gap:8px;grid-template-columns:22px 1fr auto"><span class="nb-idx">02</span><span class="nb-title" style="font-size:12px">HOST</span><span class="tail-slashes"><i></i><i></i><i></i></span></div></td>
+            <td><div class="focus-wrap" data-focus="true" style="position:relative"><div class="nav-blade" data-state="selected" style="min-height:44px;padding:6px 12px;gap:8px;grid-template-columns:22px 1fr auto"><span class="nb-idx">02</span><span class="nb-title" style="font-size:12px">HOST</span><span class="tail-slashes"><i></i><i></i><i></i></span></div><span class="focus-brackets"></span></div></td>
+            <td><div class="nav-blade" data-state="disabled" style="min-height:44px;padding:6px 12px;gap:8px;grid-template-columns:22px 1fr auto"><span class="nb-idx">02</span><span class="nb-title" style="font-size:12px">HOST</span><span class="tail-slashes"><i></i><i></i><i></i></span></div></td>
+            <td><div class="nav-blade" data-state="selected" style="min-height:44px;padding:6px 12px;gap:8px;grid-template-columns:auto 1fr"><span class="disc-spin"></span><span class="nb-title" style="font-size:11px">LINKING</span></div></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Bottom Row: Faction-Bound Tron Buttons + Tabs + Tron Controls -->
+    <div class="spec-bot">
+      <div class="holo-frame card-pad">
+        <div class="sec-head">
+          <h2><span class="diamond-dot"></span>04 · 同材质阵营光路映射 (大厅 / 队伍切换 / 结算)</h2>
+          <span>同一着色器输入 GetTeamPalette</span>
+        </div>
+        <div class="faction-demo-grid">
+          <div class="f-demo-col" style="border-color:var(--t2-edge);background:color-mix(in srgb,var(--t2-deep) 78%,var(--bg))">
+            <div style="font:700 10px/1 var(--font-display);letter-spacing:0.14em;color:var(--t2-primary)">TEAM 2 · CYAN (#00D8FF)</div>
+            <span class="tbtn primary f-cyan" data-state="default" style="width:100%"><span class="rail-top"></span><span class="rail-bot"></span>JOIN CYAN</span>
+            <span class="tbtn primary f-cyan" data-state="hover" style="width:100%"><span class="rail-top"></span><span class="rail-bot"></span>READY UP <span class="tail-slashes"><i></i><i></i><i></i></span></span>
+          </div>
+          <div class="f-demo-col" style="border-color:var(--t1-edge);background:color-mix(in srgb,var(--t1-deep) 78%,var(--bg))">
+            <div style="font:700 10px/1 var(--font-display);letter-spacing:0.14em;color:var(--t1-primary)">TEAM 1 · ORANGE (#FF5A1F)</div>
+            <span class="tbtn primary f-orange" data-state="default" style="width:100%"><span class="rail-top"></span><span class="rail-bot"></span>JOIN ORANGE</span>
+            <span class="tbtn primary f-orange" data-state="hover" style="width:100%"><span class="rail-top"></span><span class="rail-bot"></span>READY UP <span class="tail-slashes"><i></i><i></i><i></i></span></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="holo-frame card-pad">
+        <div class="sec-head">
+          <h2><span class="diamond-dot"></span>05 · 页签状态 W_ARENABUTTONTAB</h2>
+          <span>底轨光晕 + 菱形节点</span>
+        </div>
+        <div class="tab-6">
+          <div class="tab-cell"><span class="tron-tab" data-state="default"><span class="diamond"></span>Video</span><small>未选中</small></div>
+          <div class="tab-cell"><span class="tron-tab" data-state="hover"><span class="diamond"></span>Video</span><small>悬停</small></div>
+          <div class="tab-cell"><span class="tron-tab" data-state="selected"><span class="diamond"></span>Video</span><small>选中</small></div>
+          <div class="tab-cell"><span class="tron-tab" data-state="selected-hover"><span class="diamond"></span>Video</span><small>选中+悬停</small></div>
+          <div class="tab-cell"><span class="tbtn-slot" data-focus="true"><span class="tron-tab" data-state="selected"><span class="diamond"></span>Video</span><span class="focus-brackets"></span></span><small>选中+焦点</small></div>
+          <div class="tab-cell"><span class="tron-tab" data-state="disabled"><span class="diamond"></span>Video</span><small>禁用</small></div>
+        </div>
+      </div>
+
+      <div class="holo-frame card-pad">
+        <div class="sec-head">
+          <h2><span class="diamond-dot"></span>06 · TRON 表单与状态组件</h2>
+          <span>刻度光条 · 终端输入</span>
+        </div>
+        <div class="ctrl-stack">
+          <div class="ctrl-row">
+            <span>Spatial Audio 光路开关</span>
+            <button type="button" class="tron-switch" id="demo-switch" role="switch" aria-checked="true">ON</button>
+          </div>
+          <div class="ctrl-row">
+            <span style="white-space:nowrap">Master Gain</span>
+            <div class="tron-range" style="max-width:240px">
+              <input type="range" id="demo-range" min="0" max="100" value="75" style="--val:75%">
+              <output id="demo-range-out">75%</output>
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center">
+            <input type="text" class="tron-input" value="> SEARCH GRID SESSIONS..." aria-label="Search grid">
+            <span class="badge bright" style="height:40px;white-space:nowrap"><span class="diamond-dot"></span>ONLINE</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ==================================================================================
+     VIEW 02: TRON LEGACY MAIN MENU (W_MainMenu — 1920 x 1080)
+     ================================================================================== -->
+<section class="view-panel" id="view-mainmenu">
+  <div class="screen-1080">
+    <div class="mm-bg"></div>
+    <!-- Subtle Identity-Disc Holographic Ring Watermark -->
+    <svg class="mm-disc-watermark" viewBox="0 0 600 600" fill="none">
+      <circle cx="300" cy="300" r="270" stroke="#DDE8EF" stroke-width="1" stroke-dasharray="120 26 40 26"/>
+      <circle cx="300" cy="300" r="228" stroke="#DDE8EF" stroke-width="1.5" stroke-dasharray="190 40"/>
+      <circle cx="300" cy="300" r="176" stroke="#8C9CA8" stroke-width="1" stroke-dasharray="6 10"/>
+      <line x1="300" y1="12" x2="300" y2="54" stroke="#DDE8EF" stroke-width="1.5"/>
+      <line x1="300" y1="546" x2="300" y2="588" stroke="#DDE8EF" stroke-width="1.5"/>
+      <line x1="12" y1="300" x2="54" y2="300" stroke="#DDE8EF" stroke-width="1.5"/>
+      <line x1="546" y1="300" x2="588" y2="300" stroke="#DDE8EF" stroke-width="1.5"/>
+    </svg>
+
+    <div class="mm-top">
+      <div class="eyebrow"><span class="tron-slash"><i></i><i></i><i></i></span>FRONTEND // GRID TERMINAL 01</div>
+      <div class="octo-panel mm-profile">
+        <div class="octo-top-beam"></div>
+        <div class="disc-avatar">WL</div>
+        <div style="flex:1">
+          <div style="display:flex;align-items:center;gap:8px">
+            <strong style="font:700 14px/1 var(--font-display);letter-spacing:0.1em;color:var(--holo-core)">WAYNE_DEV</strong>
+            <span class="badge bright" style="height:18px;font-size:9px"><span class="diamond-dot"></span>ONLINE</span>
+          </div>
+          <div style="margin-top:5px;font-size:12px;color:var(--muted)">Steam Relay · Asia-East · <span style="font-family:var(--font-display);color:var(--holo-core)">24ms</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="mm-body">
+      <div>
+        <div class="eyebrow"><span class="tron-slash"><i></i><i></i><i></i></span>PROJECT</div>
+        <h1 class="mm-wordmark">MAYHEM</h1>
+        <div class="tron-rail"></div>
+
+        <nav class="mm-nav-stack" aria-label="主菜单导航">
+          <button type="button" class="nav-blade" data-mm-nav aria-current="true">
+            <span class="nb-idx">01</span>
+            <div>
+              <span class="nb-title">QUICKPLAY</span>
+              <span class="nb-sub">自动接入最佳延迟对局 · Team Deathmatch</span>
+            </div>
+            <span class="tail-slashes"><i></i><i></i><i></i></span>
+          </button>
+          <button type="button" class="nav-blade" data-mm-nav>
+            <span class="nb-idx">02</span>
+            <div>
+              <span class="nb-title">HOST GAME</span>
+              <span class="nb-sub">建立公开或私人房间并配置规则</span>
+            </div>
+            <span class="tail-slashes"><i></i><i></i><i></i></span>
+          </button>
+          <button type="button" class="nav-blade" data-mm-nav>
+            <span class="nb-idx">03</span>
+            <div>
+              <span class="nb-title">BROWSE SERVERS</span>
+              <span class="nb-sub">浏览在线大厅、延迟与空位状态</span>
+            </div>
+            <span class="badge bright">14 ACTIVE</span>
+          </button>
+          <button type="button" class="nav-blade" data-mm-nav>
+            <span class="nb-idx">04</span>
+            <div>
+              <span class="nb-title">SETTINGS</span>
+              <span class="nb-sub">画面、音频、灵敏度与键位重绑</span>
+            </div>
+            <span class="tail-slashes"><i></i><i></i><i></i></span>
+          </button>
+          <div class="mm-divider"></div>
+          <button type="button" class="nav-blade danger" id="mm-quit-btn">
+            <span class="nb-idx">05</span>
+            <div>
+              <span class="nb-title">QUIT GAME</span>
+              <span class="nb-sub">断开终端并返回桌面</span>
+            </div>
+            <span class="tail-slashes"><i></i><i></i><i></i></span>
+          </button>
+        </nav>
+      </div>
+
+      <div></div>
+
+      <aside style="display:grid;gap:14px">
+        <div class="octo-panel" style="padding:22px 24px 20px">
+          <div class="octo-top-beam"></div>
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <span class="eyebrow" style="font-size:10px"><span class="diamond-dot"></span>ACTIVE PLAYLIST</span>
+            <span class="badge bright">5V5 TDM</span>
+          </div>
+          <h2 style="margin:12px 0 6px;font:800 21px/1.15 var(--font-display);letter-spacing:0.06em;color:var(--holo-core)">TEAM DEATHMATCH</h2>
+          <p style="margin:0;font-size:13px;color:var(--muted);line-height:1.55">
+            橙红与青蓝双阵营正面交锋。率先达成 75 次淘汰或时间结束时领先的阵营获胜。
+          </p>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px;height:4px;margin:16px 0 10px">
+            <div style="background:var(--t1-primary);box-shadow:0 0 10px var(--t1-primary)"></div>
+            <div style="background:var(--t2-primary);box-shadow:0 0 10px var(--t2-primary)"></div>
+          </div>
+          <div style="display:flex;justify-content:space-between;font:700 10.5px/1 var(--font-display);letter-spacing:0.12em">
+            <span style="color:var(--t1-primary)">TEAM 1 ORANGE</span>
+            <span style="color:var(--muted)">TARGET 75</span>
+            <span style="color:var(--t2-primary)">TEAM 2 CYAN</span>
+          </div>
+        </div>
+
+        <div class="holo-frame" style="padding:13px 18px;display:flex;align-items:center;justify-content:space-between">
+          <div>
+            <div style="font:700 10px/1 var(--font-display);letter-spacing:0.16em;color:var(--muted)">GRID LINK STATUS</div>
+            <div style="margin-top:5px;font-size:12.5px;color:var(--text)">Ready · Steam P2P &amp; Relay Nominal</div>
+          </div>
+          <span class="badge bright"><span class="diamond-dot"></span>READY</span>
+        </div>
+      </aside>
+    </div>
+
+    <footer class="action-bar">
+      <div class="action-prompts">
+        <span class="prompt-item"><kbd class="key" data-kbm="ENTER" data-pad="A">ENTER</kbd> SELECT</span>
+        <span class="prompt-item"><kbd class="key" data-kbm="TAB" data-pad="Y">TAB</kbd> QUICK JOIN</span>
+        <span class="prompt-item"><kbd class="key" data-kbm="ESC" data-pad="B">ESC</kbd> QUIT</span>
+      </div>
+      <div class="action-meta">
+        <span>W_MAINMENU · UI.LAYER.MENU</span>
+        <span>TRON LEGACY SPEC v2.0</span>
+      </div>
+    </footer>
+  </div>
+</section>
+
+<!-- ==================================================================================
+     VIEW 03: TRON LEGACY SESSION BROWSER (W_SessionBrowserScreen — 1920 x 1080)
+     ================================================================================== -->
+<section class="view-panel" id="view-browser">
+  <div class="screen-1080">
+    <div class="grid-backdrop"></div>
+
+    <header class="page-header">
+      <div class="page-header-row">
+        <div>
+          <div class="eyebrow"><span class="tron-slash"><i></i><i></i><i></i></span>MAYHEM // MULTIPLAYER GRID</div>
+          <h1 class="page-h1">BROWSE SERVERS</h1>
+        </div>
+        <div style="display:flex;align-items:center;gap:10px">
+          <span class="tron-tab" aria-selected="true"><span class="diamond"></span>All (14)</span>
+          <span class="tron-tab"><span class="diamond"></span>TDM (10)</span>
+          <span class="tron-tab"><span class="diamond"></span>Open Slots (9)</span>
+        </div>
+      </div>
+      <div class="tron-rail"></div>
+    </header>
+
+    <div class="browser-work">
+      <div style="display:flex;flex-direction:column;min-height:0">
+        <div class="browser-toolbar">
+          <input type="text" class="tron-input" style="max-width:380px" placeholder="> Filter by server name, host, or map...">
+          <button type="button" class="tbtn secondary" id="demo-refresh-btn" style="margin-left:auto"><span class="rail-top"></span><span class="rail-bot"></span>Refresh List</button>
+          <button type="button" class="tbtn secondary"><span class="rail-top"></span><span class="rail-bot"></span>Host New Room</button>
+        </div>
+
+        <div class="holo-frame" style="flex:1;overflow:hidden">
+          <table class="session-tbl">
+            <thead>
+              <tr>
+                <th style="width:34%">SERVER / SESSION NODE</th>
+                <th style="width:18%">MODE &amp; ARENA</th>
+                <th style="width:18%">CAPACITY</th>
+                <th style="width:12%">PING</th>
+                <th style="width:18%">STATUS</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr class="s-row selected">
+                <td>
+                  <strong style="color:var(--holo-core)">[ASIA] Mayhem Scrim #04</strong>
+                  <div style="font-size:11.5px;color:var(--muted)">Host: KESTREL_01 · Steam Relay</div>
+                </td>
+                <td>TDM · Core Foundry</td>
+                <td><span class="seg-meter"><span class="seg-track"><span style="width:80%"></span></span>8 / 10</span></td>
+                <td><span class="ping-val">22 ms</span></td>
+                <td><span class="badge bright"><span class="diamond-dot"></span>LOBBY OPEN</span></td>
+              </tr>
+              <tr class="s-row">
+                <td>
+                  <strong>HK-02 Casual Deathmatch</strong>
+                  <div style="font-size:11.5px;color:var(--muted)">Host: VECTOR_9 · Public</div>
+                </td>
+                <td>TDM · Neon Transit</td>
+                <td><span class="seg-meter"><span class="seg-track"><span style="width:60%"></span></span>6 / 10</span></td>
+                <td><span class="ping-val">34 ms</span></td>
+                <td><span class="badge"><span class="diamond-dot hollow"></span>IN MATCH</span></td>
+              </tr>
+              <tr class="s-row">
+                <td>
+                  <strong>Tokyo Fast Respawn Arena</strong>
+                  <div style="font-size:11.5px;color:var(--muted)">Host: SHIN_JP · Public</div>
+                </td>
+                <td>TDM · Skybridge</td>
+                <td><span class="seg-meter"><span class="seg-track"><span style="width:40%"></span></span>4 / 10</span></td>
+                <td><span class="ping-val">48 ms</span></td>
+                <td><span class="badge bright"><span class="diamond-dot"></span>WARMUP</span></td>
+              </tr>
+              <tr class="s-row">
+                <td>
+                  <strong>EU-West Competitive Lab</strong>
+                  <div style="font-size:11.5px;color:var(--muted)">Host: NOVA_EU · Public</div>
+                </td>
+                <td>TDM · Core Foundry</td>
+                <td><span class="seg-meter"><span class="seg-track"><span style="width:70%"></span></span>7 / 10</span></td>
+                <td><span class="ping-val crit">186 ms</span></td>
+                <td><span class="badge critical">! HIGH LATENCY</span></td>
+              </tr>
+              <tr class="s-row full">
+                <td>
+                  <strong>Team Practice — Private</strong>
+                  <div style="font-size:11.5px;color:var(--muted)">Host: ZERO_CAP · Locked</div>
+                </td>
+                <td>TDM · Neon Transit</td>
+                <td><span class="seg-meter"><span class="seg-track"><span style="width:100%"></span></span>10 / 10</span></td>
+                <td><span class="ping-val">29 ms</span></td>
+                <td><span class="badge">FULL</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <aside class="octo-panel" style="padding:24px 24px 22px;display:flex;flex-direction:column;justify-content:space-between">
+        <div class="octo-top-beam"></div>
+        <div>
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <span class="eyebrow" style="font-size:10px"><span class="diamond-dot"></span>SESSION TELEMETRY</span>
+            <span class="badge bright">OPEN</span>
+          </div>
+          <h2 style="margin:12px 0 6px;font:700 20px/1.2 var(--font-display);color:var(--holo-core)">[ASIA] Mayhem Scrim #04</h2>
+          <p style="margin:0;font-size:13px;color:var(--muted);line-height:1.55">
+            当前处于赛前大厅等待阶段，加入后可自由切换橙红或青蓝阵营。
+          </p>
+
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:18px 0">
+            <div class="sw"><small style="font-family:var(--font-display)">MODE</small><strong style="font:700 14px/1.4 var(--font-display)">TEAM DM</strong></div>
+            <div class="sw"><small style="font-family:var(--font-display)">ARENA</small><strong style="font:700 14px/1.4 var(--font-display)">CORE FOUNDRY</strong></div>
+            <div class="sw"><small style="font-family:var(--font-display)">TARGET</small><strong style="font:700 14px/1.4 var(--font-display)">75 ELIMS</strong></div>
+            <div class="sw"><small style="font-family:var(--font-display)">LATENCY</small><strong style="font:700 14px/1.4 var(--font-display);color:var(--holo-core)">22 MS</strong></div>
+          </div>
+
+          <div class="sw" style="padding:12px">
+            <div style="display:flex;justify-content:space-between;font:700 10.5px/1 var(--font-display);margin-bottom:9px">
+              <span style="color:var(--t1-primary)">TEAM 1 · 4/5</span>
+              <span style="color:var(--t2-primary)">TEAM 2 · 4/5</span>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px;height:4px">
+              <div style="background:var(--t1-primary);box-shadow:0 0 10px var(--t1-primary)"></div>
+              <div style="background:var(--t2-primary);box-shadow:0 0 10px var(--t2-primary)"></div>
+            </div>
+          </div>
+        </div>
+
+        <div style="display:grid;gap:12px;margin-top:20px">
+          <div class="tbtn-slot" data-focus="true" style="width:100%">
+            <button type="button" class="tbtn primary" style="width:100%;--box:50px">
+              <span class="rail-top"></span><span class="rail-bot"></span>
+              JOIN SESSION
+              <span class="tail-slashes"><i></i><i></i><i></i></span>
+            </button>
+            <span class="focus-brackets"></span>
+          </div>
+          <button type="button" class="tbtn secondary" style="width:100%"><span class="rail-top"></span><span class="rail-bot"></span>Quick Join Best Ping</button>
+        </div>
+      </aside>
+    </div>
+
+    <footer class="action-bar">
+      <div class="action-prompts">
+        <span class="prompt-item"><kbd class="key" data-kbm="ESC" data-pad="B">ESC</kbd> BACK</span>
+        <span class="prompt-item"><kbd class="key" data-kbm="ENTER" data-pad="A">ENTER</kbd> JOIN SELECTED</span>
+        <span class="prompt-item"><kbd class="key" data-kbm="R" data-pad="X">R</kbd> REFRESH</span>
+      </div>
+      <div class="action-meta">
+        <span>SYNCED: JUST NOW</span>
+        <span>W_SESSIONBROWSERSCREEN</span>
+      </div>
+    </footer>
+  </div>
+</section>
+
+<!-- ==================================================================================
+     VIEW 04: TRON LEGACY DUAL-FACTION LOBBY (W_LobbyPlayerList — 1920 x 1080)
+     ================================================================================== -->
+<section class="view-panel" id="view-lobby">
+  <div class="screen-1080">
+    <div class="grid-backdrop"></div>
+
+    <header class="page-header">
+      <div class="page-header-row">
+        <div>
+          <div class="eyebrow"><span class="tron-slash"><i></i><i></i><i></i></span>MAYHEM // MATCH LOBBY</div>
+          <h1 class="page-h1">CORE FOUNDRY · TDM</h1>
+        </div>
+        <div style="display:flex;align-items:center;gap:12px">
+          <span class="badge bright"><span class="diamond-dot"></span>8 / 10 OPERATORS</span>
+          <span class="badge">TARGET 75 · 10:00</span>
+          <button type="button" class="tbtn secondary"><span class="rail-top"></span><span class="rail-bot"></span>Match Settings</button>
+        </div>
+      </div>
+      <div class="tron-rail"></div>
+    </header>
+
+    <div class="lobby-work">
+      <div class="holo-frame" style="display:flex;align-items:center;justify-content:space-between;padding:12px 20px">
+        <div style="display:flex;align-items:center;gap:16px">
+          <span style="font:700 11px/1 var(--font-display);letter-spacing:0.16em;color:var(--muted)">SESSION</span>
+          <strong style="font-size:14px">[ASIA] Mayhem Scrim #04</strong>
+          <span class="badge">HOST: WAYNE_DEV</span>
+        </div>
+        <span style="font-size:12.5px;color:var(--muted)">全息光路自动绑定双阵营色（Team 1 橙红 / Team 2 青蓝），外围导航与主按钮保持中性冰白光轨。</span>
+      </div>
+
+      <div class="lobby-teams">
+        <!-- TEAM 1 ORANGE -->
+        <div class="f-col">
+          <div class="f-col-beam"></div>
+          <div class="f-col-head">
+            <div>
+              <div style="font:700 10px/1 var(--font-display);letter-spacing:0.18em;color:var(--t1-muted);margin-bottom:6px">FACTION 01 · TEAMID 1</div>
+              <h2>TEAM ORANGE</h2>
+            </div>
+            <span style="font:800 18px/1 var(--font-display);color:var(--t1-core)">4 / 5</span>
+          </div>
+          <div class="p-rows">
+            <div class="p-slot local">
+              <span style="font:700 12px/1 var(--font-display);color:var(--t1-highlight)">01</span>
+              <span style="font-weight:700;display:flex;align-items:center;gap:8px">WAYNE_DEV <span class="badge t1" style="height:18px;font-size:9px">YOU · HOST</span></span>
+              <span style="font:700 12px/1 var(--font-display)">18ms</span>
+              <span style="font:700 11px/1 var(--font-display);color:var(--t1-highlight);display:inline-flex;align-items:center;gap:6px"><span class="diamond-dot"></span>READY</span>
+            </div>
+            <div class="p-slot">
+              <span style="font:700 12px/1 var(--font-display);color:var(--t1-muted)">02</span>
+              <span style="font-weight:700">PYRO_VEX</span>
+              <span style="font:700 12px/1 var(--font-display)">26ms</span>
+              <span style="font:700 11px/1 var(--font-display);color:var(--t1-highlight);display:inline-flex;align-items:center;gap:6px"><span class="diamond-dot"></span>READY</span>
+            </div>
+            <div class="p-slot">
+              <span style="font:700 12px/1 var(--font-display);color:var(--t1-muted)">03</span>
+              <span style="font-weight:700">SOLAR_KAI</span>
+              <span style="font:700 12px/1 var(--font-display)">31ms</span>
+              <span style="font:700 11px/1 var(--font-display);color:var(--t1-highlight);display:inline-flex;align-items:center;gap:6px"><span class="diamond-dot"></span>READY</span>
+            </div>
+            <div class="p-slot">
+              <span style="font:700 12px/1 var(--font-display);color:var(--t1-muted)">04</span>
+              <span style="font-weight:700">EMBER_77</span>
+              <span style="font:700 12px/1 var(--font-display)">42ms</span>
+              <span style="font:700 11px/1 var(--font-display);color:var(--muted);display:inline-flex;align-items:center;gap:6px"><span class="diamond-dot hollow"></span>WAITING</span>
+            </div>
+            <div class="p-slot empty">
+              <span style="font:700 12px/1 var(--font-display);color:var(--t1-muted)">05</span>
+              <span style="font-size:13px">Open Grid Slot — Awaiting Operator...</span>
+              <span></span><span></span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Center Tron Disc VS + Swap -->
+        <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px">
+          <div class="vs-disc"><span>VS</span></div>
+          <button type="button" class="tbtn secondary" style="min-width:128px;--box:40px;padding:0 12px;font-size:12px"><span class="rail-top"></span><span class="rail-bot"></span>⇄ Swap Team</button>
+          <div style="text-align:center;font:700 10px/1.6 var(--font-display);letter-spacing:0.14em;color:var(--muted)">
+            6 / 8 READY<br>AUTO BALANCE OFF
+          </div>
+        </div>
+
+        <!-- TEAM 2 CYAN -->
+        <div class="f-col cyan">
+          <div class="f-col-beam"></div>
+          <div class="f-col-head">
+            <div>
+              <div style="font:700 10px/1 var(--font-display);letter-spacing:0.18em;color:var(--t2-muted);margin-bottom:6px">FACTION 02 · TEAMID 2</div>
+              <h2>TEAM CYAN</h2>
+            </div>
+            <span style="font:800 18px/1 var(--font-display);color:var(--t2-core)">4 / 5</span>
+          </div>
+          <div class="p-rows">
+            <div class="p-slot">
+              <span style="font:700 12px/1 var(--font-display);color:var(--t2-muted)">01</span>
+              <span style="font-weight:700">KESTREL_01</span>
+              <span style="font:700 12px/1 var(--font-display)">21ms</span>
+              <span style="font:700 11px/1 var(--font-display);color:var(--t2-highlight);display:inline-flex;align-items:center;gap:6px"><span class="diamond-dot"></span>READY</span>
+            </div>
+            <div class="p-slot">
+              <span style="font:700 12px/1 var(--font-display);color:var(--t2-muted)">02</span>
+              <span style="font-weight:700">CRYO_LYNX</span>
+              <span style="font:700 12px/1 var(--font-display)">28ms</span>
+              <span style="font:700 11px/1 var(--font-display);color:var(--t2-highlight);display:inline-flex;align-items:center;gap:6px"><span class="diamond-dot"></span>READY</span>
+            </div>
+            <div class="p-slot">
+              <span style="font:700 12px/1 var(--font-display);color:var(--t2-muted)">03</span>
+              <span style="font-weight:700">PULSE_ECHO</span>
+              <span style="font:700 12px/1 var(--font-display)">35ms</span>
+              <span style="font:700 11px/1 var(--font-display);color:var(--t2-highlight);display:inline-flex;align-items:center;gap:6px"><span class="diamond-dot"></span>READY</span>
+            </div>
+            <div class="p-slot">
+              <span style="font:700 12px/1 var(--font-display);color:var(--t2-muted)">04</span>
+              <span style="font-weight:700">NOVA_DRIFT</span>
+              <span style="font:700 12px/1 var(--font-display)">44ms</span>
+              <span style="font:700 11px/1 var(--font-display);color:var(--muted);display:inline-flex;align-items:center;gap:6px"><span class="diamond-dot hollow"></span>WAITING</span>
+            </div>
+            <div class="p-slot empty">
+              <span style="font:700 12px/1 var(--font-display);color:var(--t2-muted)">05</span>
+              <span style="font-size:13px">Open Grid Slot — Awaiting Operator...</span>
+              <span></span><span></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <footer class="action-bar">
+      <div class="action-prompts">
+        <span class="prompt-item"><kbd class="key" data-kbm="ESC" data-pad="B">ESC</kbd> LEAVE LOBBY</span>
+        <span class="prompt-item"><kbd class="key" data-kbm="Q" data-pad="LB">Q</kbd> SWAP TEAM</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:14px">
+        <button type="button" class="tbtn critical"><span class="rail-top"></span><span class="rail-bot"></span>LEAVE LOBBY</button>
+        <button type="button" class="tbtn primary" style="min-width:196px"><span class="rail-top"></span><span class="rail-bot"></span>START MATCH <span class="tail-slashes"><i></i><i></i><i></i></span></button>
+      </div>
+    </footer>
+  </div>
+</section>
+
+<!-- ==================================================================================
+     VIEW 05: TRON LEGACY PAUSE OVERLAY & MODAL DIALOGS (1920 x 1080)
+     ================================================================================== -->
+<section class="view-panel" id="view-pause">
+  <div class="pause-stage">
+    <!-- Left: Pause Overlay -->
+    <div class="pause-left">
+      <div>
+        <div class="eyebrow"><span class="tron-slash"><i></i><i></i><i></i></span>W_ARENAGAMEPAUSEMENU · IN-MATCH OVERLAY</div>
+        <h1 style="margin:10px 0 12px;font:800 46px/1 var(--font-display);letter-spacing:0.04em;color:var(--holo-core);text-shadow:0 0 22px color-mix(in srgb,var(--holo) 45%,transparent)">PAUSED</h1>
+        <div class="tron-rail"></div>
+
+        <div style="width:420px;max-width:100%;margin-top:26px">
+          <div class="mm-nav-stack" style="margin-top:0">
+            <button type="button" class="nav-blade" aria-current="true">
+              <span class="nb-idx">01</span>
+              <div><span class="nb-title">RESUME MATCH</span><span class="nb-sub">立即返回战斗视角</span></div>
+              <span class="tail-slashes"><i></i><i></i><i></i></span>
+            </button>
+            <button type="button" class="nav-blade">
+              <span class="nb-idx">02</span>
+              <div><span class="nb-title">SETTINGS</span><span class="nb-sub">画面、音频、鼠标灵敏度与键位</span></div>
+              <span class="tail-slashes"><i></i><i></i><i></i></span>
+            </button>
+            <button type="button" class="nav-blade">
+              <span class="nb-idx">03</span>
+              <div><span class="nb-title">SWITCH TEAM</span><span class="nb-sub">切换至另一阵营（若人数允许）</span></div>
+              <span class="tail-slashes"><i></i><i></i><i></i></span>
+            </button>
+            <div class="mm-divider"></div>
+            <button type="button" class="nav-blade danger">
+              <span class="nb-idx">04</span>
+              <div><span class="nb-title">LEAVE MATCH</span><span class="nb-sub">返回主菜单（主机退出将终止房间）</span></div>
+              <span class="tail-slashes"><i></i><i></i><i></i></span>
+            </button>
+            <button type="button" class="nav-blade danger">
+              <span class="nb-idx">05</span>
+              <div><span class="nb-title">QUIT TO DESKTOP</span><span class="nb-sub">关闭游戏进程</span></div>
+              <span class="tail-slashes"><i></i><i></i><i></i></span>
+            </button>
+          </div>
+
+          <div class="octo-panel" style="margin-top:22px;padding:16px 20px">
+            <div class="octo-top-beam"></div>
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+              <span style="font:700 10.5px/1 var(--font-display);letter-spacing:0.14em;color:var(--muted)">MATCH TELEMETRY · CORE FOUNDRY</span>
+              <span style="font:700 13px/1 var(--font-display);color:var(--holo-core)">05:42</span>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:12px">
+              <div>
+                <span style="font:700 10px/1 var(--font-display);color:var(--t2-primary)">TEAM CYAN (YOU)</span>
+                <div style="font:800 26px/1.1 var(--font-display);color:var(--t2-primary);text-shadow:0 0 12px color-mix(in srgb,var(--t2-primary) 55%,transparent)">42 <span style="font-size:11px;color:var(--muted)">/ 75</span></div>
+              </div>
+              <span style="color:var(--muted);font:700 11px/1 var(--font-display)">VS</span>
+              <div style="text-align:right">
+                <span style="font:700 10px/1 var(--font-display);color:var(--t1-primary)">TEAM ORANGE</span>
+                <div style="font:800 26px/1.1 var(--font-display);color:var(--t1-primary);text-shadow:0 0 12px color-mix(in srgb,var(--t1-primary) 55%,transparent)">38 <span style="font-size:11px;color:var(--muted)">/ 75</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div style="display:flex;align-items:center;gap:22px;padding-top:16px;border-top:1px solid color-mix(in srgb,var(--holo) 28%,transparent)">
+        <span class="prompt-item"><kbd class="key" data-kbm="ESC" data-pad="B">ESC</kbd> RESUME</span>
+        <span class="prompt-item"><kbd class="key" data-kbm="ENTER" data-pad="A">ENTER</kbd> SELECT</span>
+      </div>
+    </div>
+
+    <!-- Right: Tron Holographic Dialogs & Alerts -->
+    <div class="dialogs-right">
+      <div>
+        <div class="eyebrow"><span class="tron-slash"><i></i><i></i><i></i></span>UI.LAYER.MODAL // HOLOGRAPHIC DIALOGS</div>
+        <h2 style="margin:8px 0 10px;font:800 32px/1 var(--font-display);letter-spacing:0.04em;color:var(--holo-core);text-shadow:0 0 16px color-mix(in srgb,var(--holo) 40%,transparent)">DIALOGS &amp; ALERTS</h2>
+        <div class="tron-rail"></div>
+      </div>
+
+      <!-- 1. Standard Confirmation -->
+      <div class="octo-panel tron-modal">
+        <div class="octo-top-beam"></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+          <h3 style="margin:0;font:700 18px/1.2 var(--font-display);letter-spacing:0.08em;display:flex;align-items:center;gap:10px;color:var(--holo-core)"><span class="diamond-dot"></span>UNSAVED CHANGES</h3>
+          <span class="badge">W_CONFIRMATIONDIALOG</span>
+        </div>
+        <p style="margin:0 0 18px;font-size:13.5px;color:var(--muted);line-height:1.55">您修改了画面分辨率与鼠标灵敏度。离开设置页面前，是否应用这些更改？</p>
+        <div style="display:flex;justify-content:flex-end;align-items:center;gap:10px">
+          <button type="button" class="tbtn ghost">Keep Editing</button>
+          <button type="button" class="tbtn secondary"><span class="rail-top"></span><span class="rail-bot"></span>Discard</button>
+          <button type="button" class="tbtn primary"><span class="rail-top"></span><span class="rail-bot"></span>APPLY &amp; LEAVE</button>
+        </div>
+      </div>
+
+      <!-- 2. Destructive Leave Warning -->
+      <div class="octo-panel tron-modal crit">
+        <div class="octo-top-beam"></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+          <h3 style="margin:0;font:700 18px/1.2 var(--font-display);letter-spacing:0.08em;display:flex;align-items:center;gap:10px;color:var(--critical);text-shadow:0 0 12px color-mix(in srgb,var(--critical) 60%,transparent)"><span>▲</span>LEAVE ACTIVE MATCH?</h3>
+          <span class="badge critical">DESTRUCTIVE · CRITICAL</span>
+        </div>
+        <p style="margin:0 0 18px;font-size:13.5px;color:var(--muted);line-height:1.55">您当前是本局房间主机。立即离开将中断所有 7 名玩家的连接并解散当前会话。</p>
+        <div style="display:flex;justify-content:flex-end;align-items:center;gap:12px">
+          <span class="tbtn-slot" data-focus="true"><button type="button" class="tbtn secondary"><span class="rail-top"></span><span class="rail-bot"></span>Stay in Match</button><span class="focus-brackets"></span></span>
+          <button type="button" class="tbtn critical"><span class="rail-top"></span><span class="rail-bot"></span>END SESSION</button>
+        </div>
+      </div>
+
+      <!-- 3. Connection Lost Error -->
+      <div class="octo-panel tron-modal crit">
+        <div class="octo-top-beam"></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+          <h3 style="margin:0;font:700 18px/1.2 var(--font-display);letter-spacing:0.08em;display:flex;align-items:center;gap:10px;color:var(--critical);text-shadow:0 0 12px color-mix(in srgb,var(--critical) 60%,transparent)"><span>!</span>CONNECTION LOST</h3>
+          <span class="badge critical">W_CONFIRMATIONERROR</span>
+        </div>
+        <p style="margin:0 0 18px;font-size:13.5px;color:var(--muted);line-height:1.55">与主机会话的连接已超时（Code: STEAM_RELAY_TIMEOUT）。请检查网络后重试或返回主菜单。</p>
+        <div style="display:flex;justify-content:flex-end;align-items:center;gap:10px">
+          <button type="button" class="tbtn secondary"><span class="rail-top"></span><span class="rail-bot"></span>Return to Menu</button>
+          <button type="button" class="tbtn primary"><span class="rail-top"></span><span class="rail-bot"></span>RETRY LINK</button>
+        </div>
+      </div>
+
+      <!-- 4. Tron Toasts -->
+      <div style="display:grid;gap:8px;margin-top:auto">
+        <div class="tron-toast">
+          <span style="font-size:13px"><strong style="font-family:var(--font-display);letter-spacing:0.1em;color:var(--holo-core);margin-right:10px">GRID INFO</strong>已复制房间邀请码 · Steam Overlay 已就绪</span>
+          <span class="badge bright">TOAST</span>
+        </div>
+        <div class="tron-toast crit">
+          <span style="font-size:13px"><strong style="font-family:var(--font-display);letter-spacing:0.1em;color:var(--critical);margin-right:10px">CONFLICT</strong>按键 <kbd class="key" style="height:20px;margin:0 4px">W</kbd> 已绑定至 Move Forward</span>
+          <span class="badge critical">WARNING</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Interactive Quit Dialog -->
+<dialog class="live-dialog" id="live-quit-dialog">
+  <div class="octo-panel tron-modal crit">
+    <div class="octo-top-beam"></div>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+      <h3 style="margin:0;font:700 18px/1.2 var(--font-display);letter-spacing:0.08em;color:var(--critical)">▲ TERMINATE SESSION?</h3>
+      <span class="badge critical">CONFIRM</span>
+    </div>
+    <p style="margin:0 0 18px;font-size:13.5px;color:var(--muted)">确认退出 Project Mayhem 并返回桌面？未保存的设置更改将会丢失。</p>
+    <div style="display:flex;justify-content:flex-end;gap:12px">
+      <span class="tbtn-slot" data-focus="true"><button type="button" class="tbtn secondary" id="quit-cancel"><span class="rail-top"></span><span class="rail-bot"></span>Cancel</button><span class="focus-brackets"></span></span>
+      <button type="button" class="tbtn critical" id="quit-confirm"><span class="rail-top"></span><span class="rail-bot"></span>QUIT GAME</button>
+    </div>
+  </div>
+</dialog>
+
+<script>
+const params = new URLSearchParams(location.search);
+if (params.get("capture") === "1") document.body.classList.add("capture-mode");
+
+const tabs = [...document.querySelectorAll(".studio-tab")];
+const panels = [...document.querySelectorAll(".view-panel")];
+function showView(name) {
+  const valid = ["foundations", "mainmenu", "browser", "lobby", "pause"];
+  const target = valid.includes(name) ? name : "foundations";
+  tabs.forEach(t => t.setAttribute("aria-selected", String(t.dataset.view === target)));
+  panels.forEach(p => p.classList.toggle("active", p.id === "view-" + target));
+}
+tabs.forEach(t => t.addEventListener("click", () => showView(t.dataset.view)));
+showView(params.get("view") || "foundations");
+
+// Interactive Palette Theme Preview (Shared / Cyan / Orange)
+const themeBtns = [...document.querySelectorAll("[data-set-theme]")];
+function setTheme(theme) {
+  const t = ["neutral", "cyan", "orange"].includes(theme) ? theme : "neutral";
+  document.body.dataset.theme = t;
+  themeBtns.forEach(b => b.setAttribute("aria-pressed", String(b.dataset.setTheme === t)));
+}
+themeBtns.forEach(b => b.addEventListener("click", () => setTheme(b.dataset.setTheme)));
+if (params.get("theme")) setTheme(params.get("theme"));
+
+// KBM / Gamepad Toggle
+const inputToggle = document.getElementById("toggle-input");
+let useGamepad = false;
+inputToggle.addEventListener("click", () => {
+  useGamepad = !useGamepad;
+  inputToggle.setAttribute("aria-pressed", String(useGamepad));
+  inputToggle.textContent = useGamepad ? "PAD" : "KBM";
+  document.querySelectorAll("kbd.key[data-pad]").forEach(el => {
+    el.textContent = useGamepad ? el.dataset.pad : el.dataset.kbm;
+    el.classList.toggle("pad", useGamepad);
+  });
+});
+
+// Switch & Range
+const sw = document.getElementById("demo-switch");
+if (sw) sw.addEventListener("click", () => {
+  const on = sw.getAttribute("aria-checked") !== "true";
+  sw.setAttribute("aria-checked", String(on));
+  sw.textContent = on ? "ON" : "OFF";
+});
+const rng = document.getElementById("demo-range");
+const out = document.getElementById("demo-range-out");
+if (rng && out) rng.addEventListener("input", () => {
+  const v = rng.value + "%";
+  rng.style.setProperty("--val", v);
+  out.textContent = v;
+});
+
+// Main Menu Selection & Quit Dialog
+const mmNavs = [...document.querySelectorAll("[data-mm-nav]")];
+mmNavs.forEach(b => b.addEventListener("click", () => {
+  mmNavs.forEach(x => x.removeAttribute("aria-current"));
+  b.setAttribute("aria-current", "true");
+}));
+const quitBtn = document.getElementById("mm-quit-btn");
+const quitDlg = document.getElementById("live-quit-dialog");
+if (quitBtn && quitDlg) {
+  quitBtn.addEventListener("click", () => quitDlg.showModal());
+  document.getElementById("quit-cancel").addEventListener("click", () => quitDlg.close());
+  document.getElementById("quit-confirm").addEventListener("click", () => quitDlg.close());
+}
+
+// Refresh Busy Spinner Demo
+const refBtn = document.getElementById("demo-refresh-btn");
+if (refBtn) refBtn.addEventListener("click", () => {
+  if (refBtn.getAttribute("aria-busy") === "true") return;
+  refBtn.style.minWidth = refBtn.getBoundingClientRect().width + "px";
+  refBtn.setAttribute("aria-busy", "true");
+  refBtn.innerHTML = '<span class="rail-top"></span><span class="rail-bot"></span><span class="disc-spin"></span>Refreshing';
+  setTimeout(() => {
+    refBtn.removeAttribute("aria-busy");
+    refBtn.innerHTML = '<span class="rail-top"></span><span class="rail-bot"></span>Refresh List';
+  }, 950);
+});
+</script>
+</body>
+</html>
