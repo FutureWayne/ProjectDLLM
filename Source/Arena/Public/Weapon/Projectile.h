@@ -7,6 +7,8 @@
 #include "Projectile.generated.h"
 
 class UGameplayEffect;
+class UParticleSystem;
+class UParticleSystemComponent;
 class UProjectileMovementComponent;
 class USoundCue;
 

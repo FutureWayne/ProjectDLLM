@@ -1,6 +1,6 @@
 # Arena UI 按钮规范（TRON Cyber Rail）
 
-本文定义 Project Mayhem / Arena 全项目统一的按钮视觉、交互状态、尺寸排布、动效参数与 Unreal Engine（CommonUI / WBP / 材质）落地规范。所有按钮必须同时遵守项目配色总纲 [Rule.md](../Rule.md) 与共享调色板接口 [Docs/UIColors.md](UIColors.md)。
+本文定义 Project Mayhem / Arena 全项目统一的按钮视觉、交互状态、尺寸排布、动效参数与 Unreal Engine（CommonUI / WBP / 材质）落地规范。所有按钮必须同时遵守 [AGENTS.md](../AGENTS.md) 中的 UMG 制作与配色规范，并通过 [共享调色板接口](UIColors.md) 取色。
 
 ![Arena UI 按钮系统规范图](Art/UIButtonSpec.png)
 
@@ -11,7 +11,7 @@
 1. **视觉范式（Dark-Core Luminous Wireframe / 暗玻核心 + 双轨发光六角框）**：
    - 全项目菜单、大厅、弹窗、设置与结算按钮统一采用**深暗半透基底 + 精密双轨六边形发光线框**的设计语言，呼应《创战纪》终端与双阵营能量导轨风格。
    - **禁止使用大面积高亮度实心块作为默认或聚焦按钮底色**；焦点强度通过高对比度双轨外框发光、文字两侧菱形锁定标与对称能量丝建立，保证暗场景下不刺眼且与 3D 竞技场无缝融合。
-2. **严格遵守共用中性色、警示色与阵营色边界（对齐 `Rule.md`）**：
+2. **严格遵守 [UI 配色参考](../.agents/skills/project-mayhem-umg/references/ui-color-palette.md) 中的共用中性色、警示色与阵营色边界**：
    - 所有跨阵营通用界面（主菜单、创建/浏览房间、设置、通用弹窗、暂停菜单）的常规按钮本体取色于 `DA_ArenaUIColorPalette` 的共用中性色：`Shared.Background`（`#080D12`）、`Shared.Panel`（`#121B23`）、`Shared.Text`（`#DDE8EF`）、`Shared.TextMuted`（`#8C9CA8`）。
    - **警示/危险/退出操作（如主菜单 `QUIT GAME`、高风险破坏性确认）使用专用的警示样式（Alert / Destructive）**：统一取色于 `Shared.Critical`（`#FF4D4D` 警示红），保持暗玻核心 + 双轨红框与警示红霓虹边框流光，**严禁混用 Team 1 阵营橙红（`#FF5A1F`）或铺满实心高亮红底**。
    - **跨阵营双色霓虹边框流光必须严格 1:1 对称**：在常规按钮的悬浮态、聚焦态与点击态，沿闭合六边形外框呈 180° 对向环绕流动（Team 1 橙红 `#FF5A1F` 与 Team 2 青蓝 `#00D8FF`）；警示态按钮在悬浮/聚焦/点击态则沿外框流动纯 `Shared.Critical`（`#FF4D4D`）双段对向警示红霓虹流光。
@@ -63,7 +63,7 @@
 | **Focused / Active CTA**（聚焦 / 键盘手柄当前焦点） | `Shared.Background` `#080D12` (Alpha `0.92`，无内部网格) | `Shared.Text` `#DDE8EF` (Alpha `1.0`, `2 px`, 清晰外光晕) | `Shared.Text` `#DDE8EF` (Alpha `0.45`, `1 px`) | 橙红 `#FF5A1F` 与青蓝 `#00D8FF` 双色霓虹流光沿外框持续环绕流动；文字两侧点亮 `◆` (`#DDE8EF`) | `Shared.Text` `#DDE8EF` (Alpha `1.0`, 轻微文字光晕) | 键鼠与手柄焦点视觉等价，确保纯手柄可盲扫定位（`UI-04`） |
 | **Pressed**（按下瞬间） | `Shared.Background` `#080D12` (Alpha `0.96`，无内部网格) | `Shared.Text` `#DDE8EF` (Alpha `0.75`, `1.5 px`) | `Shared.Text` `#DDE8EF` (Alpha `0.85`, `1.5 px`) | 边框霓虹流光连续无跳变进入过载态（管芯加粗、拖尾拉长、光晕与内轨反光增强）；整体微缩放 `0.985` | `Shared.Text` `#DDE8EF` (Alpha `1.0`) | 干脆的机械按压与霓虹能量过载反馈 |
 | **Destructive / Alert（默认 / 交互）** | `Shared.Background` `#080D12` (Alpha `0.76` / 交互 `0.88`，无内部网格) | `Shared.Critical` `#FF4D4D` (Alpha `0.68` / 交互 `0.96`, 警示柔光) | `Shared.Critical` `#FF4D4D` (Alpha `0.28`) | 默认态无流光；悬停/聚焦/点击态沿外框流动双段对向 `Shared.Critical` `#FF4D4D` 警示红霓虹流光（点击态过载） | 退出图标 `Shared.Critical`；文案默认 `Shared.Critical` `#FF4D4D`，交互态提亮至 `Shared.Text` `#DDE8EF` | 专用于主菜单 `QUIT GAME` 与高风险退出/确认，与 Team 1 橙红清晰区分 |
-| **Disabled**（禁用） | `Shared.Background` `#080D12` (Alpha `0.42`) | `Shared.TextMuted` `#8C9CA8` (Alpha `0.18`, `1 px`) | 无 | 无能量丝、无菱形标 | `Shared.TextMuted` `#8C9CA8` (Alpha `0.45`) + 锁定/禁用图标 | 严守 `Rule.md` §5：基础 RGB 不变，仅降 Alpha 且**必须配合图标或状态文案表达不可用原因** |
+| **Disabled**（禁用） | `Shared.Background` `#080D12` (Alpha `0.42`) | `Shared.TextMuted` `#8C9CA8` (Alpha `0.18`, `1 px`) | 无 | 无能量丝、无菱形标 | `Shared.TextMuted` `#8C9CA8` (Alpha `0.45`) + 锁定/禁用图标 | 遵循 [状态表现规范](../.agents/skills/project-mayhem-umg/references/ui-color-palette.md#状态表现与颜色录入)：基础 RGB 不变，仅降 Alpha 且**必须配合图标或状态文案表达不可用原因** |
 
 ### 4.2 阵营绑定按钮（Faction-Scoped：Team 1 橙红 / Team 2 青蓝）
 
@@ -111,7 +111,7 @@
 
 ## 6. 动效时序与交互反馈
 
-所有状态过渡在 WBP 动画或材质标量插值中实现，**禁止使用固定 RGB 关键帧覆盖动态材质的调色板颜色参数**（`Rule.md` §6）。
+所有状态过渡在 WBP 动画或材质标量插值中实现，**禁止使用固定 RGB 关键帧覆盖动态材质的调色板颜色参数**（见 [共享调色板接入规范](UIColors.md#新-ui-接入)）。
 
 | 交互事件 | 时长 | 缓动曲线 | 视觉变化 |
 | --- | --- | --- | --- |
@@ -150,7 +150,7 @@
 | Scalar | `GlowIntensity` | 受控发光强度（与基础 RGB 分离，避免主色发白） |
 
 > [!NOTE]
-> 在蓝图或材质实例中设置颜色参数时，始终直接传入 `UArenaUIColorLibrary` 返回的线性 `FLinearColor`；若在编辑器中手动填写静态预览值，必须通过颜色选择器的 **Hex sRGB** 录入，严禁将 sRGB HEX 直接填入 **Hex Linear**（详见 `Rule.md` §5）。
+> 在蓝图或材质实例中设置颜色参数时，始终直接传入 `UArenaUIColorLibrary` 返回的线性 `FLinearColor`；若在编辑器中手动填写静态预览值，必须通过颜色选择器的 **Hex sRGB** 录入，严禁将 sRGB HEX 直接填入 **Hex Linear**（详见 [颜色录入规范](../.agents/skills/project-mayhem-umg/references/ui-color-palette.md#状态表现与颜色录入)）。
 
 ### 7.3 遗留按钮资产迁移与清理（对齐 `UI-31` / `UI-33`）
 

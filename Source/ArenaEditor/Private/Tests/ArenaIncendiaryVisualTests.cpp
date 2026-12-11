@@ -348,12 +348,11 @@ bool FFireVisualCaptureTest::RunTest(const FString&)
 	PlaySettings->SetPlayNumberOfClients(1);
 	PlaySettings->SetRunUnderOneProcess(true);
 	PlaySettings->SetClientWindowSize(FIntPoint(1024, 768));
-	PlaySettings->AddToRoot();
 	FRequestPlaySessionParams Params;
 	Params.EditorPlaySettings = PlaySettings;
 	Params.GameModeOverride = AGameModeBase::StaticClass();
 	Params.bAllowOnlineSubsystem = false;
-	ADD_LATENT_AUTOMATION_COMMAND(FStartPIEForAutomationCommand(Params));
+	GEditor->RequestPlaySession(Params);
 	ADD_LATENT_AUTOMATION_COMMAND(FCaptureGroundFire(this, Fixture));
 	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
 	return true;

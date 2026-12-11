@@ -29,6 +29,7 @@ public class Arena : ModuleRules
 
 		PrivateDependencyModuleNames.AddRange(new string[]
 		{
+			"CascadeRuntime",
 			"GameplayTags",
 			"GameplayTasks",
 			"NetCore",

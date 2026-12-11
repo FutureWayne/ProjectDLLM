@@ -1693,12 +1693,11 @@ static bool ScheduleFinaleNetwork(FAutomationTestBase* Test, bool bLateJoin)
 	Settings->SetRunUnderOneProcess(true);
 	Settings->SetServerPort(17943);
 	Settings->SetClientWindowSize(FIntPoint(640, 360));
-	Settings->AddToRoot(); // Balanced by FStartPIEForAutomationCommand.
 	FRequestPlaySessionParams Request;
 	Request.EditorPlaySettings = Settings;
 	Request.GameModeOverride = AArenaEliminationFeedTestGameMode::StaticClass();
 	Request.bAllowOnlineSubsystem = false;
-	ADD_LATENT_AUTOMATION_COMMAND(FStartPIEForAutomationCommand(Request));
+	GEditor->RequestPlaySession(Request);
 	if (bLateJoin)
 	{
 		ADD_LATENT_AUTOMATION_COMMAND(FCheckLateJoin(Test, Fixture));

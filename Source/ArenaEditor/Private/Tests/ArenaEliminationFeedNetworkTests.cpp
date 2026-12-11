@@ -349,12 +349,11 @@ bool FArenaEliminationFeedNetworkTest::RunTest(const FString& Parameters)
 	Settings->SetRunUnderOneProcess(true);
 	Settings->SetServerPort(17939);
 	Settings->SetClientWindowSize(FIntPoint(640, 480));
-	Settings->AddToRoot(); // Balanced by FStartPIEForAutomationCommand.
 	FRequestPlaySessionParams Request;
 	Request.EditorPlaySettings = Settings;
 	Request.GameModeOverride = AArenaEliminationFeedTestGameMode::StaticClass();
 	Request.bAllowOnlineSubsystem = false;
-	ADD_LATENT_AUTOMATION_COMMAND(FStartPIEForAutomationCommand(Request));
+	GEditor->RequestPlaySession(Request);
 	ADD_LATENT_AUTOMATION_COMMAND(FCheckDelivery(this, Fixture));
 	ADD_LATENT_AUTOMATION_COMMAND(FReleaseWorldReferences(Fixture));
 	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());

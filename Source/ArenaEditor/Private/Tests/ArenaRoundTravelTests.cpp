@@ -521,12 +521,11 @@ static bool ScheduleRoundTravel(FAutomationTestBase* Test, bool bScoreboardSoak)
 	PlaySettings->SetRunUnderOneProcess(true);
 	PlaySettings->SetServerPort(17949);
 	PlaySettings->SetClientWindowSize(FIntPoint(320, 240));
-	PlaySettings->AddToRoot();
 	FRequestPlaySessionParams Params;
 	Params.EditorPlaySettings = PlaySettings;
 	Params.GameModeOverride = AArenaRoundTravelTestGameMode::StaticClass();
 	Params.bAllowOnlineSubsystem = false;
-	ADD_LATENT_AUTOMATION_COMMAND(FStartPIEForAutomationCommand(Params));
+	GEditor->RequestPlaySession(Params);
 	ADD_LATENT_AUTOMATION_COMMAND(FArenaCheckRoundTravel(Test, Fixture, bScoreboardSoak));
 	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
 	ADD_LATENT_AUTOMATION_COMMAND(FArenaRestoreRoundTravel(Fixture));

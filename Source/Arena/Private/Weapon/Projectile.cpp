@@ -5,11 +5,14 @@
 
 #include "AbilitySystemComponent.h"
 #include "AbilitySystemGlobals.h"
+#include "CascadeFunctionLibrary.h"
 #include "GameplayEffect.h"
 #include "Character/DEPRECATED_ABlasterCharacter.h"
 #include "Components/BoxComponent.h"
 #include "GameFramework/ProjectileMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
+#include "Particles/ParticleSystem.h"
+#include "Particles/ParticleSystemComponent.h"
 #include "Sound/SoundCue.h"
 #include "Teams/ArenaTeamSubsystem.h"
 
@@ -39,7 +42,7 @@ void AProjectile::BeginPlay()
 
 	if (Tracer)
 	{
-		TracerComponent = UGameplayStatics::SpawnEmitterAttached(
+		TracerComponent = UCascadeFunctionLibrary::SpawnEmitterAttached(
 			Tracer,
 			CollisionBox,
 			NAME_None,
@@ -113,7 +116,7 @@ void AProjectile::Destroyed()
 
 	if (ImpactEffect)
 	{
-		UGameplayStatics::SpawnEmitterAtLocation(GetWorld(), ImpactEffect, GetActorLocation(), GetActorRotation());
+		UCascadeFunctionLibrary::SpawnEmitterAtLocation(GetWorld(), ImpactEffect, GetActorLocation(), GetActorRotation());
 	}
 
 	if (ImpactSound)
