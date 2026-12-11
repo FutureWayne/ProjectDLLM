@@ -241,12 +241,11 @@ bool FArenaKillCameraNetworkTest::RunTest(const FString& Parameters)
 	Settings->SetRunUnderOneProcess(true);
 	Settings->SetServerPort(17941);
 	Settings->SetClientWindowSize(FIntPoint(640, 480));
-	Settings->AddToRoot();
 	FRequestPlaySessionParams Request;
 	Request.EditorPlaySettings = Settings;
 	Request.GameModeOverride = AArenaKillCameraTestGameMode::StaticClass();
 	Request.bAllowOnlineSubsystem = false;
-	ADD_LATENT_AUTOMATION_COMMAND(FStartPIEForAutomationCommand(Request));
+	GEditor->RequestPlaySession(Request);
 	ADD_LATENT_AUTOMATION_COMMAND(FCheckCamera(this));
 	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
 	ADD_LATENT_AUTOMATION_COMMAND(FRestoreFixture(Fixture));

@@ -246,12 +246,11 @@ bool FFireNetworkTest::RunTest(const FString&)
 	PlaySettings->SetRunUnderOneProcess(true);
 	PlaySettings->SetServerPort(17937);
 	PlaySettings->SetClientWindowSize(FIntPoint(320, 240));
-	PlaySettings->AddToRoot(); // Balanced by FStartPIEForAutomationCommand.
 	FRequestPlaySessionParams Params;
 	Params.EditorPlaySettings = PlaySettings;
 	Params.GameModeOverride = AGameModeBase::StaticClass();
 	Params.bAllowOnlineSubsystem = false;
-	ADD_LATENT_AUTOMATION_COMMAND(FStartPIEForAutomationCommand(Params));
+	GEditor->RequestPlaySession(Params);
 	ADD_LATENT_AUTOMATION_COMMAND(FCheckFireReplication(this, Fixture));
 	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
 	ADD_LATENT_AUTOMATION_COMMAND(FRestoreFireNetworkFixture(Fixture));
