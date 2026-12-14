@@ -62,7 +62,7 @@ The WBP reads the shared UI palette through `UArenaUIColorLibrary` and owns a
 cancelable `ObserveTeam` subscription to its owning controller. Late team
 assignment, team changes and widget reconstruction refresh the palette inputs
 on its own dynamic material instances; destruction cancels the subscription.
-The palette source and integration contract are documented in `UIColors.md`.
+The palette source and integration contract are documented in [ui-color-palette.md](../.agents/skills/project-mayhem-umg/references/ui-color-palette.md).
 
 `Arena.UI.HealthBar.Lifecycle` exercises the native widget through possession and
 real instant GameplayEffects, including a maximum health of 200, damage, healing,
