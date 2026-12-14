@@ -21,7 +21,7 @@ public:
 	void Join(UUserWidget* Menu, UCommonSession_SearchResult* Request);
 	virtual void Deinitialize() override;
 private:
-	bool Begin(UUserWidget* Menu);
+	bool Begin(UUserWidget* Menu, const TCHAR* ProgressClassConfigKey);
 	void Finish(const FOnlineResultInformation& Result);
 	void ReleaseProgress();
 	UPROPERTY(Config)

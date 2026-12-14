@@ -72,6 +72,12 @@
 - 左侧为终端筛选框、`Refresh List`（支持锁定宽度 Busy 态）、`Host New Room` 及烟熏玻璃会话表（分段能量人数条、等宽延迟读数、高延迟同时配 `Shared.Critical` 与 `! HIGH LATENCY` 标识、满员降透明至 50%）。
 - 右侧为八角检视卡，展示地图/目标/延迟/双阵营人数条，底部放置带 `[ ]` 瞄准焦点与 `///` 尾块的 `JOIN SESSION` 主按钮。
 
+实际浏览器消费 `CommonSession_SearchSessionRequest.Results`。行点击选择会话，右侧简报显示所选结果。通过右侧按钮，或在列表焦点内按 Enter 加入。搜索与标签筛选使用当前结果的房间名称、地图、模式、空位和延迟。兼容旧会话的 `GAMEMODE` 房间标题，`GAME_MODE` 作为可选的模式名称，`MAPNAME` 作为地图标识。缺少模式字段时，旧版 `Lobby` 会话以及标题为 `TDM` 或 `Team Deathmatch` 的会话归入 TDM。其他缺失的会话元数据以空值或占位文案显示。
+
+`UArenaSessionBrowserLibrary` 统一解析行与简报数据。搜索忽略大小写和首尾空格，匹配房间名、房主、地图和模式。公开筛选要求存在公共席位、对外发布且不限制为仅好友。低延迟筛选只保留已知且小于 60 ms 的结果。各页签计数先应用搜索和筛选，再按页签范围统计。列表按延迟升序排列，未知值置后。筛选时优先保留当前选择，否则选中首行。刷新或无匹配结果时清空简报，满员和无选择时禁止加入。刷新期间暂停建房与快速加入。若在搜索中返回再重新进入，浏览器等待上一轮会话操作完成，再为当前页面发起搜索。
+
+`CommonSessionMenuSubsystem` 从 `DefaultGame.ini` 的 `[/Script/CommonGame.CommonSessionMenuSubsystem]` 读取 `QuickPlayProgressWidgetClass`、`HostProgressWidgetClass` 和 `JoinProgressWidgetClass`。配置的进度弹层接管输入，取消动作走 `CommonSessionSubsystem::CleanUpSessions()`。会话请求成功、失败或取消后，由同一子系统移除弹层并恢复来源菜单。未配置或无法加载专用弹层时使用 `ProgressWidgetClass`，保留原有的全局输入锁。
+
 ### 2.3 双阵营入局大厅（`W_LobbyPlayerList` · 对应 UI-09）
 
 ![Tron Legacy 双阵营大厅设计稿 W_LobbyPlayerList](Art/MenuUIDesign/04_faction_lobby.png)

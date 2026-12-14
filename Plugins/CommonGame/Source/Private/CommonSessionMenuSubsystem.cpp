@@ -7,9 +7,11 @@
 #include "Blueprint/UserWidget.h"
 #include "Engine/GameInstance.h"
 #include "Engine/LocalPlayer.h"
+#include "Misc/ConfigCacheIni.h"
 #include "NativeGameplayTags.h"
+#include "UObject/SoftObjectPath.h"
 
-bool UCommonSessionMenuSubsystem::Begin(UUserWidget* Menu)
+bool UCommonSessionMenuSubsystem::Begin(UUserWidget* Menu, const TCHAR* ProgressClassConfigKey)
 {
 	UCommonSessionSubsystem* Session = GetLocalPlayer()->GetGameInstance()->GetSubsystem<UCommonSessionSubsystem>();
 	if (!Menu || Menu->GetOwningLocalPlayer() != GetLocalPlayer() || !Session) { return false; }
@@ -26,24 +28,34 @@ bool UCommonSessionMenuSubsystem::Begin(UUserWidget* Menu)
 	CreateHandle = Session->OnCreateSessionCompleteEvent.AddUObject(this, &ThisClass::Finish);
 	JoinHandle = Session->OnJoinSessionCompleteEvent.AddUObject(this, &ThisClass::Finish);
 	Menu->SetIsEnabled(false);
-	InputToken = UCommonUIExtensions::SuspendInputForPlayer(GetLocalPlayer(), TEXT("SessionRequest"));
-	if (const TSubclassOf<UCommonActivatableWidget> Class = ProgressWidgetClass.LoadSynchronous())
+	FString ProgressClassPath;
+	GConfig->GetString(TEXT("/Script/CommonGame.CommonSessionMenuSubsystem"), ProgressClassConfigKey, ProgressClassPath, GGameIni);
+	UClass* CancellableProgressClass = ProgressClassPath.IsEmpty()
+		? nullptr
+		: FSoftClassPath(ProgressClassPath).TryLoadClass<UCommonActivatableWidget>();
+	UClass* ProgressClass = CancellableProgressClass ? CancellableProgressClass : ProgressWidgetClass.LoadSynchronous();
+	if (ProgressClass)
 	{
-		ProgressWidget = UCommonUIExtensions::PushContentToLayer_ForPlayer(GetLocalPlayer(), FGameplayTag::RequestGameplayTag(TEXT("UI.Layer.Modal")), Class);
+		ProgressWidget = UCommonUIExtensions::PushContentToLayer_ForPlayer(GetLocalPlayer(), FGameplayTag::RequestGameplayTag(TEXT("UI.Layer.Modal")), ProgressClass);
+	}
+	// A cancellable modal owns input while the source menu is disabled.
+	if (!CancellableProgressClass || !ProgressWidget.IsValid())
+	{
+		InputToken = UCommonUIExtensions::SuspendInputForPlayer(GetLocalPlayer(), TEXT("SessionRequest"));
 	}
 	return true;
 }
 
 void UCommonSessionMenuSubsystem::Host(UUserWidget* Menu, UCommonSession_HostSessionRequest* Request, bool bQuickPlay)
 {
-	if (!Begin(Menu)) { return; }
+	if (!Begin(Menu, bQuickPlay ? TEXT("QuickPlayProgressWidgetClass") : TEXT("HostProgressWidgetClass"))) { return; }
 	if (bQuickPlay) { Sessions->QuickPlaySession(Menu->GetOwningPlayer(), Request); }
 	else { Sessions->HostSession(Menu->GetOwningPlayer(), Request); }
 }
 
 void UCommonSessionMenuSubsystem::Join(UUserWidget* Menu, UCommonSession_SearchResult* Request)
 {
-	if (Begin(Menu)) { Sessions->JoinSession(Menu->GetOwningPlayer(), Request); }
+	if (Begin(Menu, TEXT("JoinProgressWidgetClass"))) { Sessions->JoinSession(Menu->GetOwningPlayer(), Request); }
 }
 
 void UCommonSessionMenuSubsystem::Finish(const FOnlineResultInformation& Result)
