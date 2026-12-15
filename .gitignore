@@ -77,8 +77,13 @@ DerivedDataCache/*
 
 .idea/
 Content/Assets/
-# Character source assets stay local except the production CyberNinja materials.
+# Keep character source art local and include only the runtime meshes and materials below.
 /Content/Characters/*
+!/Content/Characters/PMH_Character/
+/Content/Characters/PMH_Character/*
+!/Content/Characters/PMH_Character/SK_PMH_Character.uasset
+!/Content/Characters/PMH_Character/M_PMH_Character.uasset
+!/Content/Characters/PMH_Character/M_PMH_Character_Assembly.uasset
 !/Content/Characters/CyberNinja/
 /Content/Characters/CyberNinja/*
 !/Content/Characters/CyberNinja/Materials/
