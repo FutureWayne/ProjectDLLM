@@ -26,6 +26,15 @@ public:
 	static void ReadRoom(const UCommonSession_SearchResult* Room, FText& Title, FText& Mode, FText& ArenaName,
 		FText& Latency, int32& Players, int32& Capacity, int32& OpenSlots, int32& Ping, bool& bHighLatency);
 
+	/** Returns false when settings are unavailable. HostName is empty if missing or already used as the room title. */
+	UFUNCTION(BlueprintCallable, Category = "Arena|Sessions")
+	static bool ReadRoomSettings(const UCommonSession_SearchResult* Room, FText& HostName, bool& bDedicated,
+		bool& bLAN, bool& bAllowJoinInProgress, bool& bAllowInvites);
+
 	UFUNCTION(BlueprintPure, Category = "Arena|Sessions")
 	static bool CanJoinRoom(const UCommonSession_SearchResult* Room);
+
+	/** Presence restriction advertised by the host, independent of the number of open slots. */
+	UFUNCTION(BlueprintPure, Category = "Arena|Sessions")
+	static bool IsFriendsOnlyRoom(const UCommonSession_SearchResult* Room);
 };

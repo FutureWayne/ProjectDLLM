@@ -194,7 +194,7 @@ Project Mayhem / Arena 采用 **Dark-Core Luminous Wireframe（暗玻核心 + �
 | --- | --- | --- |
 | `/Game/UI/Foundation/BasicUMG/Buttons/W_ArenaTronButton`（及子类 `W_ArenaPrimaryButton`、`W_ArenaSecondaryButton`、`W_ArenaCriticalButton`、重定向器 `/Game/UI/Foundation/Buttons/W_ArenaTronButton`） | **早期 v2.0 过渡资产** | 使用旧版 `M_UI_TronOctoFrame` 风格（目前仅 `W_ArenaStartup` 残留引用）。**新界面严禁再引用**，统一改为复用 `W_ArenaMenuNavBlade` / `W_ArenaMenuButton`。 |
 | `/Game/UI/Foundation/BasicUMG/Buttons/W_ArenaTabButton` | **未接入 TabList 草案** | 继承 `UArenaMenuNavButton` 而非 `UArenaTabButtonBase`。新增页签以 `/Game/UI/Foundation/Buttons/W_ArenaButtonTab` 为接口基准。 |
-| `/Game/UI/Menu/Menu/W_ArenaMenuButton_Modal`、`W_ArenaSessionButton`、`W_ArenaTileButton` | **历史旧样式待改造** | 仍引用旧版 `Menu/Art/MI_UI_*` 材质；新弹窗按钮已直接复用 `W_ArenaMenuNavBlade`，不要沿用旧版 Modal/Tile 视觉。 |
+| `/Game/UI/Menu/Menu/W_ArenaMenuButton_Modal`、`W_ArenaTileButton` | **历史旧样式待改造** | 仍引用旧版 `Menu/Art/MI_UI_*` 材质；新弹窗按钮已直接复用 `W_ArenaMenuNavBlade`，不要沿用旧版 Modal/Tile 视觉。 |
 | `W_LyraMenuButton`、`W_LyraMenuButton_Modal`、`W_LyraArrowButton`、`MI_UI_MenuButton_Red`、`/Game/UI/HQUI_Buttons_V2/`、`/Game/UI/Foundation/Materials/BlueButton/`、`/Game/UI/FiverrProject/` | **明确废弃 / 外部草稿** | 严禁任何新界面引用；改造老页面时先在 UE 编辑器中核验引用链再逐步替换并归档。 |
 
 ---
@@ -217,5 +217,9 @@ Project Mayhem / Arena 采用 **Dark-Core Luminous Wireframe（暗玻核心 + �
 `W_SessionBrowserScreen` 消费 `CommonSession_SearchSessionRequest.Results`。行点击选择会话，右侧简报显示所选结果。通过右侧按钮，或在列表焦点内按 Enter 加入。搜索与标签筛选使用当前结果的房间名称、地图、模式、空位和延迟。兼容旧会话的 `GAMEMODE` 房间标题，`GAME_MODE` 作为可选的模式名称，`MAPNAME` 作为地图标识。缺少模式字段时，旧版 `Lobby` 会话以及标题为 `TDM` 或 `Team Deathmatch` 的会话归入 TDM。其他缺失的会话元数据以空值或占位文案显示。
 
 `UArenaSessionBrowserLibrary` 统一解析行与简报数据。搜索忽略大小写和首尾空格，匹配房间名、房主、地图和模式。公开筛选要求存在公共席位、对外发布且不限制为仅好友。低延迟筛选只保留已知且小于 60 ms 的结果。各页签计数先应用搜索和筛选，再按页签范围统计。列表按延迟升序排列，未知值置后。筛选时优先保留当前选择，否则选中首行。刷新或无匹配结果时清空简报，满员和无选择时禁止加入。刷新期间暂停建房与快速加入。若在搜索中返回再重新进入，浏览器等待上一轮会话操作完成，再为当前页面发起搜索。
+
+`W_SessionBrowserFilterButton` 的三个实例分别控制隐藏满房、仅公开房间和低延迟。各项可独立勾选或再次点击取消，同时启用多项时，房间须满足全部条件。`W_SessionBrowserEntry` 从列表同步选中状态，复用前重置 `W_ArenaSessionButton` 的交互状态。详情通过 `ReadRoom` 读取房间概览，通过 `ReadRoomSettings` 读取房主、网络和加入规则。房主与房间同名时，详情改为显示托管类型。
+
+在 PIE 中运行 `Arena.UI.SessionBrowser.Mock mixed` 可用模拟结果检查房间浏览器。使用 `empty`、`full`、`latency`、`scroll 40` 或 `searching` 替换 `mixed`，可分别检查空列表、满房、延迟边界、列表复用和刷新锁定。该命令由 `ArenaEditor` 提供。
 
 `CommonSessionMenuSubsystem` 从 `DefaultGame.ini` 的 `[/Script/CommonGame.CommonSessionMenuSubsystem]` 读取 `QuickPlayProgressWidgetClass`、`HostProgressWidgetClass` 和 `JoinProgressWidgetClass`。配置的进度弹层接管输入，取消动作走 `CommonSessionSubsystem::CleanUpSessions()`。会话请求成功、失败或取消后，由同一子系统移除弹层并恢复来源菜单。未配置或无法加载专用弹层时使用 `ProgressWidgetClass`，保留原有的全局输入锁。

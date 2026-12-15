@@ -34,7 +34,7 @@ namespace ArenaSessionBrowser
 #if COMMONUSER_OSSV1
 		const FOnlineSession& Session = Room.Result.Session;
 		Data.Host = Session.OwningUserName;
-		Data.bIsPublic &= Session.SessionSettings.bShouldAdvertise && !Session.SessionSettings.bAllowJoinViaPresenceFriendsOnly;
+		Data.bIsPublic &= Session.SessionSettings.bShouldAdvertise && !UArenaSessionBrowserLibrary::IsFriendsOnlyRoom(&Room);
 #endif
 		if (Data.Title.IsEmpty())
 		{
@@ -62,6 +62,15 @@ namespace ArenaSessionBrowser
 bool UArenaSessionBrowserLibrary::CanJoinRoom(const UCommonSession_SearchResult* Room)
 {
 	return IsValid(Room) && Room->GetMaxPublicConnections() > 0 && Room->GetNumOpenPublicConnections() > 0;
+}
+
+bool UArenaSessionBrowserLibrary::IsFriendsOnlyRoom(const UCommonSession_SearchResult* Room)
+{
+#if COMMONUSER_OSSV1
+	return IsValid(Room) && Room->Result.Session.SessionSettings.bAllowJoinViaPresenceFriendsOnly;
+#else
+	return false;
+#endif
 }
 
 void UArenaSessionBrowserLibrary::FilterRooms(const UCommonSession_SearchSessionRequest* Request, const FText& Search,
@@ -128,6 +137,37 @@ void UArenaSessionBrowserLibrary::FilterRooms(const UCommonSession_SearchSession
 	{
 		SelectedIndex = FMath::Max(0, Rooms.IndexOfByKey(PreviousSelection));
 	}
+}
+
+bool UArenaSessionBrowserLibrary::ReadRoomSettings(const UCommonSession_SearchResult* Room, FText& HostName,
+	bool& bDedicated, bool& bLAN, bool& bAllowJoinInProgress, bool& bAllowInvites)
+{
+	HostName = FText::GetEmpty();
+	bDedicated = false;
+	bLAN = false;
+	bAllowJoinInProgress = false;
+	bAllowInvites = false;
+
+#if COMMONUSER_OSSV1
+	if (IsValid(Room))
+	{
+		const ArenaSessionBrowser::FRoomMetadata Data = ArenaSessionBrowser::ReadMetadata(*Room);
+		// Legacy rooms advertise the owner's nickname as the session title.
+		const FString Host = Data.Host.TrimStartAndEnd();
+		if (!Host.Equals(Data.Title, ESearchCase::IgnoreCase))
+		{
+			HostName = FText::FromString(Host);
+		}
+
+		const FOnlineSessionSettings& Settings = Room->Result.Session.SessionSettings;
+		bDedicated = Settings.bIsDedicated;
+		bLAN = Settings.bIsLANMatch;
+		bAllowJoinInProgress = Settings.bAllowJoinInProgress;
+		bAllowInvites = Settings.bAllowInvites;
+		return true;
+	}
+#endif
+	return false;
 }
 
 void UArenaSessionBrowserLibrary::ReadRoom(const UCommonSession_SearchResult* Room, FText& Title, FText& Mode,
