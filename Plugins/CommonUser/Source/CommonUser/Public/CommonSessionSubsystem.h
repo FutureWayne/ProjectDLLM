@@ -224,6 +224,18 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FCommonSessionOnJoinSessionComplete_
 DECLARE_MULTICAST_DELEGATE_OneParam(FCommonSessionOnCreateSessionComplete, const FOnlineResultInformation& /*Result*/);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FCommonSessionOnCreateSessionComplete_Dynamic, const FOnlineResultInformation&, Result);
 
+/** Intermediate steps of a request, including Quick Play's handoff to host or join. */
+enum class ECommonSessionProgress : uint8
+{
+	Searching,
+	Creating,
+	Joining,
+	StartingLobby,
+	Connecting
+};
+
+DECLARE_MULTICAST_DELEGATE_OneParam(FCommonSessionOnProgress, ECommonSessionProgress);
+
 /**
  * Event triggered when the local user has requested to destroy a session from an external source, for example from a platform overlay.
  * The game should transition the player out of the session.
@@ -327,6 +339,7 @@ public:
 
 	/** Native Delegate when a CreateSession call has completed */
 	FCommonSessionOnCreateSessionComplete OnCreateSessionCompleteEvent;
+	FCommonSessionOnProgress OnSessionProgress;
 	/** Event broadcast when a CreateSession call has completed */
 	UPROPERTY(BlueprintAssignable, Category = "Events", meta = (DisplayName = "On Create Session Complete"))
 	FCommonSessionOnCreateSessionComplete_Dynamic K2_OnCreateSessionCompleteEvent;
@@ -449,6 +462,7 @@ protected:
 	friend class FCommonSessionCleanupWatchdogTest;
 	friend class FCommonSessionCleanupRecoveryHostTest;
 	EOperation ActiveOperation = EOperation::None;
+	uint32 OperationGeneration = 0;
 	bool bAwaitingTravel = false;
 	bool bOwnsPendingSession = false;
 	bool bOfflineTravel = false;
@@ -473,6 +487,7 @@ protected:
 	UPROPERTY(Transient)
 	TObjectPtr<UCommonSession_SearchResult> QueuedJoin;
 	void BeginOperation(EOperation Operation);
+	bool ReportProgress(ECommonSessionProgress Progress);
 	void CompleteOperation(const FOnlineResultInformation& Result);
 	void FailOperation(const FString& ErrorId, const FText& ErrorText);
 	void CancelActiveSearch(const FText& ErrorText);

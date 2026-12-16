@@ -8,11 +8,12 @@
 #include "Engine/GameInstance.h"
 #include "Engine/LocalPlayer.h"
 #include "Input/CommonUIActionRouterBase.h"
-#include "Misc/ConfigCacheIni.h"
+#include "Messaging/CommonProgressDialog.h"
 #include "NativeGameplayTags.h"
-#include "UObject/SoftObjectPath.h"
 
-bool UCommonSessionMenuSubsystem::Begin(UUserWidget* Menu, const TCHAR* ProgressClassConfigKey)
+#define LOCTEXT_NAMESPACE "CommonSessionMenu"
+
+bool UCommonSessionMenuSubsystem::Begin(UUserWidget* Menu, ERequest Request)
 {
 	UCommonSessionSubsystem* Session = GetLocalPlayer()->GetGameInstance()->GetSubsystem<UCommonSessionSubsystem>();
 	if (!Menu || Menu->GetOwningLocalPlayer() != GetLocalPlayer() || !Session) { return false; }
@@ -23,6 +24,7 @@ bool UCommonSessionMenuSubsystem::Begin(UUserWidget* Menu, const TCHAR* Progress
 		return false;
 	}
 	Sessions = Session;
+	ActiveRequest = Request;
 	SourceMenu = Menu;
 	bRestoreEnabled = Menu->GetIsEnabled();
 	// Subscribe before any request: OSS failures can complete synchronously.
@@ -31,18 +33,19 @@ bool UCommonSessionMenuSubsystem::Begin(UUserWidget* Menu, const TCHAR* Progress
 	// CommonUI can activate the modal before it routes Back away from the source menu.
 	InputToken = UCommonUIExtensions::SuspendInputForPlayer(GetLocalPlayer(), TEXT("SessionRequest"));
 	Menu->SetIsEnabled(false);
-	FString ProgressClassPath;
-	GConfig->GetString(TEXT("/Script/CommonGame.CommonSessionMenuSubsystem"), ProgressClassConfigKey, ProgressClassPath, GGameIni);
-	UClass* CancellableProgressClass = ProgressClassPath.IsEmpty()
-		? nullptr
-		: FSoftClassPath(ProgressClassPath).TryLoadClass<UCommonActivatableWidget>();
-	UClass* ProgressClass = CancellableProgressClass ? CancellableProgressClass : ProgressWidgetClass.LoadSynchronous();
+	UClass* ProgressClass = SessionProgressWidgetClass.LoadSynchronous();
+	if (!ProgressClass)
+	{
+		ProgressClass = ProgressWidgetClass.LoadSynchronous();
+	}
 	if (ProgressClass)
 	{
 		ProgressWidget = UCommonUIExtensions::PushContentToLayer_ForPlayer(GetLocalPlayer(), FGameplayTag::RequestGameplayTag(TEXT("UI.Layer.Modal")), ProgressClass);
 	}
-	if (CancellableProgressClass && ProgressWidget.IsValid())
+	if (UCommonProgressDialog* Dialog = Cast<UCommonProgressDialog>(ProgressWidget.Get()))
 	{
+		Dialog->OnCancelRequested.AddDynamic(this, &ThisClass::CancelRequest);
+		ProgressHandle = Session->OnSessionProgress.AddUObject(this, &ThisClass::HandleSessionProgress);
 		if (UCommonUIActionRouterBase* Router = GetLocalPlayer()->GetSubsystem<UCommonUIActionRouterBase>())
 		{
 			RoutingHandle = Router->OnBoundActionsUpdated().AddUObject(this, &ThisClass::HandleProgressRoutingChanged);
@@ -50,6 +53,65 @@ bool UCommonSessionMenuSubsystem::Begin(UUserWidget* Menu, const TCHAR* Progress
 		}
 	}
 	return true;
+}
+
+void UCommonSessionMenuSubsystem::HandleSessionProgress(ECommonSessionProgress Progress)
+{
+	UCommonProgressDialog* Dialog = Cast<UCommonProgressDialog>(ProgressWidget.Get());
+	if (!Dialog)
+	{
+		return;
+	}
+
+	// Keep the initiating action as the title through Quick Play's host or join handoff.
+	FText Title;
+	switch (ActiveRequest)
+	{
+	case ERequest::Host:
+		Title = LOCTEXT("HostGame", "HOST GAME");
+		break;
+	case ERequest::QuickPlay:
+		Title = LOCTEXT("QuickJoin", "QUICK JOIN");
+		break;
+	case ERequest::Join:
+		Title = LOCTEXT("JoinSession", "JOIN SESSION");
+		break;
+	}
+
+	FText Status;
+	switch (Progress)
+	{
+	case ECommonSessionProgress::Searching:
+		Status = LOCTEXT("Searching", "Searching for an open room");
+		break;
+	case ECommonSessionProgress::Creating:
+		Status = ActiveRequest == ERequest::QuickPlay
+			? LOCTEXT("AutoHosting", "No open rooms found. Creating a room.")
+			: LOCTEXT("Creating", "Creating a public room");
+		break;
+	case ECommonSessionProgress::Joining:
+		Status = ActiveRequest == ERequest::Join
+			? LOCTEXT("JoiningSelected", "Joining the selected room")
+			: LOCTEXT("Joining", "Joining a room");
+		break;
+	case ECommonSessionProgress::StartingLobby:
+		Status = ActiveRequest == ERequest::QuickPlay
+			? LOCTEXT("AutoStartingLobby", "No open rooms found. Starting a new lobby.")
+			: LOCTEXT("StartingLobby", "Starting the lobby");
+		break;
+	case ECommonSessionProgress::Connecting:
+		Status = LOCTEXT("Connecting", "Connecting to the server");
+		break;
+	}
+	Dialog->SetProgress(Title, Status);
+}
+
+void UCommonSessionMenuSubsystem::CancelRequest()
+{
+	if (Sessions.IsValid() && Sessions->IsSessionBusy())
+	{
+		Sessions->CleanUpSessions();
+	}
 }
 
 void UCommonSessionMenuSubsystem::HandleProgressRoutingChanged()
@@ -77,35 +139,50 @@ void UCommonSessionMenuSubsystem::ReleaseInputGuard()
 
 void UCommonSessionMenuSubsystem::Host(UUserWidget* Menu, UCommonSession_HostSessionRequest* Request, bool bQuickPlay)
 {
-	if (!Begin(Menu, bQuickPlay ? TEXT("QuickPlayProgressWidgetClass") : TEXT("HostProgressWidgetClass"))) { return; }
+	if (!Begin(Menu, bQuickPlay ? ERequest::QuickPlay : ERequest::Host)) { return; }
 	if (bQuickPlay) { Sessions->QuickPlaySession(Menu->GetOwningPlayer(), Request); }
 	else { Sessions->HostSession(Menu->GetOwningPlayer(), Request); }
 }
 
 void UCommonSessionMenuSubsystem::Join(UUserWidget* Menu, UCommonSession_SearchResult* Request)
 {
-	if (Begin(Menu, TEXT("JoinProgressWidgetClass"))) { Sessions->JoinSession(Menu->GetOwningPlayer(), Request); }
+	if (Begin(Menu, ERequest::Join)) { Sessions->JoinSession(Menu->GetOwningPlayer(), Request); }
 }
 
 void UCommonSessionMenuSubsystem::Finish(const FOnlineResultInformation& Result)
 {
-	ReleaseProgress();
-	if (!Result.bWasSuccessful && Result.ErrorId != TEXT("Cancelled"))
+	const bool bCancelled = Result.ErrorId == TEXT("Cancelled");
+	ReleaseProgress(bCancelled);
+	if (!Result.bWasSuccessful && !bCancelled)
 	{
 		GetLocalPlayer()->GetGameInstance()->GetSubsystem<UCommonUserSubsystem>()->SendSystemMessage(FCommonUserTags::SystemMessage_Error,
 			NSLOCTEXT("CommonGame", "SessionFailedTitle", "Session"), Result.ErrorText);
 	}
 }
 
-void UCommonSessionMenuSubsystem::ReleaseProgress()
+void UCommonSessionMenuSubsystem::ReleaseProgress(bool bDismiss)
 {
 	if (Sessions.IsValid())
 	{
 		Sessions->OnCreateSessionCompleteEvent.Remove(CreateHandle);
 		Sessions->OnJoinSessionCompleteEvent.Remove(JoinHandle);
+		Sessions->OnSessionProgress.Remove(ProgressHandle);
 	}
 	Sessions.Reset();
-	if (ProgressWidget.IsValid()) { UCommonUIExtensions::PopContentFromLayer(ProgressWidget.Get()); }
+	UCommonProgressDialog* Dialog = Cast<UCommonProgressDialog>(ProgressWidget.Get());
+	if (Dialog)
+	{
+		Dialog->OnCancelRequested.RemoveDynamic(this, &ThisClass::CancelRequest);
+	}
+	// Requests can finish before CommonUI has even routed input to the dialog.
+	if (bDismiss && Dialog && Dialog->IsActivated() && !RoutingHandle.IsValid())
+	{
+		Dialog->Dismiss();
+	}
+	else if (ProgressWidget.IsValid())
+	{
+		UCommonUIExtensions::PopContentFromLayer(ProgressWidget.Get());
+	}
 	ProgressWidget.Reset();
 	ReleaseInputGuard();
 	if (SourceMenu.IsValid()) { SourceMenu->SetIsEnabled(bRestoreEnabled); }
@@ -117,3 +194,5 @@ void UCommonSessionMenuSubsystem::Deinitialize()
 	ReleaseProgress();
 	Super::Deinitialize();
 }
+
+#undef LOCTEXT_NAMESPACE

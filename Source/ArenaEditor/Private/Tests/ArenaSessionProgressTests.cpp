@@ -6,7 +6,8 @@
 #include "CommonButtonBase.h"
 #include "CommonInputSubsystem.h"
 #include "CommonSessionSubsystem.h"
-#include "CommonUIExtensions.h"
+#include "Components/ListView.h"
+#include "Components/TextBlock.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/GameViewportClient.h"
@@ -14,6 +15,7 @@
 #include "Engine/World.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Input/CommonUIActionRouterBase.h"
+#include "Messaging/CommonProgressDialog.h"
 #include "Misc/AutomationTest.h"
 #include "OnlineSubsystemUtils.h"
 #include "PrimaryGameLayout.h"
@@ -23,11 +25,11 @@
 
 namespace ArenaSessionProgressTests
 {
-	void PressEscape()
+	void PressKey(const FKey& Key)
 	{
-		const FKeyEvent Escape(EKeys::Escape, FModifierKeysState(), 0, false, 0, 0);
-		FSlateApplication::Get().ProcessKeyDownEvent(Escape);
-		FSlateApplication::Get().ProcessKeyUpEvent(Escape);
+		const FKeyEvent Event(Key, FModifierKeysState(), 0, false, 0, 0);
+		FSlateApplication::Get().ProcessKeyDownEvent(Event);
+		FSlateApplication::Get().ProcessKeyUpEvent(Event);
 	}
 
 	enum class ERequest : uint8
@@ -47,16 +49,20 @@ namespace ArenaSessionProgressTests
 	struct FProgressCase
 	{
 		ERequest Request;
-		const TCHAR* WidgetClass;
 		ECancelMethod CancelMethod;
+		const TCHAR* Action;
+		const TCHAR* Title;
+		const TCHAR* InitialStatus;
+		bool bPressEnter = false;
 	};
 
 	constexpr FProgressCase Cases[] =
 	{
-		{ERequest::Host, TEXT("W_SessionHostProgress_C"), ECancelMethod::Escape},
-		{ERequest::Join, TEXT("W_SessionJoinProgress_C"), ECancelMethod::Button},
-		{ERequest::QuickPlay, TEXT("W_SessionQuickJoinProgress_C"), ECancelMethod::Escape},
-		{ERequest::QuickPlay, TEXT("W_SessionQuickJoinProgress_C"), ECancelMethod::BeforeRouting}
+		{ERequest::Host, ECancelMethod::Button, TEXT("HostRoomAction"), TEXT("HOST GAME"), TEXT("Creating a public room")},
+		{ERequest::Join, ECancelMethod::Button, TEXT("JoinSelectedAction"), TEXT("JOIN SESSION"), TEXT("Joining the selected room")},
+		{ERequest::QuickPlay, ECancelMethod::Escape, TEXT("QuickJoinAction"), TEXT("QUICK JOIN"), TEXT("Searching for an open room")},
+		{ERequest::Join, ECancelMethod::Escape, TEXT("JoinSelectedAction"), TEXT("JOIN SESSION"), TEXT("Joining the selected room"), true},
+		{ERequest::QuickPlay, ECancelMethod::BeforeRouting, TEXT("QuickJoinAction"), TEXT("QUICK JOIN"), TEXT("Searching for an open room")}
 	};
 
 	bool HasInputFilters(const UCommonInputSubsystem& Input, bool bExpected)
@@ -101,7 +107,7 @@ namespace ArenaSessionProgressTests
 			}
 
 			UCommonInputSubsystem* Input = UCommonInputSubsystem::Get(Player);
-			if (!Input || !Sessions.IsValid() || !Layer.IsValid())
+			if (!Input || !Sessions.IsValid() || !Layer.IsValid() || !List.IsValid())
 			{
 				Test->AddError(TEXT("The browser lost its input, session subsystem or modal layer"));
 				return true;
@@ -112,6 +118,9 @@ namespace ArenaSessionProgressTests
 				{
 					return false;
 				}
+				UWidget* CancelButton = Leaf->GetWidgetFromName(TEXT("CancelButton"));
+				Test->TestTrue(TEXT("Cancel has focus after input routing"),
+					CancelButton && (CancelButton->HasAnyUserFocus() || CancelButton->HasFocusedDescendants()));
 				Cancel(*Leaf);
 				bWaitingForModal = false;
 				++CaseIndex;
@@ -124,18 +133,29 @@ namespace ArenaSessionProgressTests
 			}
 			Test->TestTrue(TEXT("Browser is active and enabled"), Browser->IsActivated() && Browser->GetIsEnabled());
 			Test->TestTrue(TEXT("All input restored"), HasInputFilters(*Input, false));
+			if (CaseIndex > 0)
+			{
+				const FProgressCase& Previous = Cases[CaseIndex - 1];
+				UWidget* Target = Browser->GetWidgetFromName(Previous.Action);
+				Test->TestTrue(TEXT("Focus returns to the initiating action"), Target && Browser->GetDesiredFocusTarget() == Target);
+				if (Previous.Request == ERequest::Join)
+				{
+					Test->TestTrue(TEXT("Cancelled join keeps the selected room"), List->GetSelectedItem() == Room.Get());
+				}
+			}
 			if (CaseIndex == UE_ARRAY_COUNT(Cases))
 			{
 				return true;
 			}
 			StartRequest();
 			UCommonActivatableWidget* Modal = Layer->GetActiveWidget();
-			const FString ExpectedClass = Cases[CaseIndex].WidgetClass;
-			if (!Test->TestTrue(ExpectedClass + TEXT(" opened"), Modal && Modal->GetClass()->GetName() == ExpectedClass))
+			if (!Test->TestTrue(TEXT("Shared progress dialog opened"), Modal && Modal->IsA<UCommonProgressDialog>()
+				&& Modal->GetClass()->GetName() == TEXT("W_ProgressDialog_C")))
 			{
 				Sessions->CleanUpSessions();
 				return true;
 			}
+			CheckProgress(*Modal);
 			if (Cases[CaseIndex].CancelMethod == ECancelMethod::BeforeRouting)
 			{
 				Sessions->CleanUpSessions();
@@ -146,7 +166,7 @@ namespace ArenaSessionProgressTests
 			if (Router->GetLeafmostActivatableWidget() != Modal)
 			{
 				Test->TestTrue(TEXT("Input blocked during handoff"), HasInputFilters(*Input, true));
-				PressEscape();
+				PressKey(EKeys::Escape);
 			}
 			if (!Test->TestTrue(TEXT("Same-frame Back keeps the request and source menu active"),
 				Sessions->IsSessionBusy() && Browser->IsActivated() && !Browser->GetIsEnabled()))
@@ -159,6 +179,34 @@ namespace ArenaSessionProgressTests
 		}
 
 	private:
+		void CheckProgress(UCommonActivatableWidget& Modal)
+		{
+			const FProgressCase& Step = Cases[CaseIndex];
+			const UTextBlock* Title = Cast<UTextBlock>(Modal.GetWidgetFromName(TEXT("ProgressTitle")));
+			const UTextBlock* Status = Cast<UTextBlock>(Modal.GetWidgetFromName(TEXT("ProgressStatus")));
+			Test->TestTrue(TEXT("Action title"), Title && Title->GetText().ToString() == Step.Title);
+			Test->TestTrue(TEXT("Initial session stage"), Status && Status->GetText().ToString() == Step.InitialStatus);
+			Test->TestNotNull(TEXT("Indeterminate progress rail"), Modal.GetWidgetFromName(TEXT("ProgressRail")));
+			Test->TestNotNull(TEXT("Shared spinner"), Modal.GetWidgetFromName(TEXT("ProgressSpinner")));
+			const UCommonButtonBase* CancelButton = Cast<UCommonButtonBase>(Modal.GetWidgetFromName(TEXT("CancelButton")));
+			Test->TestTrue(TEXT("Cancel is a focusable target"), CancelButton && CancelButton->IsFocusable() && Modal.GetDesiredFocusTarget() == CancelButton);
+			if (!Status || !Title) { return; }
+
+			// Simulate later stages without requiring a LAN peer or initiating travel.
+			const bool bJoining = Step.Request == ERequest::Join || (Step.Request == ERequest::QuickPlay && Step.CancelMethod == ECancelMethod::Escape);
+			if (Step.Request == ERequest::QuickPlay)
+			{
+				Sessions->OnSessionProgress.Broadcast(bJoining ? ECommonSessionProgress::Joining : ECommonSessionProgress::Creating);
+				Test->TestEqual(TEXT("Quick play explains its handoff"), Status->GetText().ToString(),
+					FString(bJoining ? TEXT("Joining a room") : TEXT("No open rooms found. Creating a room.")));
+			}
+			Sessions->OnSessionProgress.Broadcast(bJoining ? ECommonSessionProgress::Connecting : ECommonSessionProgress::StartingLobby);
+			const TCHAR* LobbyStatus = Step.Request == ERequest::Host ? TEXT("Starting the lobby") : TEXT("No open rooms found. Starting a new lobby.");
+			Test->TestEqual(TEXT("Travel stage"), Status->GetText().ToString(), FString(bJoining ? TEXT("Connecting to the server") : LobbyStatus));
+			Test->TestTrue(TEXT("All stages keep the original modal and title"),
+				Layer->GetActiveWidget() == &Modal && Title->GetText().ToString() == Step.Title);
+		}
+
 		void OpenBrowser(UCommonActivatableWidget& Leaf)
 		{
 			if (UArenaStartupWidget* Startup = Cast<UArenaStartupWidget>(&Leaf))
@@ -167,21 +215,31 @@ namespace ArenaSessionProgressTests
 			}
 			else if (UArenaMainMenuWidget* Menu = Cast<UArenaMainMenuWidget>(&Leaf))
 			{
-				if (!HostRequest.IsValid())
+				if (!bOpeningBrowser)
 				{
-					HostRequest.Reset(Menu->CreateHostSessionRequest());
+					bOpeningBrowser = true;
 					Menu->RequestBrowseServers();
 				}
 			}
 			else if (Leaf.GetClass()->GetName() == TEXT("W_SessionBrowserScreen_C"))
 			{
 				Browser = &Leaf;
+				List = Cast<UListView>(Leaf.GetWidgetFromName(TEXT("ListView")));
 				Sessions = Leaf.GetGameInstance()->GetSubsystem<UCommonSessionSubsystem>();
 				Backend = Online::GetSessionInterface(Leaf.GetWorld());
 				UPrimaryGameLayout* Layout = UPrimaryGameLayout::GetPrimaryGameLayout(Leaf.GetOwningLocalPlayer());
 				Layer = Layout ? Layout->GetLayerWidget(FGameplayTag::RequestGameplayTag(TEXT("UI.Layer.Modal"))) : nullptr;
 				Test->TestTrue(TEXT("Fresh browser with a modal layer and no active game session"),
-					Sessions.IsValid() && Layer.IsValid() && HostRequest.IsValid() && Backend.IsValid() && !Backend->GetNamedSession(NAME_GameSession));
+					List.IsValid() && Sessions.IsValid() && Layer.IsValid() && Backend.IsValid() && !Backend->GetNamedSession(NAME_GameSession));
+			}
+		}
+
+		void Click(UUserWidget& Screen, FName Action)
+		{
+			UCommonButtonBase* Button = Cast<UCommonButtonBase>(Screen.GetWidgetFromName(Action));
+			if (Test->TestNotNull(Action.ToString(), Button))
+			{
+				Button->ProcessEvent(Button->FindFunctionChecked(TEXT("HandleButtonClicked")), nullptr);
 			}
 		}
 
@@ -192,23 +250,36 @@ namespace ArenaSessionProgressTests
 			if (Cases[CaseIndex].Request == ERequest::Host)
 			{
 				TGuardValue<FOnCreateSessionComplete> Guard(Backend->OnCreateSessionCompleteDelegates, FOnCreateSessionComplete());
-				UCommonUIExtensions::HostSessionWithProgress(Browser.Get(), HostRequest.Get(), false);
+				Click(*Browser.Get(), TEXT("HostRoomAction"));
 				const FNamedOnlineSession* Hosted = Backend->GetNamedSession(NAME_GameSession);
 				if (Test->TestNotNull(TEXT("Host supplies a real NULL session for joining"), Hosted))
 				{
 					Room.Reset(NewObject<UCommonSession_SearchResult>());
-					Room->Result.Session.OwningUserId = Hosted->OwningUserId;
-					Room->Result.Session.SessionInfo = Hosted->SessionInfo;
+					Room->Result.Session = *Hosted;
+					Room->Result.Session.NumOpenPublicConnections = 1;
 				}
 			}
 			else if (Cases[CaseIndex].Request == ERequest::Join)
 			{
 				TGuardValue<FOnJoinSessionComplete> Guard(Backend->OnJoinSessionCompleteDelegates, FOnJoinSessionComplete());
-				UCommonUIExtensions::JoinSessionWithProgress(Browser.Get(), Room.Get());
+				if (!List->GetListItems().Contains(Room.Get()))
+				{
+					List->AddItem(Room.Get());
+					List->SetSelectedItem(Room.Get());
+				}
+				if (Cases[CaseIndex].bPressEnter)
+				{
+					List->SetKeyboardFocus();
+					PressKey(EKeys::Enter);
+				}
+				else
+				{
+					Click(*Browser.Get(), TEXT("JoinSelectedAction"));
+				}
 			}
 			else
 			{
-				UCommonUIExtensions::HostSessionWithProgress(Browser.Get(), HostRequest.Get(), true);
+				Click(*Browser.Get(), TEXT("QuickJoinAction"));
 			}
 		}
 
@@ -224,15 +295,11 @@ namespace ArenaSessionProgressTests
 			});
 			if (Cases[CaseIndex].CancelMethod == ECancelMethod::Button)
 			{
-				UCommonButtonBase* Back = Cast<UCommonButtonBase>(Modal.GetWidgetFromName(TEXT("ProgressBack")));
-				if (Test->TestNotNull(TEXT("Join progress exposes a cancel button"), Back))
-				{
-					Back->ProcessEvent(Back->FindFunctionChecked(TEXT("HandleButtonClicked")), nullptr);
-				}
+				Click(Modal, TEXT("CancelButton"));
 			}
 			else
 			{
-				PressEscape();
+				PressKey(EKeys::Escape);
 			}
 			CompletionEvent.Remove(Completion);
 			if (!Test->TestEqual(Modal.GetName() + TEXT(" reported cancellation"), ErrorId, FString(TEXT("Cancelled"))))
@@ -245,12 +312,13 @@ namespace ArenaSessionProgressTests
 		FAutomationTestBase* Test;
 		const double Deadline = FPlatformTime::Seconds() + 45.0;
 		int32 CaseIndex = 0;
+		bool bOpeningBrowser = false;
 		bool bWaitingForModal = false;
 		TWeakObjectPtr<UCommonActivatableWidget> Browser;
+		TWeakObjectPtr<UListView> List;
 		TWeakObjectPtr<UCommonActivatableWidgetContainerBase> Layer;
 		TWeakObjectPtr<UCommonSessionSubsystem> Sessions;
 		IOnlineSessionPtr Backend;
-		TStrongObjectPtr<UCommonSession_HostSessionRequest> HostRequest;
 		TStrongObjectPtr<UCommonSession_SearchResult> Room;
 	};
 }
