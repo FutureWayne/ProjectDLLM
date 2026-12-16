@@ -29,6 +29,19 @@ public:
 	virtual void BeginPlay() override;
 	//~End of UActorComponent interface
 
+#if WITH_DEV_AUTOMATION_TESTS && WITH_SERVER_CODE
+	/** Safe automation test hooks (avoids invalid derived casts in tests). */
+	void SetTeamsToCreateForTesting(const TArray<uint8>& InTeamsToCreate)
+	{
+		TeamsToCreate = InTeamsToCreate;
+	}
+
+	void ChooseTeamForPlayerForTesting(AArenaPlayerState* PS)
+	{
+		ServerChooseTeamForPlayer(PS);
+	}
+#endif
+
 protected:
 	// TODO: Use a map to store the team id and the display asset
 	UPROPERTY(EditDefaultsOnly, Category = Teams)
