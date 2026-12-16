@@ -477,6 +477,7 @@ void UCommonSessionSubsystem::HostSession(APlayerController* HostingPlayer, UCom
 	}
 	BeginOperation(EOperation::Hosting);
 	if (RejectQuarantinedOperation()) { return; }
+	if (!ReportProgress(ECommonSessionProgress::Creating)) { return; }
 	ULocalPlayer* LocalPlayer = HostingPlayer ? HostingPlayer->GetLocalPlayer() : nullptr;
 	FText Error;
 	if (!Request || (!LocalPlayer && !bIsDedicatedServer) || !GetWorld())
@@ -504,6 +505,7 @@ void UCommonSessionSubsystem::HostSession(APlayerController* HostingPlayer, UCom
 		}
 		bAwaitingTravel = true;
 		TravelSourceWorld = GetWorld();
+		if (!ReportProgress(ECommonSessionProgress::StartingLobby)) { return; }
 		if (!GetWorld()->ServerTravel(Request->ConstructTravelURL()))
 		{
 			FailOperation(TEXT("TravelFailed"), LOCTEXT("HostTravelRejected", "Could not open the requested map."));
@@ -699,6 +701,7 @@ void UCommonSessionSubsystem::FinishSessionCreation(bool bWasSuccessful)
 	if (bUseBeacons) { CreateHostReservationBeacon(); }
 	bAwaitingTravel = true;
 	TravelSourceWorld = GetWorld();
+	if (!ReportProgress(ECommonSessionProgress::StartingLobby)) { return; }
 	if (!GetWorld() || !GetWorld()->ServerTravel(PendingTravelURL))
 	{
 		FailOperation(TEXT("TravelFailed"), LOCTEXT("HostTravelRejected", "Could not open the requested map."));
@@ -869,6 +872,7 @@ void UCommonSessionSubsystem::QuickPlaySession(APlayerController* JoiningOrHosti
 	if (IsSessionBusy()) { return; }
 	BeginOperation(EOperation::QuickPlay);
 	if (RejectQuarantinedOperation()) { return; }
+	if (!ReportProgress(ECommonSessionProgress::Searching)) { return; }
 	if (HostRequest == nullptr)
 	{
 		FailOperation(TEXT("InvalidRequest"), LOCTEXT("InvalidQuickPlay", "A valid hosting request is required."));
@@ -1112,6 +1116,7 @@ void UCommonSessionSubsystem::JoinSession(APlayerController* Player, UCommonSess
 	if (IsSessionBusy()) { return; }
 	BeginOperation(EOperation::Joining);
 	if (RejectQuarantinedOperation()) { return; }
+	if (!ReportProgress(ECommonSessionProgress::Joining)) { return; }
 	JoiningPlayer = Player;
 	ULocalPlayer* LocalPlayer = Player ? Player->GetLocalPlayer() : nullptr;
 	if (!Request || !LocalPlayer)
@@ -1386,6 +1391,7 @@ void UCommonSessionSubsystem::InternalTravelToSession(const FName SessionName)
 	}
 	bAwaitingTravel = true;
 	TravelSourceWorld = GetWorld();
+	if (!ReportProgress(ECommonSessionProgress::Connecting)) { return; }
 	Player->ClientTravel(URL, TRAVEL_Absolute);
 }
 
@@ -1592,12 +1598,21 @@ bool UCommonSessionSubsystem::HasActiveSession() const
 
 void UCommonSessionSubsystem::BeginOperation(EOperation Operation)
 {
+	++OperationGeneration;
 	ActiveOperation = Operation;
 	bAwaitingTravel = false;
 	bOwnsPendingSession = false;
 	bOfflineTravel = false;
 	bLeftPreviousSession = false;
 	OperationDeadline = FPlatformTime::Seconds() + 60.0;
+}
+
+bool UCommonSessionSubsystem::ReportProgress(ECommonSessionProgress Progress)
+{
+	// A listener may cancel and even start another request before dispatch returns.
+	const uint32 Generation = OperationGeneration;
+	OnSessionProgress.Broadcast(Progress);
+	return ActiveOperation != EOperation::None && Generation == OperationGeneration;
 }
 
 void UCommonSessionSubsystem::CompleteOperation(const FOnlineResultInformation& Result)
@@ -1840,8 +1855,16 @@ bool FCommonSessionRequestLifecycleTest::RunTest(const FString& Parameters)
 	Session->OnCreateSessionCompleteEvent.AddLambda([&](const FOnlineResultInformation& Result)
 	{
 		++HostCompletions;
-		TestFalse(TEXT("Invalid host requests fail"), Result.bWasSuccessful);
-		TestFalse(TEXT("Operation cleared before notifying observers"), Session->IsSessionBusy());
+		TestFalse(TEXT("Invalid or cancelled requests fail"), Result.bWasSuccessful);
+		if (Result.ErrorId == TEXT("Cancelled"))
+		{
+			TestTrue(TEXT("Cancellation clears the request before cleanup finishes"),
+				Session->ActiveOperation == UCommonSessionSubsystem::EOperation::None && Session->bWantToDestroyPendingSession);
+		}
+		else
+		{
+			TestFalse(TEXT("Invalid request cleared before notifying observers"), Session->IsSessionBusy());
+		}
 	});
 	Session->OnJoinSessionCompleteEvent.AddLambda([&](const FOnlineResultInformation& Result)
 	{
@@ -1854,6 +1877,16 @@ bool FCommonSessionRequestLifecycleTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Invalid join completes exactly once"), JoinCompletions, 1);
 	Session->QuickPlaySession(nullptr, nullptr);
 	TestEqual(TEXT("Invalid quickplay notifies the host observer"), HostCompletions, 2);
+
+	const FDelegateHandle CancelHandle = Session->OnSessionProgress.AddLambda([&](ECommonSessionProgress Progress)
+	{
+		TestTrue(TEXT("Quick play starts by searching"), Progress == ECommonSessionProgress::Searching);
+		Session->CleanUpSessions();
+	});
+	Session->QuickPlaySession(nullptr, nullptr);
+	Session->OnSessionProgress.Remove(CancelHandle);
+	TestEqual(TEXT("Cancellation from a progress observer completes once"), HostCompletions, 3);
+	TestFalse(TEXT("Synchronous cancellation leaves no active request"), Session->IsSessionBusy());
 
 	Session->BeginOperation(UCommonSessionSubsystem::EOperation::Joining);
 	Session->OperationDeadline = 0;
@@ -2264,6 +2297,11 @@ bool FCommonSessionCleanupRecoveryHostTest::RunTest(const FString& Parameters)
 	int32 Recoveries = 0;
 	int32 RejectedRetries = 0;
 	int32 HostSuccesses = 0;
+	TArray<ECommonSessionProgress> Stages;
+	const FDelegateHandle ProgressHandle = Session->OnSessionProgress.AddLambda([&Stages](ECommonSessionProgress Progress)
+	{
+		Stages.Add(Progress);
+	});
 	const FDelegateHandle RecoveryHandle = Session->OnSessionConnectionFailureEvent.AddLambda([&](const FOnlineResultInformation& Result)
 	{
 		++Recoveries;
@@ -2279,6 +2317,7 @@ bool FCommonSessionCleanupRecoveryHostTest::RunTest(const FString& Parameters)
 	{
 		Session->OnSessionConnectionFailureEvent.Remove(RecoveryHandle);
 		Session->OnCreateSessionCompleteEvent.Remove(HostHandle);
+		Session->OnSessionProgress.Remove(ProgressHandle);
 	};
 
 	FOnlineSessionSettings OldSettings;
@@ -2295,6 +2334,7 @@ bool FCommonSessionCleanupRecoveryHostTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Watchdog releases UI Busy"), Session->IsSessionBusy());
 	Session->HostSession(nullptr, Request.Get());
 	TestEqual(TEXT("Public host is explicitly rejected before backend recovery"), RejectedRetries, 1);
+	TestTrue(TEXT("Rejected requests do not show false progress"), Stages.IsEmpty());
 
 	OldSession->SessionState = EOnlineSessionState::Pending; // Backend recovers and allows destruction.
 	Session->TickOperation(0);
@@ -2303,6 +2343,8 @@ bool FCommonSessionCleanupRecoveryHostTest::RunTest(const FString& Parameters)
 	TestNull(TEXT("Old named session was actually removed"), Backend->GetNamedSession(NAME_GameSession));
 	const TWeakObjectPtr<UWorld> SourceWorld = Instance->GetWorld();
 	Session->HostSession(nullptr, Request.Get()); // Real validation, OSS create delegate, and ServerTravel.
+	TestTrue(TEXT("Creation and lobby travel are separate progress stages"),
+		Stages == TArray<ECommonSessionProgress>{ECommonSessionProgress::Creating, ECommonSessionProgress::StartingLobby});
 	if (!TestNotNull(TEXT("Retry created a new backend session"), Backend->GetNamedSession(NAME_GameSession))) { return false; }
 	TestEqual(TEXT("SDK creation alone does not report success"), HostSuccesses, 0);
 	TestTrue(TEXT("Retry waits for destination travel"), Session->bAwaitingTravel);
