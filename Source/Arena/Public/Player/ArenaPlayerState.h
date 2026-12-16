@@ -61,7 +61,7 @@ public:
 	void RequestLobbySlot(int32 TeamId, int32 SlotIndex, FSimpleDelegate OnSlotTaken = FSimpleDelegate());
 	void ClearLobbySlotCallback(const UObject* Listener);
 
-	/** Authority-only one-shot handoff flag set by ALobbyGameMode right before seamless travel into a match. */
+	/** Authority-only one-shot handoff flag set by AArenaLobbyGameMode right before seamless travel into a match. */
 	void SetPreserveTeamOnNextTravel(bool bInPreserve);
 
 	/** Returns true while this PlayerState is still carrying a lobby team waiting for SeamlessTravel CopyProperties. */

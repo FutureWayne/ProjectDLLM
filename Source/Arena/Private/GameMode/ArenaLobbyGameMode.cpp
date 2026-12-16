@@ -1,6 +1,6 @@
 // Copyright Ludens Studio. All Rights Reserved.
 
-#include "GameMode/LobbyGameMode.h"
+#include "GameMode/ArenaLobbyGameMode.h"
 
 #include "ArenaLogChannels.h"
 #include "Engine/World.h"
@@ -10,7 +10,7 @@
 #include "Player/ArenaPlayerState.h"
 #include "Teams/ArenaTeamAgentInterface.h"
 
-ALobbyGameMode::ALobbyGameMode(const FObjectInitializer& ObjectInitializer)
+AArenaLobbyGameMode::AArenaLobbyGameMode(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
 {
 	GameStateClass = AArenaLobbyGameState::StaticClass();
@@ -19,14 +19,14 @@ ALobbyGameMode::ALobbyGameMode(const FObjectInitializer& ObjectInitializer)
 	LobbyTeamIds = { 1, 2 };
 }
 
-void ALobbyGameMode::InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage)
+void AArenaLobbyGameMode::InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage)
 {
 	Super::InitGame(MapName, Options, ErrorMessage);
 
 	bStartGameRequested = false;
 }
 
-void ALobbyGameMode::InitGameState()
+void AArenaLobbyGameMode::InitGameState()
 {
 	Super::InitGameState();
 
@@ -36,7 +36,7 @@ void ALobbyGameMode::InitGameState()
 	}
 }
 
-void ALobbyGameMode::PostLogin(APlayerController* NewPlayer)
+void AArenaLobbyGameMode::PostLogin(APlayerController* NewPlayer)
 {
 	Super::PostLogin(NewPlayer);
 
@@ -59,7 +59,7 @@ void ALobbyGameMode::PostLogin(APlayerController* NewPlayer)
 	}
 }
 
-void ALobbyGameMode::Logout(AController* Exiting)
+void AArenaLobbyGameMode::Logout(AController* Exiting)
 {
 	if (AArenaLobbyGameState* LobbyGameState = GetGameState<AArenaLobbyGameState>())
 	{
@@ -76,7 +76,7 @@ void ALobbyGameMode::Logout(AController* Exiting)
 	Super::Logout(Exiting);
 }
 
-void ALobbyGameMode::StartGame()
+void AArenaLobbyGameMode::StartGame()
 {
 	// Preserve the Blueprint entry point without bypassing caller validation.
 	const AArenaLobbyGameState* LobbyState = GetGameState<AArenaLobbyGameState>();
@@ -84,7 +84,7 @@ void ALobbyGameMode::StartGame()
 	TryStartGame(Host ? Host->GetPlayerController() : nullptr);
 }
 
-bool ALobbyGameMode::TryStartGame(const APlayerController* RequestingPlayer)
+bool AArenaLobbyGameMode::TryStartGame(const APlayerController* RequestingPlayer)
 {
 	if (!HasAuthority() || bStartGameRequested || !IsValid(RequestingPlayer) || !RequestingPlayer->HasAuthority())
 	{
@@ -95,7 +95,7 @@ bool ALobbyGameMode::TryStartGame(const APlayerController* RequestingPlayer)
 	const APlayerState* Host = LobbyState ? LobbyState->GetHostPlayerState() : nullptr;
 	if (!IsValid(Host) || RequestingPlayer->PlayerState != Host || !RequestingPlayer->IsLocalController())
 	{
-		UE_LOG(LogArena, Verbose, TEXT("ALobbyGameMode::TryStartGame rejected non-host controller %s."), *GetNameSafe(RequestingPlayer));
+		UE_LOG(LogArena, Verbose, TEXT("AArenaLobbyGameMode::TryStartGame rejected non-host controller %s."), *GetNameSafe(RequestingPlayer));
 		return false;
 	}
 
@@ -113,19 +113,19 @@ bool ALobbyGameMode::TryStartGame(const APlayerController* RequestingPlayer)
 		? TEXT("/Game/Maps/PVP_Resize_and_Design?listen")
 		: MatchTravelURL;
 
-	UE_LOG(LogArena, Log, TEXT("ALobbyGameMode::TryStartGame traveling to %s"), *TargetURL);
+	UE_LOG(LogArena, Log, TEXT("AArenaLobbyGameMode::TryStartGame traveling to %s"), *TargetURL);
 	if (!ExecuteStartGameTravel(World, TargetURL))
 	{
 		bStartGameRequested = false;
 		SetPreserveTeamOnLobbyPlayers(false);
-		UE_LOG(LogArena, Log, TEXT("ALobbyGameMode::TryStartGame travel to %s was refused; rolled back lobby start state."), *TargetURL);
+		UE_LOG(LogArena, Log, TEXT("AArenaLobbyGameMode::TryStartGame travel to %s was refused; rolled back lobby start state."), *TargetURL);
 		return false;
 	}
 
 	return true;
 }
 
-bool ALobbyGameMode::ExecuteStartGameTravel(UWorld* World, const FString& TargetURL)
+bool AArenaLobbyGameMode::ExecuteStartGameTravel(UWorld* World, const FString& TargetURL)
 {
 	if (!World)
 	{
@@ -143,7 +143,7 @@ bool ALobbyGameMode::ExecuteStartGameTravel(UWorld* World, const FString& Target
 	return bTravelAccepted && (!World->NextURL.IsEmpty() || World->IsInSeamlessTravel());
 }
 
-void ALobbyGameMode::SetPreserveTeamOnLobbyPlayers(bool bPreserve) const
+void AArenaLobbyGameMode::SetPreserveTeamOnLobbyPlayers(bool bPreserve) const
 {
 	if (!GameState)
 	{
@@ -165,7 +165,7 @@ void ALobbyGameMode::SetPreserveTeamOnLobbyPlayers(bool bPreserve) const
 	}
 }
 
-EArenaLobbySeatResult ALobbyGameMode::TryMoveToLobbySlot(AArenaPlayerState* Player, int32 TeamId, int32 SlotIndex)
+EArenaLobbySeatResult AArenaLobbyGameMode::TryMoveToLobbySlot(AArenaPlayerState* Player, int32 TeamId, int32 SlotIndex)
 {
 	AArenaLobbyGameState* LobbyState = GetGameState<AArenaLobbyGameState>();
 	const UWorld* World = GetWorld();
@@ -178,7 +178,7 @@ EArenaLobbySeatResult ALobbyGameMode::TryMoveToLobbySlot(AArenaPlayerState* Play
 	return LobbyState->TrySeatPlayer(Player, TeamId, SlotIndex);
 }
 
-void ALobbyGameMode::ServerAssignTeamForPlayer(AArenaPlayerState* ArenaPlayerState)
+void AArenaLobbyGameMode::ServerAssignTeamForPlayer(AArenaPlayerState* ArenaPlayerState)
 {
 	AArenaLobbyGameState* LobbyState = GetGameState<AArenaLobbyGameState>();
 	if (!HasAuthority() || !LobbyState || !ArenaPlayerState)
@@ -246,7 +246,7 @@ void ALobbyGameMode::ServerAssignTeamForPlayer(AArenaPlayerState* ArenaPlayerSta
 	}
 }
 
-int32 ALobbyGameMode::ResolveMaxPlayerCount() const
+int32 AArenaLobbyGameMode::ResolveMaxPlayerCount() const
 {
 	return FMath::Max(2, MaxLobbyPlayers);
 }

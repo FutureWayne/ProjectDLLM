@@ -9,7 +9,7 @@
 #include "AbilitySystem/ArenaHealthSet.h"
 #include "Character/DEPRECATED_ABlasterCharacter.h"
 #include "GameFramework/GameplayMessageSubsystem.h"
-#include "GameMode/LobbyGameMode.h"
+#include "GameMode/ArenaLobbyGameMode.h"
 #include "GameState/ArenaLobbyGameState.h"
 #include "Messages/ArenaVerbMessage.h"
 #include "Net/UnrealNetwork.h"
@@ -56,7 +56,7 @@ void AArenaPlayerState::ServerRequestLobbySlot_Implementation(int32 TeamId, int3
 	{
 		return;
 	}
-	if (ALobbyGameMode* Lobby = GetWorld()->GetAuthGameMode<ALobbyGameMode>())
+	if (AArenaLobbyGameMode* Lobby = GetWorld()->GetAuthGameMode<AArenaLobbyGameMode>())
 	{
 		if (Lobby->TryMoveToLobbySlot(this, TeamId, SlotIndex) == EArenaLobbySeatResult::Taken)
 		{

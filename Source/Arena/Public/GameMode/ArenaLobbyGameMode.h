@@ -4,7 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/GameMode.h"
-#include "LobbyGameMode.generated.h"
+#include "ArenaLobbyGameMode.generated.h"
 
 class AArenaPlayerState;
 enum class EArenaLobbySeatResult : uint8;
@@ -14,12 +14,12 @@ enum class EArenaLobbySeatResult : uint8;
  * tracks the authoritative host player state on AArenaLobbyGameState, and travels into the match map.
  */
 UCLASS()
-class ARENA_API ALobbyGameMode : public AGameMode
+class ARENA_API AArenaLobbyGameMode : public AGameMode
 {
 	GENERATED_BODY()
 
 public:
-	ALobbyGameMode(const FObjectInitializer& ObjectInitializer = FObjectInitializer::Get());
+	AArenaLobbyGameMode(const FObjectInitializer& ObjectInitializer = FObjectInitializer::Get());
 
 	//~ Begin AGameModeBase Interface
 	virtual void InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage) override;

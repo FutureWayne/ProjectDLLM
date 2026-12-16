@@ -24,7 +24,7 @@
 #include "Engine/TextureRenderTarget2D.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
-#include "GameMode/LobbyGameMode.h"
+#include "GameMode/ArenaLobbyGameMode.h"
 #include "GameState/ArenaLobbyGameState.h"
 #include "GameplayTagContainer.h"
 #include "HAL/FileManager.h"
@@ -59,6 +59,7 @@
 #include "UI/ArenaTabButtonBase.h"
 #include "UI/ArenaTabListWidgetBase.h"
 #include "UI/ArenaUIColorLibrary.h"
+#include "UObject/CoreRedirects.h"
 #include "Widgets/CommonActivatableWidgetContainer.h"
 #include "Widgets/SViewport.h"
 
@@ -319,13 +320,20 @@ bool FArenaLobbyAuthoritativeStateAndHandoffTest::RunTest(const FString& Paramet
 		Context.Shutdown();
 	};
 
-	UClass* LobbyGameModeClass = LoadClass<ALobbyGameMode>(nullptr, TEXT("/Game/Blueprints/Game/GameMode/B_LobbyGameMode.B_LobbyGameMode_C"));
-	if (!TestNotNull(TEXT("B_LobbyGameMode loads as ALobbyGameMode"), LobbyGameModeClass))
+	UClass* LobbyGameModeClass = LoadClass<AArenaLobbyGameMode>(nullptr, TEXT("/Game/Blueprints/Game/GameMode/B_LobbyGameMode.B_LobbyGameMode_C"));
+	if (!TestNotNull(TEXT("B_LobbyGameMode loads as AArenaLobbyGameMode"), LobbyGameModeClass))
 	{
 		return false;
 	}
 
-	const ALobbyGameMode* LobbyGameModeCDO = LobbyGameModeClass->GetDefaultObject<ALobbyGameMode>();
+	TestTrue(TEXT("Lobby blueprint directly inherits AArenaLobbyGameMode"),
+		LobbyGameModeClass->GetSuperClass() == AArenaLobbyGameMode::StaticClass());
+	const FCoreRedirectObjectName LegacyClass(FString(TEXT("/Script/Arena.LobbyGameMode")));
+	const FCoreRedirectObjectName CurrentClass = FCoreRedirects::GetRedirectedName(ECoreRedirectFlags::Type_Class, LegacyClass);
+	TestEqual(TEXT("Legacy lobby class references resolve to the renamed mode"),
+		CurrentClass.ToString(), AArenaLobbyGameMode::StaticClass()->GetPathName());
+
+	const AArenaLobbyGameMode* LobbyGameModeCDO = LobbyGameModeClass->GetDefaultObject<AArenaLobbyGameMode>();
 	if (TestNotNull(TEXT("B_LobbyGameMode CDO exists"), LobbyGameModeCDO))
 	{
 		TestTrue(TEXT("B_LobbyGameMode uses AArenaLobbyGameState"),
@@ -335,9 +343,9 @@ bool FArenaLobbyAuthoritativeStateAndHandoffTest::RunTest(const FString& Paramet
 		TestTrue(TEXT("B_LobbyGameMode enables seamless travel"), LobbyGameModeCDO->bUseSeamlessTravel);
 	}
 
-	ALobbyGameMode* LobbyGameMode = Context.World->GetAuthGameMode<ALobbyGameMode>();
+	AArenaLobbyGameMode* LobbyGameMode = Context.World->GetAuthGameMode<AArenaLobbyGameMode>();
 	AArenaLobbyGameState* LobbyGameState = Context.World->GetGameState<AArenaLobbyGameState>();
-	if (!TestNotNull(TEXT("World AuthorityGameMode is ALobbyGameMode"), LobbyGameMode)
+	if (!TestNotNull(TEXT("World AuthorityGameMode is AArenaLobbyGameMode"), LobbyGameMode)
 		|| !TestNotNull(TEXT("World GameState is AArenaLobbyGameState"), LobbyGameState))
 	{
 		return false;
@@ -605,9 +613,9 @@ bool FArenaLobbyWidgetLifecycleAndVisualsTest::RunTest(const FString& Parameters
 	TestNotNull(TEXT("M_UI_LobbyB2_Icons loads"), LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/UI/Menu/Lobby/Materials/M_UI_LobbyB2_Icons.M_UI_LobbyB2_Icons")));
 
 	// 2. Populate authoritative lobby state with real B_LobbyGameMode & AArenaLobbyGameState.
-	ALobbyGameMode* LobbyGameMode = Context.World->GetAuthGameMode<ALobbyGameMode>();
+	AArenaLobbyGameMode* LobbyGameMode = Context.World->GetAuthGameMode<AArenaLobbyGameMode>();
 	AArenaLobbyGameState* LobbyGameState = Context.World->GetGameState<AArenaLobbyGameState>();
-	if (!TestNotNull(TEXT("World has valid ALobbyGameMode"), LobbyGameMode)
+	if (!TestNotNull(TEXT("World has valid AArenaLobbyGameMode"), LobbyGameMode)
 		|| !TestNotNull(TEXT("World has valid AArenaLobbyGameState"), LobbyGameState))
 	{
 		return false;
@@ -893,7 +901,7 @@ bool FArenaLobbyWidgetLifecycleAndVisualsTest::RunTest(const FString& Parameters
 		}
 	}
 
-	// 4. Verify Guest perspective, safe non-destructive focus, and REAL permission rejection against valid ALobbyGameMode.
+	// 4. Verify Guest perspective, safe non-destructive focus, and REAL permission rejection against valid AArenaLobbyGameMode.
 	Context.PlayerController->PlayerState = GuestPS;
 	LobbyWidget->RefreshLobbySnapshot(false);
 	TestFalse(TEXT("Guest snapshot reports bLocalPlayerIsHost == false"), LobbyWidget->GetLobbySnapshot().bLocalPlayerIsHost);
@@ -912,7 +920,7 @@ bool FArenaLobbyWidgetLifecycleAndVisualsTest::RunTest(const FString& Parameters
 			LobbyWidget->GetDesiredFocusTarget(), Cast<UWidget>(BoundControlsBtn));
 	}
 	LobbyWidget->RequestStartGame();
-	TestFalse(TEXT("Guest RequestStartGame rejected by host identity check (real ALobbyGameMode present)"),
+	TestFalse(TEXT("Guest RequestStartGame rejected by host identity check (real AArenaLobbyGameMode present)"),
 		LobbyWidget->GetLobbySnapshot().bIsStartingMatch || LobbyGameMode->IsStartGameRequested());
 	ArenaLobbyTests::CapturePreviewIfRendering(LobbyWidget, TEXT("Lobby_4P_Guest_1080p.png"), FVector2D(1920.0f, 1080.0f));
 
@@ -1071,7 +1079,7 @@ bool FArenaLobbyWidgetLifecycleAndVisualsTest::RunTest(const FString& Parameters
 	TestTrue(TEXT("Host clicks the actual StartGameButton"), ArenaLobbyTests::InvokeCommonButtonClick(StartGameButton));
 	TestEqual(TEXT("Accepted Host RequestStartGame invokes travel once"), TravelCallCount, 2);
 	TestEqual(TEXT("Match travel URL targets PVP_Resize_and_Design?listen"), CapturedTravelURL, FString(TEXT("/Game/Maps/PVP_Resize_and_Design?listen")));
-	TestTrue(TEXT("Host RequestStartGame marks ALobbyGameMode started"), LobbyGameMode->IsStartGameRequested());
+	TestTrue(TEXT("Host RequestStartGame marks AArenaLobbyGameMode started"), LobbyGameMode->IsStartGameRequested());
 	TestTrue(TEXT("A seat cannot change during travel"),
 		LobbyGameMode->TryMoveToLobbySlot(HostPS, 2, 2) == EArenaLobbySeatResult::Rejected);
 	TestFalse(TEXT("Open rows lock after start"), ArenaLobbyTests::InvokeCommonButtonClick(LastCyan));
@@ -1188,9 +1196,9 @@ namespace ArenaLobbyTests
 					return false;
 				}
 
-				ALobbyGameMode* LobbyGM = PieWorld->GetAuthGameMode<ALobbyGameMode>();
+				AArenaLobbyGameMode* LobbyGM = PieWorld->GetAuthGameMode<AArenaLobbyGameMode>();
 				AArenaLobbyGameState* LobbyGS = PieWorld->GetGameState<AArenaLobbyGameState>();
-				Test->TestNotNull(TEXT("PIE Lobby uses ALobbyGameMode"), LobbyGM);
+				Test->TestNotNull(TEXT("PIE Lobby uses AArenaLobbyGameMode"), LobbyGM);
 				Test->TestNotNull(TEXT("PIE Lobby uses AArenaLobbyGameState"), LobbyGS);
 				Test->TestTrue(TEXT("PIE Host is authoritative host"), LobbyWidget->GetLobbySnapshot().bLocalPlayerIsHost);
 				Test->TestEqual(TEXT("PIE Host is assigned Team 1"), LobbyWidget->GetLobbySnapshot().Team1Count, 1);

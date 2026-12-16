@@ -13,7 +13,7 @@
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
-#include "GameMode/LobbyGameMode.h"
+#include "GameMode/ArenaLobbyGameMode.h"
 #include "GameState/ArenaLobbyGameState.h"
 #include "Input/CommonBoundActionBar.h"
 #include "Input/CommonUIInputTypes.h"
@@ -251,10 +251,10 @@ void UArenaLobbyWidget::RequestStartGame()
 	}
 
 	UWorld* World = GetWorld();
-	ALobbyGameMode* LobbyGameMode = World ? World->GetAuthGameMode<ALobbyGameMode>() : nullptr;
+	AArenaLobbyGameMode* LobbyGameMode = World ? World->GetAuthGameMode<AArenaLobbyGameMode>() : nullptr;
 	if (!LobbyGameMode)
 	{
-		UE_LOG(LogArena, Warning, TEXT("RequestStartGame on %s found no ALobbyGameMode."), *GetNameSafe(this));
+		UE_LOG(LogArena, Warning, TEXT("RequestStartGame on %s found no AArenaLobbyGameMode."), *GetNameSafe(this));
 		return;
 	}
 
