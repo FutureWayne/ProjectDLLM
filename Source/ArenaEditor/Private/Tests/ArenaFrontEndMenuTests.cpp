@@ -2,7 +2,9 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
+#include "Animation/WidgetAnimation.h"
 #include "AssetCompilingManager.h"
+#include "Blueprint/WidgetBlueprintGeneratedClass.h"
 #include "Blueprint/WidgetTree.h"
 #include "CommonActionWidget.h"
 #include "CommonButtonBase.h"
@@ -10,6 +12,8 @@
 #include "CommonUserSubsystem.h"
 #include "Components/Border.h"
 #include "Components/DynamicEntryBox.h"
+#include "Components/EditableText.h"
+#include "Components/ListView.h"
 #include "Components/HorizontalBox.h"
 #include "Components/HorizontalBoxSlot.h"
 #include "Components/Image.h"
@@ -19,11 +23,15 @@
 #include "Components/TextBlock.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
+#include "Engine/GameViewportClient.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
+#include "HAL/IConsoleManager.h"
 #include "ImageUtils.h"
+#include "Input/CommonBoundActionButton.h"
+#include "Input/Events.h"
 #include "Layout/ArrangedChildren.h"
 #include "Layout/WidgetPath.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -33,6 +41,7 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Misc/ScopeExit.h"
+#include "MovieScene.h"
 #include "RenderingThread.h"
 #include "Serialization/BufferArchive.h"
 #include "ShaderCompiler.h"
@@ -40,8 +49,12 @@
 #include "UI/ArenaConfirmationScreen.h"
 #include "UI/ArenaMainMenuWidget.h"
 #include "UI/ArenaMenuNavButton.h"
+#include "UI/ArenaSessionBrowserDebugCommands.h"
 #include "UI/ArenaStartupWidget.h"
+#include "UI/ArenaTabButtonBase.h"
 #include "UI/ArenaUIColorLibrary.h"
+#include "Widgets/Input/SEditableText.h"
+#include "Widgets/SWidget.h"
 
 namespace ArenaFrontEndMenuTests
 {
@@ -52,7 +65,7 @@ namespace ArenaFrontEndMenuTests
 		ULocalPlayer* LocalPlayer = nullptr;
 		APlayerController* PlayerController = nullptr;
 
-		bool Initialize()
+		bool Initialize(bool bNeedsViewport = false)
 		{
 			GameInstance = NewObject<UGameInstance>(GEngine);
 			if (!GameInstance)
@@ -75,6 +88,13 @@ namespace ArenaFrontEndMenuTests
 			if (!PlayerController || !LocalPlayer)
 			{
 				return false;
+			}
+
+			if (bNeedsViewport)
+			{
+				UGameViewportClient* Viewport = NewObject<UGameViewportClient>(GEngine);
+				Viewport->Init(*GameInstance->GetWorldContext(), GameInstance, false);
+				GameInstance->GetWorldContext()->GameViewport = Viewport;
 			}
 
 			GameInstance->AddLocalPlayer(LocalPlayer, FPlatformUserId::CreateFromInternalId(0));
@@ -104,7 +124,7 @@ namespace ArenaFrontEndMenuTests
 			&& FMath::IsNearlyEqual(Actual.B, Expected.B, 0.01f);
 	}
 
-	void CapturePreviewIfRendering(UUserWidget* Widget, const FString& FileName, float WarmupDeltaSeconds = 0.0f)
+	void CapturePreviewIfRendering(UUserWidget* Widget, const FString& FileName, float WarmupDeltaSeconds = 0.0f, bool bGammaCorrect = false)
 	{
 		if (!FApp::CanEverRender() || !Widget)
 		{
@@ -118,7 +138,7 @@ namespace ArenaFrontEndMenuTests
 		}
 
 		TSharedRef<SWidget> SlateWidget = Widget->TakeWidget();
-		FWidgetRenderer Renderer(false, true);
+		FWidgetRenderer Renderer(bGammaCorrect, true);
 		const FGeometry RootGeometry = FGeometry::MakeRoot(FVector2D(1920.0f, 1080.0f), FSlateLayoutTransform());
 		for (int32 Warmup = 0; Warmup < 3; ++Warmup)
 		{
@@ -134,13 +154,16 @@ namespace ArenaFrontEndMenuTests
 				GShaderCompilingManager->FinishAllCompilation();
 			}
 		}
-		UTextureRenderTarget2D* RenderTarget = Renderer.DrawWidget(SlateWidget, FVector2D(1920.0f, 1080.0f));
-		FlushRenderingCommands();
+		const FVector2D DrawSize(1920.0f, 1080.0f);
+		UTextureRenderTarget2D* RenderTarget = FWidgetRenderer::CreateTargetFor(DrawSize, TF_Bilinear, false);
 		if (!RenderTarget)
 		{
 			return;
 		}
 
+		// Keep the output target linear when Slate has already applied the display transfer function.
+		Renderer.DrawWidget(RenderTarget, SlateWidget, DrawSize, 0.0f);
+		FlushRenderingCommands();
 		FBufferArchive PngBytes;
 		if (FImageUtils::ExportRenderTarget2DAsPNG(RenderTarget, PngBytes))
 		{
@@ -760,6 +783,75 @@ bool FArenaConfirmationDialogLifecycleTest::RunTest(const FString& Parameters)
 	return !HasAnyErrors();
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaNavBladeHoverTest, "Arena.UI.FrontEnd.NavBladeHover",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FArenaNavBladeHoverTest::RunTest(const FString& Parameters)
+{
+	ArenaFrontEndMenuTests::FMenuTestContext Context;
+	ON_SCOPE_EXIT { Context.Shutdown(); };
+	if (!TestTrue(TEXT("Test context initialized"), Context.Initialize()))
+	{
+		return false;
+	}
+
+	UWidgetBlueprintGeneratedClass* BladeClass = Cast<UWidgetBlueprintGeneratedClass>(
+		LoadClass<UArenaMenuNavButton>(nullptr, TEXT("/Game/UI/Foundation/BasicUMG/Buttons/W_ArenaMenuNavBlade.W_ArenaMenuNavBlade_C")));
+	if (!TestNotNull(TEXT("W_ArenaMenuNavBlade class loaded"), BladeClass))
+	{
+		return false;
+	}
+
+	// No owning menu, metadata or hover delegates should be required.
+	UArenaMenuNavButton* First = CreateWidget<UArenaMenuNavButton>(Context.PlayerController, BladeClass);
+	UArenaMenuNavButton* Second = CreateWidget<UArenaMenuNavButton>(Context.PlayerController, BladeClass);
+	if (!TestNotNull(TEXT("First blade created"), First) || !TestNotNull(TEXT("Second blade created"), Second))
+	{
+		return false;
+	}
+
+	TSharedRef<SWidget> FirstSlate = First->TakeWidget();
+	TSharedRef<SWidget> SecondSlate = Second->TakeWidget();
+	auto FindAnimation = [BladeClass](FName Name) -> UWidgetAnimation*
+	{
+		for (UWidgetAnimation* Animation : BladeClass->Animations)
+		{
+			if (Animation && Animation->GetMovieScene() && Animation->GetMovieScene()->GetFName() == Name)
+			{
+				return Animation;
+			}
+		}
+		return nullptr;
+	};
+	UWidgetAnimation* Hover = FindAnimation(TEXT("OnHovered"));
+	UWidgetAnimation* Unhover = FindAnimation(TEXT("OnUnhovered"));
+	if (!TestNotNull(TEXT("Blade owns the hover animation"), Hover) || !TestNotNull(TEXT("Blade owns the exit animation"), Unhover))
+	{
+		return false;
+	}
+
+	const FPointerEvent Pointer;
+	TestFalse(TEXT("Construction leaves the blade idle"), First->IsAnyAnimationPlaying());
+	FirstSlate->OnMouseEnter(First->GetCachedGeometry(), Pointer);
+	TestTrue(TEXT("Pointer entry starts the blade's hover animation"),
+		First->IsAnimationPlaying(Hover) && First->IsAnimationPlayingForward(Hover));
+	TestFalse(TEXT("Another instance stays idle"), Second->IsAnyAnimationPlaying());
+
+	FirstSlate->OnMouseLeave(Pointer);
+	TestTrue(TEXT("Leaving mid-transition reverses the running animation"),
+		First->IsAnimationPlaying(Hover) && !First->IsAnimationPlayingForward(Hover));
+	FirstSlate->OnMouseEnter(First->GetCachedGeometry(), Pointer);
+	TestTrue(TEXT("Re-entry resumes highlighting"), First->IsAnimationPlayingForward(Hover));
+	First->SetBusy(true, FText::GetEmpty());
+	First->FlushAnimations();
+	TestFalse(TEXT("Busy interrupts the transition"), First->IsAnyAnimationPlaying());
+
+	SecondSlate->OnMouseEnter(Second->GetCachedGeometry(), Pointer);
+	TestTrue(TEXT("A separate blade still responds independently"), Second->IsAnimationPlaying(Hover));
+	SecondSlate->OnMouseLeave(Pointer);
+	return !HasAnyErrors();
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaBoundActionButtonVisualsTest, "Arena.UI.FrontEnd.BoundActionButtonVisuals",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
@@ -981,5 +1073,524 @@ bool FArenaBoundActionButtonVisualsTest::RunTest(const FString& Parameters)
 
 	return !HasAnyErrors();
 }
+
+#if COMMONUSER_OSSV1
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaSessionBrowserTest, "Arena.UI.FrontEnd.SessionBrowser",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FArenaSessionBrowserTest::RunTest(const FString& Parameters)
+{
+	ArenaFrontEndMenuTests::FMenuTestContext Context;
+	if (!TestTrue(TEXT("Browser context initialized"), Context.Initialize(true)))
+	{
+		return false;
+	}
+
+	ON_SCOPE_EXIT
+	{
+		Context.Shutdown();
+	};
+
+	UClass* MenuClass = LoadClass<UArenaMainMenuWidget>(nullptr, TEXT("/Game/UI/Menu/W_MainMenu.W_MainMenu_C"));
+	const FSoftClassProperty* BrowserProperty = FindFProperty<FSoftClassProperty>(MenuClass, TEXT("SessionBrowserScreenClass"));
+	if (!TestNotNull(TEXT("Main menu exposes browser class"), BrowserProperty))
+	{
+		return false;
+	}
+
+	const FSoftObjectPtr BrowserPath = BrowserProperty->GetPropertyValue_InContainer(MenuClass->GetDefaultObject());
+	UClass* BrowserClass = Cast<UClass>(BrowserPath.LoadSynchronous());
+	if (!TestNotNull(TEXT("Browser class loads from the main menu"), BrowserClass))
+	{
+		return false;
+	}
+
+	UArenaActivatableWidget* Browser = CreateWidget<UArenaActivatableWidget>(Context.PlayerController, BrowserClass);
+	if (!TestNotNull(TEXT("Browser created"), Browser))
+	{
+		return false;
+	}
+
+	const TSharedRef<SWidget> SlateBrowser = Browser->TakeWidget();
+	UListView* List = Cast<UListView>(Browser->GetWidgetFromName(TEXT("ListView")));
+	UEditableText* Search = Cast<UEditableText>(Browser->GetWidgetFromName(TEXT("SessionSearch")));
+	FObjectProperty* SearchProperty = FindFProperty<FObjectProperty>(BrowserClass, TEXT("SearchRequest"));
+	if (!TestNotNull(TEXT("List available"), List) || !TestNotNull(TEXT("Search available"), Search)
+		|| !TestNotNull(TEXT("Search model available"), SearchProperty))
+	{
+		return false;
+	}
+
+	auto Button = [this, Browser](FName Name)
+	{
+		UCommonButtonBase* Result = Cast<UCommonButtonBase>(Browser->GetWidgetFromName(Name));
+		TestNotNull(Name.ToString(), Result);
+		return Result;
+	};
+	auto ReadText = [this, Browser](FName Name)
+	{
+		UTextBlock* Text = Cast<UTextBlock>(Browser->GetWidgetFromName(Name));
+		return TestNotNull(Name.ToString(), Text) ? Text->GetText().ToString() : FString();
+	};
+	auto Click = [&Button](FName Name)
+	{
+		UCommonButtonBase* Action = Button(Name);
+		Action->ProcessEvent(Action->FindFunctionChecked(TEXT("HandleButtonClicked")), nullptr);
+	};
+	const FName Actions[] = { TEXT("RefreshListAction"), TEXT("JoinSelectedAction"), TEXT("QuickJoinAction"),
+		TEXT("HostRoomAction"), TEXT("AllTab"), TEXT("TdmTab"), TEXT("OpenTab"), TEXT("HideFullFilter"),
+		TEXT("PublicFilter"), TEXT("PingFilter"), TEXT("JoinShortcutButton") };
+	const FMulticastInlineDelegateProperty* ClickProperty = FindFProperty<FMulticastInlineDelegateProperty>(
+		UCommonButtonBase::StaticClass(), TEXT("OnButtonBaseClicked"));
+	if (!TestNotNull(TEXT("CommonButton exposes a Blueprint click delegate"), ClickProperty))
+	{
+		return false;
+	}
+	for (FName Name : Actions)
+	{
+		UCommonButtonBase* Action = Button(Name);
+		if (!Action || !TestTrue(Name.ToString() + TEXT(" has a click handler"),
+			ClickProperty->GetPropertyValue_InContainer(Action).IsBound()))
+		{
+			return false;
+		}
+	}
+
+	UCommonBoundActionButton* JoinShortcut = Cast<UCommonBoundActionButton>(Browser->GetWidgetFromName(TEXT("JoinShortcutButton")));
+	if (!TestNotNull(TEXT("Join shortcut uses the shared bound action control"), JoinShortcut))
+	{
+		return false;
+	}
+
+	UClass* NavBladeClass = LoadClass<UArenaMenuNavButton>(nullptr, TEXT("/Game/UI/Foundation/BasicUMG/Buttons/W_ArenaMenuNavBlade.W_ArenaMenuNavBlade_C"));
+	UClass* FilterButtonClass = LoadClass<UArenaButtonBase>(nullptr, TEXT("/Game/UI/Menu/Menu/W_SessionBrowserFilterButton.W_SessionBrowserFilterButton_C"));
+	const FArenaSharedPalette SharedPalette = UArenaUIColorLibrary::GetSharedPalette();
+	const FLinearColor Team1Primary = UArenaUIColorLibrary::GetTeamColor(1, EArenaFactionColorRole::Primary);
+	const FLinearColor Team2Primary = UArenaUIColorLibrary::GetTeamColor(2, EArenaFactionColorRole::Primary);
+
+	const FName NavBladeActions[] = { TEXT("RefreshListAction"), TEXT("JoinSelectedAction"), TEXT("QuickJoinAction"), TEXT("HostRoomAction") };
+	for (FName Name : NavBladeActions)
+	{
+		UArenaMenuNavButton* Blade = Cast<UArenaMenuNavButton>(Browser->GetWidgetFromName(Name));
+		if (TestNotNull(Name.ToString() + TEXT(" reuses UArenaMenuNavButton"), Blade) && NavBladeClass)
+		{
+			TestTrue(Name.ToString() + TEXT(" uses W_ArenaMenuNavBlade"), Blade->IsA(NavBladeClass));
+			if (UImage* Frame = Cast<UImage>(Blade->GetWidgetFromName(TEXT("FrameImage"))))
+			{
+				if (UMaterialInstanceDynamic* Mid = Frame->GetDynamicMaterial())
+				{
+					FLinearColor ColorValue = FLinearColor::Transparent;
+					TestTrue(Name.ToString() + TEXT(" LeftFilamentColor uses Team 1 Orange Primary"),
+						Mid->GetVectorParameterValue(FMaterialParameterInfo(TEXT("LeftFilamentColor")), ColorValue)
+						&& ArenaFrontEndMenuTests::CheckColorClose(ColorValue, Team1Primary));
+					TestTrue(Name.ToString() + TEXT(" RightFilamentColor uses Team 2 Cyan Primary"),
+						Mid->GetVectorParameterValue(FMaterialParameterInfo(TEXT("RightFilamentColor")), ColorValue)
+						&& ArenaFrontEndMenuTests::CheckColorClose(ColorValue, Team2Primary));
+				}
+			}
+		}
+	}
+
+	const FName TabControls[] = { TEXT("AllTab"), TEXT("TdmTab"), TEXT("OpenTab"), TEXT("HideFullFilter"), TEXT("PublicFilter"), TEXT("PingFilter") };
+	for (int32 Index = 0; Index < UE_ARRAY_COUNT(TabControls); ++Index)
+	{
+		const FName Name = TabControls[Index];
+		const bool bExpectCheckbox = Index >= 3;
+		UArenaButtonBase* Control = Cast<UArenaButtonBase>(Browser->GetWidgetFromName(Name));
+		if (TestNotNull(Name.ToString() + TEXT(" uses UArenaButtonBase"), Control) && FilterButtonClass)
+		{
+			TestTrue(Name.ToString() + TEXT(" uses dedicated W_SessionBrowserFilterButton"), Control->IsA(FilterButtonClass));
+			TestNull(Name.ToString() + TEXT(" omits InputActionWidget so clicking never shows a keycap prompt"),
+				Control->GetWidgetFromName(TEXT("InputActionWidget")));
+			if (bExpectCheckbox)
+			{
+				TestEqual(Name.ToString() + TEXT(" remains visible"), Control->GetVisibility(), ESlateVisibility::Visible);
+			}
+			else
+			{
+				TestEqual(Name.ToString() + TEXT(" is collapsed while only one mode is active"), Control->GetVisibility(), ESlateVisibility::Collapsed);
+			}
+			if (UImage* Frame = Cast<UImage>(Control->GetWidgetFromName(TEXT("FrameImage"))))
+			{
+				if (UMaterialInstanceDynamic* Mid = Frame->GetDynamicMaterial())
+				{
+					FLinearColor ColorValue = FLinearColor::Transparent;
+					TestTrue(Name.ToString() + TEXT(" GlassColor uses Shared.Panel"),
+						Mid->GetVectorParameterValue(FMaterialParameterInfo(TEXT("GlassColor")), ColorValue)
+						&& ArenaFrontEndMenuTests::CheckColorClose(ColorValue, SharedPalette.Panel));
+
+					float IsCheckboxValue = -1.0f;
+					TestTrue(Name.ToString() + TEXT(" sets expected IsCheckbox flag"),
+						Mid->GetScalarParameterValue(FMaterialParameterInfo(TEXT("IsCheckbox")), IsCheckboxValue)
+						&& FMath::IsNearlyEqual(IsCheckboxValue, bExpectCheckbox ? 1.0f : 0.0f, 0.01f));
+				}
+			}
+			if (UImage* HoverPrompt = Cast<UImage>(Control->GetWidgetFromName(TEXT("HoverPromptImage"))))
+			{
+				TestTrue(Name.ToString() + TEXT(" HoverPromptImage starts hidden (opacity 0)"),
+					FMath::IsNearlyZero(HoverPrompt->GetRenderOpacity(), 0.01f));
+				if (UMaterialInstanceDynamic* HoverMid = HoverPrompt->GetDynamicMaterial())
+				{
+					FLinearColor ColorValue = FLinearColor::Transparent;
+					float FlowSpeed = 0.0f;
+					TestTrue(Name.ToString() + TEXT(" HoverPromptImage Team1Color uses Team 1 Orange Primary"),
+						HoverMid->GetVectorParameterValue(FMaterialParameterInfo(TEXT("Team1Color")), ColorValue)
+						&& ArenaFrontEndMenuTests::CheckColorClose(ColorValue, Team1Primary));
+					TestTrue(Name.ToString() + TEXT(" HoverPromptImage Team2Color uses Team 2 Cyan Primary"),
+						HoverMid->GetVectorParameterValue(FMaterialParameterInfo(TEXT("Team2Color")), ColorValue)
+						&& ArenaFrontEndMenuTests::CheckColorClose(ColorValue, Team2Primary));
+					TestTrue(Name.ToString() + TEXT(" HoverPromptImage FlowSpeed is active"),
+						HoverMid->GetScalarParameterValue(FMaterialParameterInfo(TEXT("FlowSpeed")), FlowSpeed)
+						&& FlowSpeed > 0.1f);
+				}
+			}
+			else
+			{
+				AddError(Name.ToString() + TEXT(" missing HoverPromptImage"));
+			}
+			TestNotNull(Name.ToString() + TEXT(" exposes IndicatorImage layer"), Control->GetWidgetFromName(TEXT("IndicatorImage")));
+		}
+	}
+
+	if (UArenaMenuNavButton* RefreshBlade = Cast<UArenaMenuNavButton>(Browser->GetWidgetFromName(TEXT("RefreshListAction"))))
+	{
+		RefreshBlade->SetBusy(true, FText::FromString(TEXT("REFRESHING")));
+		TestTrue(TEXT("RefreshListAction reports busy"), RefreshBlade->GetIsBusy());
+		if (UWidget* Spinner = RefreshBlade->GetWidgetFromName(TEXT("BusySpinnerImage")))
+		{
+			TestNotEqual(TEXT("RefreshListAction shows BusySpinnerImage while busy"), Spinner->GetVisibility(), ESlateVisibility::Collapsed);
+		}
+		RefreshBlade->SetBusy(false, FText::GetEmpty());
+		TestFalse(TEXT("RefreshListAction clears busy"), RefreshBlade->GetIsBusy());
+	}
+
+	// Supply model input to the actual filter bindings without completing an online request.
+	UCommonSession_SearchSessionRequest* Request = NewObject<UCommonSession_SearchSessionRequest>(Browser);
+	SearchProperty->SetObjectPropertyValue_InContainer(Browser, Request);
+	auto AddRoom = [Request](const TCHAR* Title, const TCHAR* Mode, const TCHAR* Map, int32 Slots, int32 Ping, bool bPublic)
+	{
+		UCommonSession_SearchResult* Room = NewObject<UCommonSession_SearchResult>(Request);
+		FOnlineSession& Session = Room->Result.Session;
+		Session.OwningUserName = FString(TEXT("Host-")) + Title;
+		Session.SessionSettings.NumPublicConnections = 6;
+		Session.NumOpenPublicConnections = Slots;
+		Session.SessionSettings.bShouldAdvertise = true;
+		Session.SessionSettings.bAllowJoinViaPresenceFriendsOnly = !bPublic;
+		Session.SessionSettings.Set(FName(TEXT("GAMEMODE")), FString(Title), EOnlineDataAdvertisementType::ViaOnlineService);
+		Session.SessionSettings.Set(FName(TEXT("MAPNAME")), FString(Map), EOnlineDataAdvertisementType::ViaOnlineService);
+		if (Mode)
+		{
+			Session.SessionSettings.Set(FName(TEXT("GAME_MODE")), FString(Mode), EOnlineDataAdvertisementType::ViaOnlineService);
+		}
+		Room->Result.PingInMs = Ping;
+		Request->Results.Add(Room);
+		return Room;
+	};
+
+	UCommonSession_SearchResult* Echo = AddRoom(TEXT("ECHO CHAMBER"), TEXT("TDM"), TEXT("/Game/Maps/Nexus"), 2, 72, true);
+	UCommonSession_SearchResult* Prime = AddRoom(TEXT("VECTOR PRIME"), TEXT("TDM"), TEXT("/Game/Maps/The Grid"), 3, 18, true);
+	UCommonSession_SearchResult* Night = AddRoom(TEXT("NIGHT SHIFT"), nullptr, TEXT("/Game/Maps/Lobby"), 1, 24, true);
+	UCommonSession_SearchResult* Zero = AddRoom(TEXT("ZERO GRAVITY"), TEXT("FFA"), TEXT("Nexus"), 4, 32, true);
+	UCommonSession_SearchResult* Full = AddRoom(TEXT("CIRCUIT BREAKERS"), TEXT("TDM"), TEXT("The Grid"), 0, 38, true);
+	UCommonSession_SearchResult* Friends = AddRoom(TEXT("AFTERGLOW"), TEXT("Team Deathmatch"), TEXT("Helix"), 5, 42, false);
+	UCommonSession_SearchResult* Boundary = AddRoom(TEXT("OVERDRIVE"), TEXT("FFA"), TEXT("Sector 07"), 3, 60, true);
+	UCommonSession_SearchResult* Unknown = AddRoom(TEXT("FINAL LAP"), TEXT("TDM"), TEXT("Helix"), 4, 9999, false);
+	Prime->Result.Session.OwningUserName = TEXT("Nova");
+	Prime->Result.Session.SessionSettings.bAllowJoinInProgress = true;
+	Full->Result.Session.OwningUserName = TEXT("Circuit Breakers");
+	Full->Result.Session.SessionSettings.bIsDedicated = true;
+	Full->Result.Session.SessionSettings.bIsLANMatch = true;
+	Full->Result.Session.SessionSettings.bAllowInvites = true;
+	if (UFunction* FilterSessionsFunc = Browser->FindFunction(TEXT("FilterSessions")))
+	{
+		Browser->ProcessEvent(FilterSessionsFunc, nullptr);
+	}
+	TestEqual(TEXT("All rooms"), List->GetNumItems(), 8);
+	TestTrue(TEXT("Initial selection is the fastest room"), List->GetSelectedItem() == Prime);
+	TestEqual(TEXT("The briefing identifies the host"), ReadText(TEXT("RoomHostName")), FString(TEXT("Nova")));
+	TestEqual(TEXT("Online session network"), ReadText(TEXT("RoomNetwork")), FString(TEXT("ONLINE")));
+	TestEqual(TEXT("Late joins allowed"), ReadText(TEXT("RoomLateJoin")), FString(TEXT("ALLOWED")));
+	TestEqual(TEXT("Invites disabled"), ReadText(TEXT("RoomInvites")), FString(TEXT("DISABLED")));
+	auto CheckRoomOverview = [&](const TCHAR* Title, const TCHAR* Map, const TCHAR* Mode, const TCHAR* Players, const TCHAR* Latency)
+	{
+		TestEqual(TEXT("Selected room name"), ReadText(TEXT("SelectedRoomText")), FString(Title));
+		TestEqual(TEXT("Selected map"), ReadText(TEXT("BriefingMapName")), FString(Map));
+		TestEqual(TEXT("Selected mode"), ReadText(TEXT("MapModeText")), FString(Mode));
+		TestEqual(TEXT("Selected players and capacity"), ReadText(TEXT("BriefingPlayers")), FString(Players));
+		TestEqual(TEXT("Selected latency"), ReadText(TEXT("BriefingLatency")), FString(Latency));
+	};
+	CheckRoomOverview(TEXT("VECTOR PRIME"), TEXT("The Grid"), TEXT("TDM"), TEXT("3 / 6"), TEXT("18 ms"));
+	TestNull(TEXT("The artwork does not repeat latency"), Browser->GetWidgetFromName(TEXT("MapPingText")));
+	TestNull(TEXT("The header does not repeat capacity"), Browser->GetWidgetFromName(TEXT("OpenSlotsText")));
+	TestTrue(TEXT("Can join an open room"), Button(TEXT("JoinSelectedAction"))->IsInteractionEnabled());
+	TestTrue(TEXT("An open room exposes the footer shortcut"), JoinShortcut->IsVisible());
+	ArenaFrontEndMenuTests::CapturePreviewIfRendering(Browser, TEXT("browser-rooms.png"), 0.0f, true);
+
+	// Capture hover marquee preview on a visible filter checkbox (using shared M_UI_BoundActionPrompt layer), then restore idle state.
+	if (FApp::CanEverRender())
+	{
+		auto SetHoverPreview = [Browser](FName ControlName, float Value)
+		{
+			if (UUserWidget* Control = Cast<UUserWidget>(Browser->GetWidgetFromName(ControlName)))
+			{
+				if (UImage* HoverPrompt = Cast<UImage>(Control->GetWidgetFromName(TEXT("HoverPromptImage"))))
+				{
+					HoverPrompt->SetRenderOpacity(Value);
+					if (UMaterialInstanceDynamic* HoverMid = HoverPrompt->GetDynamicMaterial())
+					{
+						HoverMid->SetScalarParameterValue(TEXT("TimeOffset"), 0.25f);
+					}
+				}
+				if (UImage* Indicator = Cast<UImage>(Control->GetWidgetFromName(TEXT("IndicatorImage"))))
+				{
+					if (UMaterialInstanceDynamic* IndMid = Indicator->GetDynamicMaterial())
+					{
+						IndMid->SetScalarParameterValue(TEXT("IsHovered"), Value);
+					}
+				}
+			}
+		};
+		SetHoverPreview(TEXT("PublicFilter"), 1.0f);
+		ArenaFrontEndMenuTests::CapturePreviewIfRendering(Browser, TEXT("browser-hover.png"), 0.0f, true);
+		SetHoverPreview(TEXT("PublicFilter"), 0.0f);
+	}
+
+	if (FApp::CanEverRender())
+	{
+		UUserWidget* Entry = List->GetEntryWidgetFromItem<UUserWidget>(Full);
+		UCommonButtonBase* Row = Entry ? Cast<UCommonButtonBase>(Entry->GetWidgetFromName(TEXT("SessionButton"))) : nullptr;
+		if (!TestNotNull(TEXT("Room row generated"), Row))
+		{
+			return false;
+		}
+		UUserWidget* SelectedEntry = List->GetEntryWidgetFromItem<UUserWidget>(Prime);
+		UUserWidget* SelectedRow = SelectedEntry ? Cast<UUserWidget>(SelectedEntry->GetWidgetFromName(TEXT("SessionButton"))) : nullptr;
+		if (TestNotNull(TEXT("Selected room row generated"), SelectedRow))
+		{
+			auto CheckField = [this, SelectedRow](FName Name, const TCHAR* Expected)
+			{
+				const UTextBlock* Field = Cast<UTextBlock>(SelectedRow->GetWidgetFromName(Name));
+				if (TestNotNull(Name.ToString(), Field))
+				{
+					TestEqual(Name.ToString() + TEXT(" stays visible in the list"), Field->GetText().ToString(), FString(Expected));
+				}
+			};
+			CheckField(TEXT("RoomNameText"), TEXT("VECTOR PRIME"));
+			CheckField(TEXT("GameModeText"), TEXT("TDM"));
+			CheckField(TEXT("MapNameText"), TEXT("The Grid"));
+			CheckField(TEXT("PlayersText"), TEXT("3 / 6"));
+			CheckField(TEXT("PingText"), TEXT("18 ms"));
+		}
+
+		Row->ProcessEvent(Row->FindFunctionChecked(TEXT("HandleButtonClicked")), nullptr);
+		TestTrue(TEXT("Clicking a row selects its session"), List->GetSelectedItem() == Full);
+	}
+	else
+	{
+		List->SetSelectedItem(Full);
+	}
+	TestTrue(TEXT("Full room is inspectable"), List->GetSelectedItem() == Full);
+	CheckRoomOverview(TEXT("CIRCUIT BREAKERS"), TEXT("The Grid"), TEXT("TDM"), TEXT("6 / 6"), TEXT("38 ms"));
+	TestEqual(TEXT("Duplicate host name falls back to hosting type"), ReadText(TEXT("RoomHostName")), FString(TEXT("DEDICATED SERVER")));
+	TestEqual(TEXT("Selection updates network"), ReadText(TEXT("RoomNetwork")), FString(TEXT("LAN")));
+	TestEqual(TEXT("Selection updates late joins"), ReadText(TEXT("RoomLateJoin")), FString(TEXT("DISABLED")));
+	TestEqual(TEXT("Selection updates invites"), ReadText(TEXT("RoomInvites")), FString(TEXT("ALLOWED")));
+	TestFalse(TEXT("Full room cannot be joined"), Button(TEXT("JoinSelectedAction"))->IsInteractionEnabled());
+	TestFalse(TEXT("A full room hides the footer shortcut"), JoinShortcut->IsVisible());
+	Click(TEXT("HideFullFilter"));
+	TestEqual(TEXT("Hide full"), List->GetNumItems(), 7);
+	TestTrue(TEXT("Selection follows the filtered list"), List->GetSelectedItem() == Prime);
+	Click(TEXT("PublicFilter"));
+	TestEqual(TEXT("Friends only excluded"), List->GetNumItems(), 5);
+	Click(TEXT("PingFilter"));
+	TestEqual(TEXT("Strict latency cutoff"), List->GetNumItems(), 3);
+	UTextBlock* TdmLabel = Cast<UTextBlock>(Button(TEXT("TdmTab"))->GetWidgetFromName(TEXT("ButtonTextBlock")));
+	if (TestNotNull(TEXT("TDM tab exposes the shared label"), TdmLabel))
+	{
+		TestTrue(TEXT("Tab count follows filters"), TdmLabel->GetText().ToString().Contains(TEXT("(2)")));
+	}
+	TestTrue(TEXT("Filters reflect their selected state"), Button(TEXT("PingFilter"))->GetSelected());
+	const TSharedRef<SEditableText> SlateSearch = StaticCastSharedRef<SEditableText>(Search->TakeWidget());
+	SlateSearch->SetText(FText::FromString(TEXT(" tDm ")));
+	TestTrue(TEXT("TDM includes legacy lobbies"), List->GetListItems() == TArray<UObject*>{Prime, Night});
+	SlateSearch->SetText(FText::FromString(TEXT("  TEAM deathMATCH ")));
+	TestTrue(TEXT("Full mode alias ignores case and whitespace"), List->GetListItems() == TArray<UObject*>{Prime, Night});
+	SlateSearch->SetText(FText::FromString(TEXT("a")));
+	TestTrue(TEXT("A matches Nova and FFA but not the legacy lobby"), List->GetListItems() == TArray<UObject*>{Prime, Zero});
+	for (const TCHAR* Fragment : {TEXT("ea"), TEXT("team"), TEXT("match"), TEXT("td")})
+	{
+		SlateSearch->SetText(FText::FromString(Fragment));
+		TestEqual(FString::Printf(TEXT("Mode fragment '%s' does not expand to TDM"), Fragment), List->GetNumItems(), 0);
+	}
+	SlateSearch->SetText(FText::FromString(TEXT("tOr pR")));
+	TestTrue(TEXT("Partial room title ignores case"), List->GetListItems() == TArray<UObject*>{Prime});
+	SlateSearch->SetText(FText::FromString(TEXT("  ffa ")));
+	TestEqual(TEXT("Search mode"), List->GetNumItems(), 1);
+	TestTrue(TEXT("Search selects the matching session"), List->GetSelectedItem() == Zero);
+	CheckRoomOverview(TEXT("ZERO GRAVITY"), TEXT("Nexus"), TEXT("FFA"), TEXT("2 / 6"), TEXT("32 ms"));
+	SlateSearch->SetText(FText::FromString(TEXT("host-night")));
+	TestEqual(TEXT("Search host"), List->GetNumItems(), 1);
+	SlateSearch->SetText(FText::FromString(TEXT("nexus")));
+	TestEqual(TEXT("Search arena"), List->GetNumItems(), 1);
+	SlateSearch->SetText(FText::FromString(TEXT("no-match")));
+	TestEqual(TEXT("Empty results"), List->GetNumItems(), 0);
+	TestFalse(TEXT("Empty results cannot join"), Button(TEXT("JoinSelectedAction"))->IsInteractionEnabled());
+	TestTrue(TEXT("Empty selection clears the previous host"), ReadText(TEXT("RoomHostName")).IsEmpty());
+	TestTrue(TEXT("Empty selection clears the previous network"), ReadText(TEXT("RoomNetwork")).IsEmpty());
+	CheckRoomOverview(TEXT(""), TEXT(""), TEXT(""), TEXT(""), TEXT(""));
+	ArenaFrontEndMenuTests::CapturePreviewIfRendering(Browser, TEXT("browser-empty.png"), 0.0f, true);
+	SlateSearch->SetText(FText::GetEmpty());
+	TestEqual(TEXT("Clearing the query restores filtered rooms"), List->GetNumItems(), 3);
+	CheckRoomOverview(TEXT("VECTOR PRIME"), TEXT("The Grid"), TEXT("TDM"), TEXT("3 / 6"), TEXT("18 ms"));
+
+	// Exercise the real click bindings in both directions, including every combination of the three filters.
+	UCommonSession_SearchResult* Unlisted = AddRoom(TEXT("UNLISTED"), TEXT("TDM"), TEXT("Helix"), 2, 59, true);
+	Unlisted->Result.Session.SessionSettings.bShouldAdvertise = false;
+	UCommonSession_SearchResult* NoPing = AddRoom(TEXT("NO PING"), TEXT("TDM"), TEXT("Nexus"), 2, -1, true);
+	auto ToggleFilter = [&](FName Name, bool bChecked, const TArray<UObject*>& Expected)
+	{
+		Click(Name);
+		const FString Step = Name.ToString() + (bChecked ? TEXT(" checked") : TEXT(" unchecked"));
+		TestEqual(Step + TEXT(" visual selection"), Button(Name)->GetSelected(), bChecked);
+		TestTrue(Step + TEXT(" returns the expected rooms in ping order"), List->GetListItems() == Expected);
+		TestTrue(Step + TEXT(" keeps the selected room when still visible"), List->GetSelectedItem() == Prime);
+	};
+
+	ToggleFilter(TEXT("HideFullFilter"), false, {Prime, Night, Zero, Full});
+	ToggleFilter(TEXT("PublicFilter"), false, {Prime, Night, Zero, Full, Friends, Unlisted});
+	ToggleFilter(TEXT("HideFullFilter"), true, {Prime, Night, Zero, Friends, Unlisted});
+	ToggleFilter(TEXT("PingFilter"), false, {Prime, Night, Zero, Friends, Unlisted, Boundary, Echo, Unknown, NoPing});
+	ToggleFilter(TEXT("PublicFilter"), true, {Prime, Night, Zero, Boundary, Echo, NoPing});
+	ToggleFilter(TEXT("HideFullFilter"), false, {Prime, Night, Zero, Full, Boundary, Echo, NoPing});
+	const TArray<UObject*> AllRooms = {Prime, Night, Zero, Full, Friends, Unlisted, Boundary, Echo, Unknown, NoPing};
+	ToggleFilter(TEXT("PublicFilter"), false, AllRooms);
+	ToggleFilter(TEXT("PingFilter"), true, {Prime, Night, Zero, Full, Friends, Unlisted});
+	ToggleFilter(TEXT("PingFilter"), false, AllRooms);
+	SlateSearch->SetText(FText::FromString(TEXT("ea")));
+	TestTrue(TEXT("EA matches BREAKERS but not the long TDM mode name"), List->GetListItems() == TArray<UObject*>{Full});
+	SlateSearch->SetText(FText::FromString(TEXT("tdm")));
+	TestTrue(TEXT("Both advertised mode names and legacy rooms match TDM"),
+		List->GetListItems() == TArray<UObject*>{Prime, Night, Full, Friends, Unlisted, Echo, Unknown, NoPing});
+	return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaSessionBrowserDebugCommandsTest, "Arena.UI.FrontEnd.SessionBrowserDebugCommands",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FArenaSessionBrowserDebugCommandsTest::RunTest(const FString& Parameters)
+{
+	TestNotNull(TEXT("PIE mock console command is registered"),
+		IConsoleManager::Get().FindConsoleObject(TEXT("Arena.UI.SessionBrowser.Mock")));
+
+	ArenaFrontEndMenuTests::FMenuTestContext Context;
+	if (!TestTrue(TEXT("Browser debug test context initialized"), Context.Initialize(true)))
+	{
+		return false;
+	}
+
+	ON_SCOPE_EXIT
+	{
+		Context.Shutdown();
+	};
+
+	UClass* BrowserClass = LoadClass<UArenaActivatableWidget>(nullptr, TEXT("/Game/UI/Menu/Menu/W_SessionBrowserScreen.W_SessionBrowserScreen_C"));
+	if (!TestNotNull(TEXT("W_SessionBrowserScreen class loaded"), BrowserClass))
+	{
+		return false;
+	}
+
+	UArenaActivatableWidget* Browser = CreateWidget<UArenaActivatableWidget>(Context.PlayerController, BrowserClass);
+	if (!TestNotNull(TEXT("Browser created"), Browser))
+	{
+		return false;
+	}
+
+	const TSharedRef<SWidget> SlateBrowser = Browser->TakeWidget();
+	UListView* List = Cast<UListView>(Browser->GetWidgetFromName(TEXT("ListView")));
+	UArenaMenuNavButton* RefreshButton = Cast<UArenaMenuNavButton>(Browser->GetWidgetFromName(TEXT("RefreshListAction")));
+	UCommonButtonBase* JoinButton = Cast<UCommonButtonBase>(Browser->GetWidgetFromName(TEXT("JoinSelectedAction")));
+	UCommonButtonBase* QuickJoinButton = Cast<UCommonButtonBase>(Browser->GetWidgetFromName(TEXT("QuickJoinAction")));
+	UCommonButtonBase* HostButton = Cast<UCommonButtonBase>(Browser->GetWidgetFromName(TEXT("HostRoomAction")));
+	if (!TestNotNull(TEXT("ListView present"), List)
+		|| !TestNotNull(TEXT("RefreshListAction present"), RefreshButton)
+		|| !TestNotNull(TEXT("JoinSelectedAction present"), JoinButton)
+		|| !TestNotNull(TEXT("QuickJoinAction present"), QuickJoinButton)
+		|| !TestNotNull(TEXT("HostRoomAction present"), HostButton))
+	{
+		return false;
+	}
+
+	auto CheckRoomRow = [this, List](int32 Index, const TCHAR* ExpectedStatus, const TCHAR* ExpectedPing)
+	{
+		UUserWidget* Entry = List->GetEntryWidgetFromItem<UUserWidget>(List->GetItemAt(Index));
+		UUserWidget* Row = Entry ? Cast<UUserWidget>(Entry->GetWidgetFromName(TEXT("SessionButton"))) : nullptr;
+		if (!TestNotNull(FString::Printf(TEXT("Room row at index %d"), Index), Row))
+		{
+			return;
+		}
+
+		const UTextBlock* Status = Cast<UTextBlock>(Row->GetWidgetFromName(TEXT("StatusBadgeText")));
+		const UTextBlock* Ping = Cast<UTextBlock>(Row->GetWidgetFromName(TEXT("PingText")));
+		if (TestNotNull(TEXT("Room availability"), Status) && TestNotNull(TEXT("Room latency"), Ping))
+		{
+			TestEqual(TEXT("Availability stays independent of latency"), Status->GetText().ToString(), FString(ExpectedStatus));
+			TestEqual(TEXT("Row latency uses session metadata"), Ping->GetText().ToString(), FString(ExpectedPing));
+		}
+	};
+
+	TestTrue(TEXT("mixed preset succeeds"), FArenaSessionBrowserDebugCommands::ApplyPreset(Browser, TEXT("mixed")));
+	TestEqual(TEXT("mixed preset populates 12 diverse rooms"), List->GetNumItems(), 12);
+	TestTrue(TEXT("mixed preset selects a joinable room"), JoinButton->IsInteractionEnabled());
+	TestFalse(TEXT("mixed preset clears refresh busy state"), RefreshButton->GetIsBusy());
+	if (FApp::CanEverRender())
+	{
+		ArenaFrontEndMenuTests::CapturePreviewIfRendering(Browser, TEXT("browser-mixed.png"), 0.0f, true);
+		CheckRoomRow(0, TEXT("OPEN"), TEXT("18 ms"));
+		CheckRoomRow(3, TEXT("LAST SLOT"), TEXT("34 ms"));
+		CheckRoomRow(4, TEXT("FULL"), TEXT("38 ms"));
+		CheckRoomRow(6, TEXT("FRIENDS ONLY"), TEXT("44 ms"));
+	}
+
+	TestTrue(TEXT("full preset succeeds"), FArenaSessionBrowserDebugCommands::ApplyPreset(Browser, TEXT("full")));
+	TestEqual(TEXT("full preset populates 4 full rooms"), List->GetNumItems(), 4);
+	TestFalse(TEXT("full preset disables JoinSelectedAction"), JoinButton->IsInteractionEnabled());
+	if (FApp::CanEverRender())
+	{
+		ArenaFrontEndMenuTests::CapturePreviewIfRendering(Browser, TEXT("browser-full.png"), 0.0f, true);
+		CheckRoomRow(3, TEXT("FULL"), TEXT("152 ms"));
+	}
+
+	TestTrue(TEXT("latency preset succeeds"), FArenaSessionBrowserDebugCommands::ApplyPreset(Browser, TEXT("latency")));
+	TestEqual(TEXT("latency preset populates 8 rooms"), List->GetNumItems(), 8);
+	TestTrue(TEXT("latency preset enables JoinSelectedAction"), JoinButton->IsInteractionEnabled());
+	if (FApp::CanEverRender())
+	{
+		ArenaFrontEndMenuTests::CapturePreviewIfRendering(Browser, TEXT("browser-latency.png"), 0.0f, true);
+		CheckRoomRow(5, TEXT("OPEN"), TEXT("135 ms"));
+		CheckRoomRow(6, TEXT("LAST SLOT"), TEXT("240 ms"));
+		CheckRoomRow(7, TEXT("OPEN"), TEXT("—"));
+	}
+
+	TestTrue(TEXT("scroll preset succeeds"), FArenaSessionBrowserDebugCommands::ApplyPreset(Browser, TEXT("scroll"), 30));
+	TestEqual(TEXT("scroll preset populates requested count"), List->GetNumItems(), 30);
+
+	TestTrue(TEXT("searching preset succeeds"), FArenaSessionBrowserDebugCommands::ApplyPreset(Browser, TEXT("searching")));
+	TestEqual(TEXT("searching preset clears room rows"), List->GetNumItems(), 0);
+	TestTrue(TEXT("searching preset marks RefreshListAction busy"), RefreshButton->GetIsBusy());
+	TestFalse(TEXT("searching preset disables QuickJoinAction"), QuickJoinButton->GetIsEnabled());
+	TestFalse(TEXT("searching preset disables HostRoomAction"), HostButton->GetIsEnabled());
+
+	TestTrue(TEXT("empty preset succeeds after searching"), FArenaSessionBrowserDebugCommands::ApplyPreset(Browser, TEXT("empty")));
+	TestEqual(TEXT("empty preset leaves 0 rooms"), List->GetNumItems(), 0);
+	TestFalse(TEXT("empty preset unlocks RefreshListAction busy state"), RefreshButton->GetIsBusy());
+	TestTrue(TEXT("empty preset re-enables QuickJoinAction"), QuickJoinButton->GetIsEnabled());
+	TestTrue(TEXT("empty preset re-enables HostRoomAction"), HostButton->GetIsEnabled());
+	TestFalse(TEXT("empty preset keeps JoinSelectedAction disabled"), JoinButton->IsInteractionEnabled());
+
+	TestFalse(TEXT("unknown preset returns false"), FArenaSessionBrowserDebugCommands::ApplyPreset(Browser, TEXT("does-not-exist")));
+
+	return !HasAnyErrors();
+}
+#endif
 
 #endif

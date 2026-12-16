@@ -194,7 +194,7 @@ Project Mayhem / Arena 采用 **Dark-Core Luminous Wireframe（暗玻核心 + �
 | --- | --- | --- |
 | `/Game/UI/Foundation/BasicUMG/Buttons/W_ArenaTronButton`（及子类 `W_ArenaPrimaryButton`、`W_ArenaSecondaryButton`、`W_ArenaCriticalButton`、重定向器 `/Game/UI/Foundation/Buttons/W_ArenaTronButton`） | **早期 v2.0 过渡资产** | 使用旧版 `M_UI_TronOctoFrame` 风格（目前仅 `W_ArenaStartup` 残留引用）。**新界面严禁再引用**，统一改为复用 `W_ArenaMenuNavBlade` / `W_ArenaMenuButton`。 |
 | `/Game/UI/Foundation/BasicUMG/Buttons/W_ArenaTabButton` | **未接入 TabList 草案** | 继承 `UArenaMenuNavButton` 而非 `UArenaTabButtonBase`。新增页签以 `/Game/UI/Foundation/Buttons/W_ArenaButtonTab` 为接口基准。 |
-| `/Game/UI/Menu/Menu/W_ArenaMenuButton_Modal`、`W_ArenaSessionButton`、`W_ArenaTileButton` | **历史旧样式待改造** | 仍引用旧版 `Menu/Art/MI_UI_*` 材质；新弹窗按钮已直接复用 `W_ArenaMenuNavBlade`，不要沿用旧版 Modal/Tile 视觉。 |
+| `/Game/UI/Menu/Menu/W_ArenaMenuButton_Modal`、`W_ArenaTileButton` | **历史旧样式待改造** | 仍引用旧版 `Menu/Art/MI_UI_*` 材质；新弹窗按钮已直接复用 `W_ArenaMenuNavBlade`，不要沿用旧版 Modal/Tile 视觉。 |
 | `W_LyraMenuButton`、`W_LyraMenuButton_Modal`、`W_LyraArrowButton`、`MI_UI_MenuButton_Red`、`/Game/UI/HQUI_Buttons_V2/`、`/Game/UI/Foundation/Materials/BlueButton/`、`/Game/UI/FiverrProject/` | **明确废弃 / 外部草稿** | 严禁任何新界面引用；改造老页面时先在 UE 编辑器中核验引用链再逐步替换并归档。 |
 
 ---
