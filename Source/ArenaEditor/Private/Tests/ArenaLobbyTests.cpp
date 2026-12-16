@@ -9,7 +9,9 @@
 #include "CommonButtonBase.h"
 #include "CommonInputBaseTypes.h"
 #include "CommonInputSubsystem.h"
+#include "CommonSessionSubsystem.h"
 #include "CommonTextBlock.h"
+#include "CommonUserTypes.h"
 #include "Components/DynamicEntryBox.h"
 #include "Components/Image.h"
 #include "Components/TextBlock.h"
@@ -20,9 +22,13 @@
 #include "Engine/GameInstance.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/LocalPlayer.h"
+#include "Engine/NetConnection.h"
+#include "Engine/NetDriver.h"
+#include "Engine/PendingNetGame.h"
 #include "Engine/Player.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "Engine/World.h"
+#include "GameFramework/GameSession.h"
 #include "GameFramework/PlayerController.h"
 #include "GameMode/ArenaLobbyGameMode.h"
 #include "GameState/ArenaLobbyGameState.h"
@@ -31,6 +37,8 @@
 #include "ImageUtils.h"
 #include "Input/CommonBoundActionBar.h"
 #include "InputCoreTypes.h"
+#include "IpConnection.h"
+#include "IpNetDriver.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/App.h"
@@ -39,6 +47,8 @@
 #include "Misc/Paths.h"
 #include "Misc/ScopeExit.h"
 #include "MovieScene.h"
+#include "OnlineSubsystem.h"
+#include "OnlineSubsystemUtils.h"
 #include "PlayInEditorDataTypes.h"
 #include "Player/ArenaLocalPlayer.h"
 #include "Player/ArenaPlayerState.h"
@@ -49,6 +59,7 @@
 #include "ShaderCompiler.h"
 #include "Slate/SceneViewport.h"
 #include "Slate/WidgetRenderer.h"
+#include "System/ArenaLobbySessionSubsystem.h"
 #include "Teams/ArenaTeamCreationComponent.h"
 #include "Tests/AutomationEditorCommon.h"
 #include "UI/ArenaBoundActionButton.h"
@@ -280,6 +291,17 @@ namespace ArenaLobbyTests
 			return true;
 		}
 		return false;
+	}
+
+	void CleanupMockConnection(UIpConnection* Connection)
+	{
+		if (Connection)
+		{
+			Connection->SetConnectionState(USOCK_Closed);
+			Connection->SetClientLoginState(EClientLoginState::CleanedUp);
+			Connection->PlayerController = nullptr;
+			Connection->Driver = nullptr;
+		}
 	}
 
 	UArenaBoundActionButton* FindBoundActionButton(const UCommonBoundActionBar* ActionBar, FName ActionName)
@@ -1386,6 +1408,559 @@ bool FArenaLobbyEndToEndControlsAndLeaveFlowTest::RunTest(const FString& Paramet
 	GEditor->RequestPlaySession(Params);
 	ADD_LATENT_AUTOMATION_COMMAND(ArenaLobbyTests::FArenaLobbyEndToEndFlowCommand(this));
 	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaLobbyCapacityAndAdmissionTest, "Arena.UI.Lobby.CapacityAndAdmission",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FArenaLobbyCapacityAndAdmissionTest::RunTest(const FString& Parameters)
+{
+	// Project global GameSession MaxPlayers must remain untouched (lobby-scoped cap only).
+	TestEqual(TEXT("Global GameSession CDO MaxPlayers remains 100"), GetDefault<AGameSession>()->MaxPlayers, 100);
+
+	ArenaLobbyTests::FLobbyTestContext Context;
+	if (!TestTrue(TEXT("Test context initialized with B_LobbyGameMode"), Context.Initialize()))
+	{
+		return false;
+	}
+
+	ON_SCOPE_EXIT
+	{
+		Context.Shutdown();
+	};
+
+	AArenaLobbyGameMode* LobbyGameMode = Context.World->GetAuthGameMode<AArenaLobbyGameMode>();
+	AArenaLobbyGameState* LobbyGameState = Context.World->GetGameState<AArenaLobbyGameState>();
+	if (!TestNotNull(TEXT("World has AArenaLobbyGameMode"), LobbyGameMode)
+		|| !TestNotNull(TEXT("World has AArenaLobbyGameState"), LobbyGameState))
+	{
+		return false;
+	}
+
+	TestEqual(TEXT("Lobby GameState MaxPlayerCount is 6"), LobbyGameState->GetMaxPlayerCount(), 6);
+	if (TestNotNull(TEXT("Lobby GameMode spawned a per-world GameSession"), LobbyGameMode->GameSession.Get()))
+	{
+		TestEqual(TEXT("Lobby GameSession instance MaxPlayers is capped at 6"), LobbyGameMode->GameSession->MaxPlayers, 6);
+	}
+
+	// Remove default unnamed PlayerState spawned with Context.PlayerController before PostLogin.
+	if (APlayerState* DefaultPS = Context.PlayerController->PlayerState)
+	{
+		LobbyGameState->RemovePlayerState(DefaultPS);
+		Context.PlayerController->PlayerState = nullptr;
+	}
+
+	auto AdmitPlayer = [&](int32 Index, bool bIsHost) -> APlayerController*
+	{
+		APlayerController* PC = bIsHost ? Context.PlayerController : Context.World->SpawnActor<APlayerController>();
+		if (!PC)
+		{
+			return nullptr;
+		}
+
+		AArenaPlayerState* PS = Cast<AArenaPlayerState>(PC->PlayerState);
+		if (!PS)
+		{
+			if (PC->PlayerState)
+			{
+				LobbyGameState->RemovePlayerState(PC->PlayerState);
+				PC->PlayerState->Destroy();
+				PC->PlayerState = nullptr;
+			}
+			PS = Context.World->SpawnActor<AArenaPlayerState>();
+			if (!PS)
+			{
+				return nullptr;
+			}
+			PC->PlayerState = PS;
+			PS->SetOwner(PC);
+		}
+
+		PS->SetPlayerId(200 + Index);
+		PS->SetPlayerName(FString::Printf(TEXT("Pilot_%d"), Index + 1));
+		if (!bIsHost)
+		{
+			PC->Player = NewObject<UPlayer>(PC);
+		}
+		if (!LobbyGameState->PlayerArray.Contains(PS))
+		{
+			LobbyGameState->AddPlayerState(PS);
+		}
+		LobbyGameMode->PostLogin(PC);
+		return PC;
+	};
+
+	// Admit Host (1) + 4 Guests = 5 players.
+	TArray<APlayerController*> Players;
+	for (int32 Index = 0; Index < 5; ++Index)
+	{
+		APlayerController* PC = AdmitPlayer(Index, Index == 0);
+		if (!TestNotNull(FString::Printf(TEXT("Admitted player %d"), Index + 1), PC))
+		{
+			return false;
+		}
+		Players.Add(PC);
+	}
+
+	TestEqual(TEXT("Host counts toward total lobby occupancy (5/6)"), LobbyGameMode->GetCurrentLobbyOccupancy(), 5);
+	TestFalse(TEXT("Lobby with 5 players is not at capacity"), LobbyGameMode->IsLobbyAtCapacity());
+
+	// SpectatorOnly joins are rejected in the lobby even when a slot is open.
+	{
+		FString SpectatorError;
+		LobbyGameMode->PreLogin(TEXT("?SpectatorOnly=1"), TEXT("127.0.0.1"), FUniqueNetIdRepl(), SpectatorError);
+		TestEqual(TEXT("SpectatorOnly PreLogin rejected in lobby"), SpectatorError, AArenaLobbyGameMode::GetLobbySpectatorRejectedErrorMessage());
+	}
+
+	// Simulate concurrent race for the 6th slot: client #6 passed PreLogin and is Welcomed (loading map).
+	{
+		UIpNetDriver* FakeNetDriver = NewObject<UIpNetDriver>(Context.World);
+		UIpConnection* WelcomedConn = NewObject<UIpConnection>(FakeNetDriver);
+		WelcomedConn->Driver = FakeNetDriver;
+		WelcomedConn->SetConnectionState(USOCK_Open);
+		WelcomedConn->SetClientLoginState(EClientLoginState::Welcomed);
+		FakeNetDriver->ClientConnections.Add(WelcomedConn);
+		Context.World->SetNetDriver(FakeNetDriver);
+		UIpConnection* LosingConn = nullptr;
+		ON_SCOPE_EXIT
+		{
+			ArenaLobbyTests::CleanupMockConnection(WelcomedConn);
+			ArenaLobbyTests::CleanupMockConnection(LosingConn);
+			FakeNetDriver->ClientConnections.Reset();
+			Context.World->SetNetDriver(nullptr);
+		};
+
+		TestEqual(TEXT("Welcomed 6th connection counts toward occupancy (6/6)"), LobbyGameMode->GetCurrentLobbyOccupancy(), 6);
+		TestTrue(TEXT("Lobby reports full while 6th slot is held by a welcomed connection"), LobbyGameMode->IsLobbyAtCapacity());
+		TestFalse(TEXT("The welcomed 6th connection itself is excluded from pending count"), LobbyGameMode->IsLobbyAtCapacity(WelcomedConn));
+
+		// Concurrent 7th client loses the race immediately in PreLogin and Login.
+		FString RacePreLoginError;
+		LobbyGameMode->PreLogin(TEXT(""), TEXT("127.0.0.2"), FUniqueNetIdRepl(), RacePreLoginError);
+		TestEqual(TEXT("Concurrent 7th PreLogin rejected with lobby full"), RacePreLoginError, AArenaLobbyGameMode::GetLobbyFullErrorMessage());
+
+		FString RaceSpectatorError;
+		LobbyGameMode->PreLogin(TEXT("?SpectatorOnly=1"), TEXT("127.0.0.2"), FUniqueNetIdRepl(), RaceSpectatorError);
+		TestEqual(TEXT("Concurrent 7th SpectatorOnly PreLogin rejected as lobby full"), RaceSpectatorError, AArenaLobbyGameMode::GetLobbyFullErrorMessage());
+
+		LosingConn = NewObject<UIpConnection>(FakeNetDriver);
+		LosingConn->Driver = FakeNetDriver;
+		LosingConn->SetConnectionState(USOCK_Open);
+		FString RaceLoginError;
+		APlayerController* RejectedPC = LobbyGameMode->Login(LosingConn, ROLE_AutonomousProxy, TEXT(""), TEXT(""), FUniqueNetIdRepl(), RaceLoginError);
+		TestNull(TEXT("Concurrent 7th Login returns null"), RejectedPC);
+		TestEqual(TEXT("Concurrent 7th Login reports lobby full"), RaceLoginError, AArenaLobbyGameMode::GetLobbyFullErrorMessage());
+
+		// If the welcomed 6th client drops before sending NMT_Join, the slot is released cleanly.
+		WelcomedConn->SetConnectionState(USOCK_Closed);
+		TestEqual(TEXT("Closed welcomed connection releases reserved slot"), LobbyGameMode->GetCurrentLobbyOccupancy(), 5);
+		FString RetryPreLoginError;
+		LobbyGameMode->PreLogin(TEXT(""), TEXT("127.0.0.3"), FUniqueNetIdRepl(), RetryPreLoginError);
+		TestTrue(TEXT("Next applicant passes PreLogin once dropped reservation clears"), RetryPreLoginError.IsEmpty());
+	}
+
+	// Admit 6th player cleanly.
+	APlayerController* SixthPlayer = AdmitPlayer(5, false);
+	if (!TestNotNull(TEXT("Admitted 6th player"), SixthPlayer))
+	{
+		return false;
+	}
+	Players.Add(SixthPlayer);
+
+	TestEqual(TEXT("Full 3v3 lobby has 6 occupied seats"), LobbyGameState->GetOccupiedSeatCount(), 6);
+	TestEqual(TEXT("Full 3v3 lobby occupancy is 6"), LobbyGameMode->GetCurrentLobbyOccupancy(), 6);
+	TestTrue(TEXT("Full 3v3 lobby is at capacity"), LobbyGameMode->IsLobbyAtCapacity());
+
+	// Direct-connect 7th player is rejected in PreLogin and Login (normal and SpectatorOnly).
+	{
+		FString FullPreLoginError;
+		LobbyGameMode->PreLogin(TEXT(""), TEXT("127.0.0.7"), FUniqueNetIdRepl(), FullPreLoginError);
+		TestEqual(TEXT("7th PreLogin rejected as lobby full"), FullPreLoginError, AArenaLobbyGameMode::GetLobbyFullErrorMessage());
+
+		FString FullSpecError;
+		LobbyGameMode->PreLogin(TEXT("?SpectatorOnly=1"), TEXT("127.0.0.7"), FUniqueNetIdRepl(), FullSpecError);
+		TestEqual(TEXT("7th SpectatorOnly PreLogin rejected as lobby full"), FullSpecError, AArenaLobbyGameMode::GetLobbyFullErrorMessage());
+
+		UPlayer* SeventhPlayerObj = NewObject<UPlayer>(Context.World);
+		FString FullLoginError;
+		APlayerController* SeventhPC = LobbyGameMode->Login(SeventhPlayerObj, ROLE_AutonomousProxy, TEXT(""), TEXT(""), FUniqueNetIdRepl(), FullLoginError);
+		TestNull(TEXT("7th Login returns null"), SeventhPC);
+		TestEqual(TEXT("7th Login reports lobby full"), FullLoginError, AArenaLobbyGameMode::GetLobbyFullErrorMessage());
+		TestEqual(TEXT("No 7th PlayerState entered PlayerArray"), LobbyGameState->PlayerArray.Num(), 6);
+	}
+
+	// Defensive PostLogin guard: an overflow remote controller is never left unassigned in the lobby.
+	{
+		APlayerController* OverflowPC = Context.World->SpawnActor<APlayerController>();
+		AArenaPlayerState* OverflowPS = OverflowPC ? Cast<AArenaPlayerState>(OverflowPC->PlayerState) : nullptr;
+		if (TestNotNull(TEXT("Overflow test PC"), OverflowPC) && TestNotNull(TEXT("Overflow test PS"), OverflowPS))
+		{
+			OverflowPC->Player = NewObject<UPlayer>(OverflowPC);
+			LobbyGameMode->PostLogin(OverflowPC);
+			TestFalse(TEXT("Overflow 7th remote player is rejected/destroyed instead of staying unassigned"), IsValid(OverflowPC));
+			TestEqual(TEXT("Occupied seat count remains 6 after overflow rejection"), LobbyGameState->GetOccupiedSeatCount(), 6);
+			TestEqual(TEXT("PlayerArray remains 6 after overflow rejection"), LobbyGameState->PlayerArray.Num(), 6);
+		}
+	}
+
+	// When a player leaves, a new applicant can pass PreLogin and take the freed seat.
+	APlayerState* LeavingPS = Players[5]->PlayerState;
+	LobbyGameMode->Logout(Players[5]);
+	LobbyGameState->RemovePlayerState(LeavingPS);
+	TestEqual(TEXT("Occupancy drops to 5 after guest leaves"), LobbyGameMode->GetCurrentLobbyOccupancy(), 5);
+	TestFalse(TEXT("Lobby is no longer full after guest leaves"), LobbyGameMode->IsLobbyAtCapacity());
+
+	FString RejoinPreLoginError;
+	LobbyGameMode->PreLogin(TEXT(""), TEXT("127.0.0.8"), FUniqueNetIdRepl(), RejoinPreLoginError);
+	TestTrue(TEXT("New player passes PreLogin after a slot opens"), RejoinPreLoginError.IsEmpty());
+
+	APlayerController* ReplacementPC = AdmitPlayer(6, false);
+	TestNotNull(TEXT("Replacement player admitted"), ReplacementPC);
+	TestEqual(TEXT("Replacement player fills lobby back to 6 seated"), LobbyGameState->GetOccupiedSeatCount(), 6);
+	TestTrue(TEXT("Replacement player received a valid lobby slot"),
+		ReplacementPC && LobbyGameState->HasLobbySlot(ReplacementPC->PlayerState));
+
+	// Existing host match start still succeeds.
+	int32 StartTravelCalls = 0;
+	LobbyGameMode->StartGameTravelOverrideForTesting = [&StartTravelCalls](UWorld*, const FString&)
+	{
+		++StartTravelCalls;
+		return true;
+	};
+	TestTrue(TEXT("Host can still start match on a full 6-player lobby"), LobbyGameMode->TryStartGame(Players[0]));
+	TestEqual(TEXT("StartGame travel invoked once"), StartTravelCalls, 1);
+	LobbyGameMode->StartGameTravelOverrideForTesting = nullptr;
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaLobbyHostCloseAndRecoveryTest, "Arena.UI.Lobby.HostCloseAndClientRecovery",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FArenaLobbyHostCloseAndRecoveryTest::RunTest(const FString& Parameters)
+{
+	// Part 1: Normal guest leave and match start must NOT close the lobby.
+	{
+		ArenaLobbyTests::FLobbyTestContext Context;
+		if (!TestTrue(TEXT("Context 1 initialized"), Context.Initialize()))
+		{
+			return false;
+		}
+		ON_SCOPE_EXIT
+		{
+			Context.Shutdown();
+		};
+
+		AArenaLobbyGameMode* LobbyGameMode = Context.World->GetAuthGameMode<AArenaLobbyGameMode>();
+		AArenaLobbyGameState* LobbyGameState = Context.World->GetGameState<AArenaLobbyGameState>();
+		if (!TestNotNull(TEXT("LobbyGameMode valid"), LobbyGameMode) || !TestNotNull(TEXT("LobbyGameState valid"), LobbyGameState))
+		{
+			return false;
+		}
+		if (APlayerState* DefaultPS = Context.PlayerController->PlayerState)
+		{
+			LobbyGameState->RemovePlayerState(DefaultPS);
+			Context.PlayerController->PlayerState = nullptr;
+		}
+
+		AArenaPlayerState* HostPS = Context.World->SpawnActor<AArenaPlayerState>();
+		HostPS->SetPlayerId(301);
+		HostPS->SetPlayerName(TEXT("HostPilot"));
+		Context.PlayerController->PlayerState = HostPS;
+		HostPS->SetOwner(Context.PlayerController);
+		LobbyGameState->AddPlayerState(HostPS);
+		LobbyGameMode->PostLogin(Context.PlayerController);
+
+		APlayerController* GuestPC = Context.World->SpawnActor<APlayerController>();
+		AArenaPlayerState* GuestPS = Context.World->SpawnActor<AArenaPlayerState>();
+		GuestPC->Player = NewObject<UPlayer>(GuestPC);
+		GuestPS->SetPlayerId(302);
+		GuestPS->SetPlayerName(TEXT("GuestPilot"));
+		GuestPC->PlayerState = GuestPS;
+		GuestPS->SetOwner(GuestPC);
+		LobbyGameState->AddPlayerState(GuestPS);
+		LobbyGameMode->PostLogin(GuestPC);
+
+		// Guest cannot close lobby.
+		TestFalse(TEXT("Guest TryCloseLobbyByHost rejected"),
+			LobbyGameMode->TryCloseLobbyByHost(GuestPC, TSoftObjectPtr<UWorld>()));
+		TestFalse(TEXT("Lobby stays open after rejected guest close"), LobbyGameMode->IsLobbyClosed());
+
+		// Guest normal logout does not close lobby or clear host.
+		LobbyGameMode->Logout(GuestPC);
+		LobbyGameState->RemovePlayerState(GuestPS);
+		TestFalse(TEXT("Guest logout does not close lobby"), LobbyGameMode->IsLobbyClosed());
+		TestEqual(TEXT("Host remains authoritative after guest logout"), LobbyGameState->GetHostPlayerState(), Cast<APlayerState>(HostPS));
+
+		// Normal match start + EndPlay (simulating seamless travel out of Lobby) does NOT close lobby.
+		LobbyGameMode->StartGameTravelOverrideForTesting = [](UWorld*, const FString&) { return true; };
+		TestTrue(TEXT("Host starts match"), LobbyGameMode->TryStartGame(Context.PlayerController));
+		LobbyGameMode->StartGameTravelOverrideForTesting = nullptr;
+		LobbyGameMode->EndPlay(EEndPlayReason::LevelTransition);
+		TestFalse(TEXT("Seamless match start EndPlay does not mark lobby closed"), LobbyGameMode->IsLobbyClosed());
+	}
+
+	// Part 2: Host confirming exit immediately closes lobby, blocks new joins, disconnects remote clients, and never migrates host.
+	{
+		ArenaLobbyTests::FLobbyTestContext Context;
+		if (!TestTrue(TEXT("Context 2 initialized"), Context.Initialize()))
+		{
+			return false;
+		}
+		ON_SCOPE_EXIT
+		{
+			Context.Shutdown();
+		};
+
+		AArenaLobbyGameMode* LobbyGameMode = Context.World->GetAuthGameMode<AArenaLobbyGameMode>();
+		AArenaLobbyGameState* LobbyGameState = Context.World->GetGameState<AArenaLobbyGameState>();
+		if (!TestNotNull(TEXT("LobbyGameMode valid"), LobbyGameMode) || !TestNotNull(TEXT("LobbyGameState valid"), LobbyGameState))
+		{
+			return false;
+		}
+		if (APlayerState* DefaultPS = Context.PlayerController->PlayerState)
+		{
+			LobbyGameState->RemovePlayerState(DefaultPS);
+			Context.PlayerController->PlayerState = nullptr;
+		}
+
+		AArenaPlayerState* HostPS = Context.World->SpawnActor<AArenaPlayerState>();
+		HostPS->SetPlayerId(401);
+		HostPS->SetPlayerName(TEXT("HostPilot"));
+		Context.PlayerController->PlayerState = HostPS;
+		HostPS->SetOwner(Context.PlayerController);
+		LobbyGameState->AddPlayerState(HostPS);
+		LobbyGameMode->PostLogin(Context.PlayerController);
+
+		APlayerController* GuestPC = Context.World->SpawnActor<APlayerController>();
+		AArenaPlayerState* GuestPS = Context.World->SpawnActor<AArenaPlayerState>();
+		GuestPS->SetPlayerId(402);
+		GuestPS->SetPlayerName(TEXT("GuestPilot"));
+		GuestPC->Player = NewObject<UPlayer>(GuestPC);
+		GuestPC->PlayerState = GuestPS;
+		GuestPS->SetOwner(GuestPC);
+		LobbyGameState->AddPlayerState(GuestPS);
+		LobbyGameMode->PostLogin(GuestPC);
+
+		UIpNetDriver* FakeNetDriver = NewObject<UIpNetDriver>(Context.World);
+		UIpConnection* GuestConn = NewObject<UIpConnection>(FakeNetDriver);
+		GuestConn->Driver = FakeNetDriver;
+		GuestConn->SetConnectionState(USOCK_Open);
+		GuestConn->SetClientLoginState(EClientLoginState::ReceivedJoin);
+		GuestConn->PlayerController = GuestPC;
+		UIpConnection* WelcomedConn = NewObject<UIpConnection>(FakeNetDriver);
+		WelcomedConn->Driver = FakeNetDriver;
+		WelcomedConn->SetConnectionState(USOCK_Open);
+		WelcomedConn->SetClientLoginState(EClientLoginState::Welcomed);
+		FakeNetDriver->ClientConnections.Add(GuestConn);
+		FakeNetDriver->ClientConnections.Add(WelcomedConn);
+		Context.World->SetNetDriver(FakeNetDriver);
+		ON_SCOPE_EXIT
+		{
+			ArenaLobbyTests::CleanupMockConnection(GuestConn);
+			ArenaLobbyTests::CleanupMockConnection(WelcomedConn);
+			FakeNetDriver->ClientConnections.Reset();
+			Context.World->SetNetDriver(nullptr);
+		};
+
+		int32 HostTravelCount = 0;
+		TSoftObjectPtr<UWorld> CapturedFrontEndMap;
+		LobbyGameMode->HostCloseTravelOverrideForTesting = [&HostTravelCount, &CapturedFrontEndMap](UWorld*, const TSoftObjectPtr<UWorld>& TargetMap)
+		{
+			++HostTravelCount;
+			CapturedFrontEndMap = TargetMap;
+		};
+
+		// If the NULL OSS backend is active, verify TryCloseLobbyByHost dissolves the hosted session cleanly.
+		UCommonSessionSubsystem* HostSessionSubsystem = Context.GameInstance->GetSubsystem<UCommonSessionSubsystem>();
+		IOnlineSubsystem* ActiveOSS = Online::GetSubsystem(Context.World);
+		IOnlineSessionPtr SessionInterface = (ActiveOSS && ActiveOSS->GetSubsystemName() == FName(TEXT("NULL")))
+			? ActiveOSS->GetSessionInterface()
+			: nullptr;
+		const bool bCreatedNullHostedSession = SessionInterface.IsValid() && !SessionInterface->GetNamedSession(NAME_GameSession);
+		if (bCreatedNullHostedSession)
+		{
+			FOnlineSessionSettings HostedSettings;
+			HostedSettings.NumPublicConnections = 6;
+			HostedSettings.bShouldAdvertise = true;
+			HostedSettings.bAllowJoinInProgress = true;
+			SessionInterface->CreateSession(0, NAME_GameSession, HostedSettings);
+			if (const FNamedOnlineSession* HostedSession = SessionInterface->GetNamedSession(NAME_GameSession))
+			{
+				TestTrue(TEXT("Created NULL host session reports bHosting=true without manual override"), HostedSession->bHosting);
+			}
+			TestTrue(TEXT("Test created an active hosted NULL session before closing lobby"),
+				HostSessionSubsystem && HostSessionSubsystem->HasActiveSession());
+		}
+		ON_SCOPE_EXIT
+		{
+			if (bCreatedNullHostedSession && SessionInterface.IsValid())
+			{
+				SessionInterface->RemoveNamedSession(NAME_GameSession);
+			}
+		};
+
+		const TSoftObjectPtr<UWorld> FrontEndMap(FSoftObjectPath(TEXT("/Game/Maps/GameStartupMap.GameStartupMap")));
+		TestTrue(TEXT("Host TryCloseLobbyByHost succeeds"), LobbyGameMode->TryCloseLobbyByHost(Context.PlayerController, FrontEndMap));
+		TestEqual(TEXT("Host travel invoked once"), HostTravelCount, 1);
+		TestEqual(TEXT("Host returns to GameStartupMap"), CapturedFrontEndMap.ToSoftObjectPath().ToString(), FrontEndMap.ToSoftObjectPath().ToString());
+		TestTrue(TEXT("LobbyGameMode marked closed"), LobbyGameMode->IsLobbyClosed());
+		TestTrue(TEXT("LobbyGameState replicated closed flag set"), LobbyGameState->IsLobbyClosed());
+		TestNull(TEXT("HostPlayerState cleared with no host migration"), LobbyGameState->GetHostPlayerState());
+		TestEqual(TEXT("Connected guest connection closed immediately"), GuestConn->GetConnectionState(), USOCK_Closed);
+		TestEqual(TEXT("In-flight welcomed connection closed immediately"), WelcomedConn->GetConnectionState(), USOCK_Closed);
+		if (bCreatedNullHostedSession)
+		{
+			TestFalse(TEXT("Hosted NULL session dissolved with no residual session"),
+				HostSessionSubsystem && HostSessionSubsystem->HasActiveSession());
+			TestNull(TEXT("Backend removed NAME_GameSession"), SessionInterface->GetNamedSession(NAME_GameSession));
+		}
+
+		// Closed lobby rejects new joins, seat moves, and match starts.
+		FString ClosedPreLoginError;
+		LobbyGameMode->PreLogin(TEXT(""), TEXT("127.0.0.9"), FUniqueNetIdRepl(), ClosedPreLoginError);
+		TestEqual(TEXT("Closed lobby rejects PreLogin with host-left message"), ClosedPreLoginError, AArenaLobbyGameMode::GetLobbyClosedErrorMessage());
+
+		UPlayer* LatePlayerObj = NewObject<UPlayer>(Context.World);
+		FString ClosedLoginError;
+		TestNull(TEXT("Closed lobby rejects Login"), LobbyGameMode->Login(LatePlayerObj, ROLE_AutonomousProxy, TEXT(""), TEXT(""), FUniqueNetIdRepl(), ClosedLoginError));
+		TestEqual(TEXT("Closed lobby Login reports host-left message"), ClosedLoginError, AArenaLobbyGameMode::GetLobbyClosedErrorMessage());
+
+		TestFalse(TEXT("Closed lobby rejects TryStartGame"), LobbyGameMode->TryStartGame(Context.PlayerController));
+		TestTrue(TEXT("Closed lobby rejects seat changes"), LobbyGameMode->TryMoveToLobbySlot(GuestPS, 1, 2) == EArenaLobbySeatResult::Rejected);
+		TestFalse(TEXT("Repeated TryCloseLobbyByHost is ignored"), LobbyGameMode->TryCloseLobbyByHost(Context.PlayerController, FrontEndMap));
+
+		LobbyGameMode->HostCloseTravelOverrideForTesting = nullptr;
+	}
+
+	// Part 3: Client failure translation, direct-connect recovery, abrupt host disconnect, duplicate suppression, and voluntary leave suppression.
+	{
+		ArenaLobbyTests::FLobbyTestContext Context;
+		if (!TestTrue(TEXT("Context 3 initialized"), Context.Initialize()))
+		{
+			return false;
+		}
+		ON_SCOPE_EXIT
+		{
+			Context.Shutdown();
+		};
+
+		UCommonSessionSubsystem* SessionSubsystem = Context.GameInstance->GetSubsystem<UCommonSessionSubsystem>();
+		UArenaLobbySessionSubsystem* LobbySessionSubsystem = Context.GameInstance->GetSubsystem<UArenaLobbySessionSubsystem>();
+		if (!TestNotNull(TEXT("CommonSessionSubsystem initialized"), SessionSubsystem)
+			|| !TestNotNull(TEXT("ArenaLobbySessionSubsystem initialized"), LobbySessionSubsystem))
+		{
+			return false;
+		}
+
+		// Direct unit classification checks.
+		{
+			FOnlineResultInformation FullResult;
+			UArenaLobbySessionSubsystem::ClassifyLobbyNetworkFailure(
+				nullptr, nullptr, ENetworkFailure::PendingConnectionFailure, AArenaLobbyGameMode::GetLobbyFullErrorMessage(), FullResult);
+			TestEqual(TEXT("Lobby full raw reason maps to LobbyFull ErrorId"), FullResult.ErrorId, FString(TEXT("LobbyFull")));
+			TestTrue(TEXT("Lobby full body mentions full"), FullResult.ErrorText.ToString().Contains(TEXT("full")));
+
+			FOnlineResultInformation ClosedResult;
+			UArenaLobbySessionSubsystem::ClassifyLobbyNetworkFailure(
+				Context.World, nullptr, ENetworkFailure::FailureReceived, AArenaLobbyGameMode::GetLobbyClosedErrorMessage(), ClosedResult);
+			TestEqual(TEXT("Lobby closed raw reason maps to LobbyClosed ErrorId"), ClosedResult.ErrorId, FString(TEXT("LobbyClosed")));
+			TestTrue(TEXT("Lobby closed body mentions host left and closed"),
+				ClosedResult.ErrorText.ToString().Contains(TEXT("host")) && ClosedResult.ErrorText.ToString().Contains(TEXT("closed")));
+
+			// Abrupt host disconnect (raw timeout while in Lobby world on a client NetDriver).
+			UIpNetDriver* ClientDriver = NewObject<UIpNetDriver>(Context.World);
+			UIpConnection* ServerConn = NewObject<UIpConnection>(ClientDriver);
+			ServerConn->Driver = ClientDriver;
+			ClientDriver->ServerConnection = ServerConn;
+			ON_SCOPE_EXIT
+			{
+				ArenaLobbyTests::CleanupMockConnection(ServerConn);
+				ClientDriver->ServerConnection = nullptr;
+			};
+			FOnlineResultInformation AbruptResult;
+			AbruptResult.ErrorId = TEXT("NetworkFailure");
+			UArenaLobbySessionSubsystem::ClassifyLobbyNetworkFailure(
+				Context.World, ClientDriver, ENetworkFailure::ConnectionTimeout, TEXT("UNetConnection::Tick: Connection TIMED OUT"), AbruptResult);
+			TestEqual(TEXT("Abrupt host disconnect in Lobby world maps to LobbyClosed"), AbruptResult.ErrorId, FString(TEXT("LobbyClosed")));
+
+			// Non-lobby world disconnect must NOT be misclassified as LobbyClosed.
+			UWorld* NonLobbyWorld = UWorld::CreateWorld(EWorldType::None, false);
+			ON_SCOPE_EXIT
+			{
+				if (NonLobbyWorld)
+				{
+					NonLobbyWorld->DestroyWorld(false);
+				}
+			};
+			FOnlineResultInformation MatchDisconnectResult;
+			MatchDisconnectResult.ErrorId = TEXT("NetworkFailure");
+			MatchDisconnectResult.ErrorText = FText::FromString(TEXT("Raw match disconnect"));
+			UArenaLobbySessionSubsystem::ClassifyLobbyNetworkFailure(
+				NonLobbyWorld, ClientDriver, ENetworkFailure::ConnectionLost, TEXT("Raw match disconnect"), MatchDisconnectResult);
+			TestEqual(TEXT("Non-lobby disconnect retains generic NetworkFailure ErrorId"), MatchDisconnectResult.ErrorId, FString(TEXT("NetworkFailure")));
+		}
+
+		// Live OnNetworkFailure pipeline: direct-connect client (no OSS session) + duplicate suppression.
+		TArray<FOnlineResultInformation> ReceivedFailures;
+		const FDelegateHandle FailureHandle = SessionSubsystem->OnSessionConnectionFailureEvent.AddLambda(
+			[&ReceivedFailures](const FOnlineResultInformation& Result)
+			{
+				ReceivedFailures.Add(Result);
+			});
+		ON_SCOPE_EXIT
+		{
+			SessionSubsystem->OnSessionConnectionFailureEvent.Remove(FailureHandle);
+		};
+
+		FWorldContext* WorldContext = GEngine->GetWorldContextFromWorld(Context.World);
+		if (TestNotNull(TEXT("WorldContext exists"), WorldContext))
+		{
+			UPendingNetGame* PendingNetGame = NewObject<UPendingNetGame>();
+			UIpNetDriver* PendingDriver = NewObject<UIpNetDriver>(Context.World);
+			PendingDriver->NetDriverName = NAME_PendingNetDriver;
+			PendingNetGame->NetDriver = PendingDriver;
+			WorldContext->PendingNetGame = PendingNetGame;
+			ON_SCOPE_EXIT
+			{
+				PendingNetGame->NetDriver = nullptr;
+				WorldContext->PendingNetGame = nullptr;
+			};
+
+			// 1. Direct-connect PendingConnectionFailure with lobby-full reason (no active OSS session).
+			GEngine->OnNetworkFailure().Broadcast(nullptr, PendingDriver,
+				ENetworkFailure::PendingConnectionFailure, AArenaLobbyGameMode::GetLobbyFullErrorMessage());
+			// Duplicate ConnectionLost on the same dying NetDriver/World must be suppressed and not overwrite LobbyFull.
+			GEngine->OnNetworkFailure().Broadcast(Context.World, PendingDriver,
+				ENetworkFailure::ConnectionLost, TEXT("Your connection to the host has been lost."));
+
+			TestEqual(TEXT("Direct-connect lobby full emits exactly one recovery failure"), ReceivedFailures.Num(), 1);
+			if (ReceivedFailures.Num() == 1)
+			{
+				TestEqual(TEXT("Preserved LobbyFull ErrorId against duplicate ConnectionLost"), ReceivedFailures[0].ErrorId, FString(TEXT("LobbyFull")));
+			}
+		}
+
+		// 2. Voluntarily leaving guest suppresses unexpected disconnect prompts for that world.
+		{
+			ReceivedFailures.Reset();
+			SessionSubsystem->MarkWorldVoluntarilyLeaving(Context.World);
+			UIpNetDriver* ClientDriver = NewObject<UIpNetDriver>(Context.World);
+			UIpConnection* ServerConn = NewObject<UIpConnection>(ClientDriver);
+			ServerConn->Driver = ClientDriver;
+			ClientDriver->ServerConnection = ServerConn;
+			ON_SCOPE_EXIT
+			{
+				ArenaLobbyTests::CleanupMockConnection(ServerConn);
+				ClientDriver->ServerConnection = nullptr;
+			};
+			GEngine->OnNetworkFailure().Broadcast(Context.World, ClientDriver,
+				ENetworkFailure::ConnectionLost, TEXT("Your connection to the host has been lost."));
+			TestEqual(TEXT("Voluntarily leaving guest emits zero disconnect error dialogs"), ReceivedFailures.Num(), 0);
+		}
+	}
+
 	return true;
 }
 

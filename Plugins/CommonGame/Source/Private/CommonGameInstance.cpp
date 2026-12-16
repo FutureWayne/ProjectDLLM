@@ -194,13 +194,38 @@ void UCommonGameInstance::Shutdown()
 void UCommonGameInstance::HandleSessionConnectionFailure(const FOnlineResultInformation& Result)
 {
 	const TWeakObjectPtr<UWorld> FailedWorld = GetWorld();
+	FText DialogTitle = NSLOCTEXT("CommonGame", "ConnectionFailed", "Connection Lost");
+	if (Result.ErrorId == TEXT("LobbyFull") || Result.ErrorId == TEXT("SessionIsFull"))
+	{
+		DialogTitle = NSLOCTEXT("CommonGame", "LobbyFullTitle", "Lobby Full");
+	}
+	else if (Result.ErrorId == TEXT("LobbyClosed"))
+	{
+		DialogTitle = NSLOCTEXT("CommonGame", "LobbyClosedTitle", "Lobby Closed");
+	}
+
 	// Wait for the new frontend's UI root, so travel cannot immediately destroy the error dialog.
 	FTSTicker::GetCoreTicker().RemoveTicker(RecoveryMessageTicker);
 	RecoveryMessageTicker = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateWeakLambda(this,
-		[this, FailedWorld, bReturned = false, Deadline = FPlatformTime::Seconds() + 30.0, Error = Result.ErrorText](float) mutable
+		[this, FailedWorld, bReturned = false, Deadline = FPlatformTime::Seconds() + 30.0, Title = DialogTitle, Error = Result.ErrorText](float) mutable
 		{
 			// Do not mutate the pending NetDriver inside the engine's failure broadcast.
-			if (!bReturned) { bReturned = true; ReturnToMainMenu(); return true; }
+			if (!bReturned)
+			{
+				bReturned = true;
+				if (GetWorld() == FailedWorld.Get())
+				{
+					ReturnToMainMenu();
+					return true;
+				}
+				if (UCommonSessionSubsystem* Sessions = GetSubsystem<UCommonSessionSubsystem>())
+				{
+					if (Sessions->HasActiveSession() && !Sessions->IsSessionBusy())
+					{
+						Sessions->CleanUpSessions();
+					}
+				}
+			}
 			if (FPlatformTime::Seconds() > Deadline)
 			{
 				UE_LOG(LogCommonGame, Warning, TEXT("Connection recovery UI unavailable: %s"), *Error.ToString());
@@ -208,7 +233,7 @@ void UCommonGameInstance::HandleSessionConnectionFailure(const FOnlineResultInfo
 			}
 			UPrimaryGameLayout* Layout = UPrimaryGameLayout::GetPrimaryGameLayoutForPrimaryPlayer(this);
 			if (GetWorld() == FailedWorld.Get() || !Layout || !Layout->IsInViewport()) { return true; }
-			HandleSystemMessage(FCommonUserTags::SystemMessage_Error, NSLOCTEXT("CommonGame", "ConnectionFailed", "Connection Lost"), Error);
+			HandleSystemMessage(FCommonUserTags::SystemMessage_Error, Title, Error);
 			return false;
 		}), 0.25f);
 }

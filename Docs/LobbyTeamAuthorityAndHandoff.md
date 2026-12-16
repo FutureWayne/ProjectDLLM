@@ -6,15 +6,27 @@
 
 - **房主与人数上限（`AArenaLobbyGameState`）**
   - `Source/Arena/Public/GameState/ArenaLobbyGameState.h` 继承自 `AGameState`，作为 `B_LobbyGameMode` 的权威 `GameStateClass`。
-  - 复制字段：`HostPlayerState`（监听服房主对应的 `APlayerState*`）与 `MaxPlayerCount`（默认 6，由 `AArenaLobbyGameMode::InitGameState` 同步）。
-  - 变更通知：在 `AddPlayerState`、`RemovePlayerState`、`SetHostPlayerState`、`SetMaxPlayerCount` 及客户端 `OnRep_HostPlayerState` / `OnRep_MaxPlayerCount` 时广播原生多播委托 `OnLobbyStateChanged`，供大厅界面响应式刷新，避免两端分队或房主显示漂移。
-- **权威分队与开局入口（`AArenaLobbyGameMode` / `B_LobbyGameMode`）**
+  - 复制字段：`HostPlayerState`（监听服房主对应的 `APlayerState*`）、`MaxPlayerCount`（固定钳制在 `[2, 2 * SlotsPerTeam]`，3v3 默认 6，由 `AArenaLobbyGameMode::InitGameState` 同步）与 `bLobbyClosed`（房主离场关闭大厅标记）。
+  - 变更通知：在 `AddPlayerState`、`RemovePlayerState`、`SetHostPlayerState`、`SetMaxPlayerCount`、`SetLobbyClosed` 及客户端 `OnRep_HostPlayerState` / `OnRep_MaxPlayerCount` / `OnRep_LobbyClosed` 时广播原生多播委托 `OnLobbyStateChanged`，供大厅界面响应式刷新，避免两端分队或房主显示漂移。
+- **权威分队、满员准入与开局/关闭入口（`AArenaLobbyGameMode` / `B_LobbyGameMode`）**
   - 大厅地图沿用 `B_LobbyGameMode`。原生父类已改名为 `AArenaLobbyGameMode`，`DefaultEngine.ini` 中的类重定向负责兼容旧资产对 `/Script/Arena.LobbyGameMode` 的引用。
-  - `Source/Arena/Public/GameMode/ArenaLobbyGameMode.h` 默认配置 `GameStateClass = AArenaLobbyGameState`、`PlayerStateClass = AArenaPlayerState`、`bUseSeamlessTravel = true`、`LobbyTeamIds = { 1, 2 }`。
-  - `PostLogin`：在权威端识别本地监听服控制器并写入 `AArenaLobbyGameState::SetHostPlayerState`；随后对非观察者 `AArenaPlayerState` 按当前队伍人数最少（人数相等取较小 TeamId）的规则分配 `1`（Orange）或 `2`（Cyan），观察者置为 `FGenericTeamId::NoTeam`。
-  - `Logout`：当退出者为当前 `HostPlayerState` 时，权威端立即清空 `HostPlayerState`。
-  - `TryStartGame(const APlayerController* RequestingPlayer)` 只接受权威端本地控制器的请求，且请求者的 `PlayerState` 必须与有效的 `HostPlayerState` 匹配。房主尚未登记或已离开时禁用开局。旧蓝图入口 `StartGame()` 通过当前房主控制器调用同一接口。重复请求、已排队的 `NextURL` 和进行中的无缝切图都会阻止再次开局。
+  - `Source/Arena/Public/GameMode/ArenaLobbyGameMode.h` 默认配置 `GameStateClass = AArenaLobbyGameState`、`PlayerStateClass = AArenaPlayerState`、`bUseSeamlessTravel = true`、`LobbyTeamIds = { 1, 2 }`、`MaxLobbyPlayers = 6`。
+  - **严格 6 人准入（仅限大厅，不修改 `DefaultGame.ini` 全局 `MaxPlayers`）**：
+    - `InitGame` 仅将当前大厅世界的 `GameSession->MaxPlayers` 实例设为 `ResolveMaxPlayerCount()`（最大 6），不改动全局 `AGameSession` 配置。
+    - `GetCurrentLobbyOccupancy` 统一计入已入厅人数（房主计入总数）、`Login` 至 `PostLogin` 过渡期控制器以及 `NetDriver->ClientConnections` 中处于 `EClientLoginState::Welcomed`（已通过 `PreLogin`、正在加载大厅地图）的并发连接，覆盖直连与并发争抢最后一个名额。
+    - `PreLogin` 与 `Login` 在进入大厅前即拦截已关闭大厅、满员（`GetLobbyFullErrorMessage()`）及 `?SpectatorOnly=1` 旁观加入；在 `Login` 校验时排除当前连接自身，已放行连接若未完成 `NMT_Join` 即断开则自动释放占位；`PostLogin` 保留兜底校验，杜绝第 7 人进入大厅成为未分队、候补或观察者。玩家正常退出（`Logout`）后名额立即释放，后续可重新加入。
+    - Steam 侧 `Plugins/OnlineSubsystemSteam/Source/Private/OnlineSessionAsyncLobbySteam.cpp` 将 `k_EChatRoomEnterResponseFull` / `k_EChatRoomEnterResponseDoesntExist` 映射为 `SessionIsFull` / `SessionDoesNotExist`，客户端可清晰识别满员与房间不存在原因。
+  - **房主退出与断线关闭（不迁移房主）**：
+    - 房主在 `UArenaLobbyWidget::RequestLeaveLobby` 确认退出后，经权威入口 `AArenaLobbyGameMode::TryCloseLobbyByHost` 立即置位 `bLobbyClosed = true`、清空 `HostPlayerState`（禁止任何访客接任房主）、拒绝新加入/换位/开局，向所有已连接访客与 `Welcomed` 过渡连接发送 `NMT_Failure` 并刷新关闭，通过 `UCommonSessionSubsystem::CloseAndCleanUpHostedSession` 先停止对外广播与加房（Steam `SetLobbyJoinable(false)`）再销毁会话，并标记房主主动离场后返回主菜单。
+    - 监听房主直接关闭游戏或异常退出时，`AArenaLobbyGameMode::EndPlay` / `Logout`（仅在非 `bStartGameRequested` 且非无缝切图时）触发同一关闭流程；若房主进程硬崩溃未发送控制消息，访客在大厅断线（`ConnectionLost` / `ConnectionTimeout`）后同样由客户端恢复链路识别并清理本地会话。Steam 侧 `FOnlineSessionSteam::CreateSession` / `JoinSession` 显式维护 `FNamedOnlineSession::bHosting`（创建者为 `true`、加入者为 `false`），`FillMembersFromLobbyData` 与 `FOnlineAsyncTaskSteamUpdateLobby::Tick` 统一经 `ShouldSteamLobbyBeJoinable` 判定可加入性，既保证正常房主在未满员时保持可加入且退出时能主动禁入，也防止 Steam 自动转移 Lobby Owner 后由访客误重新开放房间。
+    - 访客正常退出先调用 `UCommonSessionSubsystem::MarkWorldVoluntarilyLeaving` 再清理会话返回主菜单，不误触解散或房主离开提示；取消退出与正常开局无缝切图同样不触发关闭逻辑。
+  - `PostLogin`：在权威端识别本地监听服控制器并写入 `AArenaLobbyGameState::SetHostPlayerState`（仅 `!bLobbyClosed` 时）；随后对非观察者 `AArenaPlayerState` 按当前队伍人数最少（人数相等取较小 TeamId）的规则分配 `1`（Orange）或 `2`（Cyan），观察者置为 `FGenericTeamId::NoTeam`。
+  - `Logout`：释放退出者席位；若退出者为当前 `HostPlayerState` 且非正常开局无缝切图，权威端立即清空 `HostPlayerState` 并关闭大厅。
+  - `TryStartGame(const APlayerController* RequestingPlayer)` 只接受权威端本地控制器的请求，且请求者的 `PlayerState` 必须与有效的 `HostPlayerState` 匹配，且大厅未关闭。房主尚未登记、已离开或大厅已关闭时禁用开局。旧蓝图入口 `StartGame()` 通过当前房主控制器调用同一接口。重复请求、已排队的 `NextURL` 和进行中的无缝切图都会阻止再次开局。
   - 若 `UWorld::ServerTravel` 拒绝本次切图，立即回滚 `bStartGameRequested = false` 并清除所有玩家的一次性保队标记，避免大厅永久锁死或房主开局按钮停留在 Busy 状态。
+- **客户端失败分类与跨地图提示（`UArenaLobbySessionSubsystem` / `UCommonSessionSubsystem` / `UCommonGameInstance`）**
+  - `Source/Arena/Public/System/ArenaLobbySessionSubsystem.h` 在初始化时绑定 `UCommonSessionSubsystem::OnTranslateNetworkFailure`，将大厅满员（`LobbyFull`）、房主关闭大厅（`LobbyClosed`）及大厅内监听服房主断线统一转换为明确错误载荷；`UCommonSessionSubsystem::NetworkSessionFailure` 同时覆盖直连客户端（无 OSS 会话）并对同一失败世界/驱动去重，避免 `LobbyFull` 被后续 `ConnectionLost` 覆盖或弹出重复弹窗。
+  - `UCommonGameInstance::HandleSessionConnectionFailure` 在回到主菜单且 `UPrimaryGameLayout` 入屏后，经既有 `UArenaUIMessaging::ShowError`（`W_ConfirmationError`）展示标题为 `Lobby Full` / `Lobby Closed` 的单次提示，并复用 `CleanUpSessions()` 避免残留会话；当引擎已因网络失败切离失败世界时不再重复触发二次 `ReturnToMainMenu()`。`UCommonSessionMenuSubsystem::Finish` 在交由 `UCommonGameInstance` 恢复展示时跳过切图前的临时错误框，避免重复弹窗。返回启动页后，`UArenaStartupWidget` 在存在模态层弹窗或非叶节点激活态时不消费任何全局按键/鼠标预处理输入，且 `UArenaConfirmationScreen` 在 `NativeOnKeyDown` 兜底处理聚焦按钮的 `Enter` / `Space` 确认，确保首次按下确认键或点击 `OK` 即可关闭错误弹窗而不误触底层启动页。
 
 ### 大厅席位与换位
 
@@ -48,4 +60,4 @@
   - 操作说明页签复用 `W_HorizontalTabList`（`UArenaTabListWidgetBase`）与 `W_ArenaButtonTab`（`UArenaTabButtonBase`），并随 `UCommonInputSubsystem` 输入设备切换同步页签。
   - Windows 的 CommonInput 默认手柄为已注册的 `XSX`，用于设备未识别时的键帽回退。设备识别和玩家选择仍由 CommonInput 处理。底栏延迟构建期间访客焦点先留在大厅，按钮创建后移至 `LobbyControls`。按钮被复用时恢复控件类的默认聚焦设置。
   - 大厅仅在聚焦到对应按钮时响应回车或空格。操作说明打开期间，房主也无法触发底层开局按钮。
-  - 退出大厅统一经 `UCommonMessagingSubsystem::ShowConfirmation` 弹出通用确认框，确认后先调用 `UCommonSessionSubsystem::CleanUpSessions()` 再跳转 `FrontEndMapReference`；取消或关闭操作说明后恢复默认安全焦点（房主聚焦 `StartGameButton`，访客聚焦非破坏性 `LobbyControls` 动作按钮，不将默认焦点落在破坏性退出按钮上）。
+  - 退出大厅统一经 `UCommonMessagingSubsystem::ShowConfirmation` 弹出通用确认框：房主确认后走 `AArenaLobbyGameMode::TryCloseLobbyByHost` 立即关闭房间、断开访客、停止广播并销毁会话再返回 `FrontEndMapReference`；访客确认后先调用 `UCommonSessionSubsystem::MarkWorldVoluntarilyLeaving` 与 `CleanUpSessions()` 再跳转 `FrontEndMapReference`；取消或关闭操作说明后恢复默认安全焦点（房主聚焦 `StartGameButton`，访客聚焦非破坏性 `LobbyControls` 动作按钮，不将默认焦点落在破坏性退出按钮上）。

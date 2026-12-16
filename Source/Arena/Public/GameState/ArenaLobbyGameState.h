@@ -55,15 +55,25 @@ public:
 		return MaxPlayerCount;
 	}
 
+	UFUNCTION(BlueprintPure, Category = "Arena|Lobby")
+	bool IsLobbyClosed() const
+	{
+		return bLobbyClosed;
+	}
+
 	/** Authority only. Updates the replicated host PlayerState reference. */
 	void SetHostPlayerState(APlayerState* InHostPlayerState);
 
 	/** Authority only. Updates the replicated lobby player cap. */
 	void SetMaxPlayerCount(int32 InMaxPlayerCount);
 
+	/** Authority only. Marks the lobby as closed by host departure. */
+	void SetLobbyClosed(bool bInLobbyClosed);
+
 	/** Fixed columns in the 3v3 lobby. Empty rows are never compacted. */
 	static constexpr int32 SlotsPerTeam = 3;
 	APlayerState* GetSlotOccupant(int32 TeamId, int32 SlotIndex) const;
+	int32 GetOccupiedSeatCount() const;
 	bool HasLobbySlot(const APlayerState* Player) const;
 	EArenaLobbySeatResult TrySeatPlayer(AArenaPlayerState* Player, int32 TeamId, int32 SlotIndex);
 	void ReleaseSlot(APlayerState* Player);
@@ -87,9 +97,15 @@ private:
 	UFUNCTION()
 	void OnRep_MaxPlayerCount();
 
+	UFUNCTION()
+	void OnRep_LobbyClosed();
+
 	UPROPERTY(ReplicatedUsing = OnRep_HostPlayerState)
 	TObjectPtr<APlayerState> HostPlayerState;
 
 	UPROPERTY(ReplicatedUsing = OnRep_MaxPlayerCount)
 	int32 MaxPlayerCount = 6;
+
+	UPROPERTY(ReplicatedUsing = OnRep_LobbyClosed)
+	bool bLobbyClosed = false;
 };

@@ -330,7 +330,7 @@ void UArenaLobbyWidget::UpdateSlotInteraction()
 {
 	const AArenaLobbyGameState* Lobby = ObservedLobbyGameState.Get();
 	const bool bAllowMoves = IsActivated() && !bControlsOverlayOpen && !bIsStartingMatch
-		&& Lobby && Lobby->HasLobbySlot(GetOwningPlayerState());
+		&& Lobby && !Lobby->IsLobbyClosed() && Lobby->HasLobbySlot(GetOwningPlayerState());
 	bool bRestoreFocus = false;
 	for (UArenaLobbySlotWidget* SeatButton : { Team1Slot0.Get(), Team1Slot1.Get(), Team1Slot2.Get(),
 		Team2Slot0.Get(), Team2Slot1.Get(), Team2Slot2.Get() })
@@ -351,6 +351,11 @@ void UArenaLobbyWidget::UpdateSlotInteraction()
 
 void UArenaLobbyWidget::RequestLeaveLobby()
 {
+	if (bIsStartingMatch)
+	{
+		return;
+	}
+
 	ULocalPlayer* LocalPlayer = GetOwningLocalPlayer();
 	UCommonMessagingSubsystem* Messaging = LocalPlayer ? LocalPlayer->GetSubsystem<UCommonMessagingSubsystem>() : nullptr;
 	if (!Messaging)
@@ -371,6 +376,24 @@ void UArenaLobbyWidget::RequestLeaveLobby()
 	{
 		if (Result == ECommonMessagingResult::Confirmed)
 		{
+			if (IsLocalPlayerAuthoritativeHost())
+			{
+				UWorld* World = GetWorld();
+				AArenaLobbyGameMode* LobbyGameMode = World ? World->GetAuthGameMode<AArenaLobbyGameMode>() : nullptr;
+				if (LobbyGameMode && LobbyGameMode->TryCloseLobbyByHost(GetOwningPlayer(), FrontEndMapReference))
+				{
+					return;
+				}
+			}
+
+			if (const UGameInstance* GameInstance = GetGameInstance())
+			{
+				if (UCommonSessionSubsystem* SessionSubsystem = GameInstance->GetSubsystem<UCommonSessionSubsystem>())
+				{
+					SessionSubsystem->MarkWorldVoluntarilyLeaving(GetWorld());
+				}
+			}
+
 			CleanUpActiveSessions();
 			if (!FrontEndMapReference.IsNull())
 			{

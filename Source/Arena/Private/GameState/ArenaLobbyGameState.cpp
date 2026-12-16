@@ -19,6 +19,7 @@ void AArenaLobbyGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>&
 	DOREPLIFETIME(ThisClass, HostPlayerState);
 	DOREPLIFETIME(ThisClass, MaxPlayerCount);
 	DOREPLIFETIME(ThisClass, Seats);
+	DOREPLIFETIME(ThisClass, bLobbyClosed);
 }
 
 void AArenaLobbyGameState::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -60,6 +61,20 @@ APlayerState* AArenaLobbyGameState::GetSlotOccupant(int32 TeamId, int32 SlotInde
 {
 	const int32 Index = GetSeatIndex(TeamId, SlotIndex);
 	return Seats.IsValidIndex(Index) ? Seats[Index].Get() : nullptr;
+}
+
+int32 AArenaLobbyGameState::GetOccupiedSeatCount() const
+{
+	int32 Count = 0;
+	const int32 MaxSeatCount = FMath::Min(Seats.Num(), 2 * SlotsPerTeam);
+	for (int32 Index = 0; Index < MaxSeatCount; ++Index)
+	{
+		if (const APlayerState* Occupant = Seats[Index].Get(); IsValid(Occupant) && !Occupant->IsInactive())
+		{
+			++Count;
+		}
+	}
+	return Count;
 }
 
 bool AArenaLobbyGameState::HasLobbySlot(const APlayerState* Player) const
@@ -139,7 +154,7 @@ void AArenaLobbyGameState::SetMaxPlayerCount(int32 InMaxPlayerCount)
 		return;
 	}
 
-	const int32 ClampedMax = FMath::Max(2, InMaxPlayerCount);
+	const int32 ClampedMax = FMath::Clamp(InMaxPlayerCount, 2, 2 * SlotsPerTeam);
 	if (MaxPlayerCount == ClampedMax)
 	{
 		return;
@@ -150,12 +165,34 @@ void AArenaLobbyGameState::SetMaxPlayerCount(int32 InMaxPlayerCount)
 	OnLobbyStateChanged.Broadcast();
 }
 
+void AArenaLobbyGameState::SetLobbyClosed(bool bInLobbyClosed)
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	if (bLobbyClosed == bInLobbyClosed)
+	{
+		return;
+	}
+
+	bLobbyClosed = bInLobbyClosed;
+	ForceNetUpdate();
+	OnLobbyStateChanged.Broadcast();
+}
+
 void AArenaLobbyGameState::OnRep_HostPlayerState()
 {
 	OnLobbyStateChanged.Broadcast();
 }
 
 void AArenaLobbyGameState::OnRep_MaxPlayerCount()
+{
+	OnLobbyStateChanged.Broadcast();
+}
+
+void AArenaLobbyGameState::OnRep_LobbyClosed()
 {
 	OnLobbyStateChanged.Broadcast();
 }

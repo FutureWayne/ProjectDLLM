@@ -244,6 +244,7 @@ bool FOnlineSessionSteam::CreateSession(int32 HostingPlayerNum, FName SessionNam
 		// Create a new session and deep copy the game settings
 		Session = AddNamedSession(SessionName, NewSessionSettings);
 		check(Session);
+		Session->bHosting = true;
 		Session->SessionState = EOnlineSessionState::Creating;
 		Session->NumOpenPrivateConnections = NewSessionSettings.NumPrivateConnections;
 		Session->NumOpenPublicConnections = NewSessionSettings.bIsDedicated ? NewSessionSettings.NumPublicConnections : NewSessionSettings.NumPublicConnections - 1;
@@ -875,6 +876,8 @@ bool FOnlineSessionSteam::JoinSession(int32 PlayerNum, FName SessionName, const 
 	{
 		// Create a named session from the search result data
 		Session = AddNamedSession(SessionName, DesiredSession.Session);
+		check(Session);
+		Session->bHosting = false;
 		Session->HostingPlayerNum = PlayerNum;
 
 		// Create Internet or LAN match

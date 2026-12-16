@@ -13,6 +13,8 @@
 #include "CommonTextBlock.h"
 #include "Components/DynamicEntryBox.h"
 #include "ICommonInputModule.h"
+#include "Input/Events.h"
+#include "InputCoreTypes.h"
 #include "UI/ArenaButtonBase.h"
 #include "UI/ArenaMenuNavButton.h"
 
@@ -29,6 +31,8 @@ void UArenaConfirmationScreen::SetupDialog(UCommonGameDialogDescriptor* Descript
 		Button.OnClicked().Clear();
 	});
 	DefaultFocusButton.Reset();
+	ButtonActionBindings.Reset();
+	bHasClosed = false;
 
 	const bool bHasDeclineAction = Descriptor->ButtonActions.ContainsByPredicate([](const FConfirmationDialogAction& Action)
 	{
@@ -64,6 +68,7 @@ void UArenaConfirmationScreen::SetupDialog(UCommonGameDialogDescriptor* Descript
 			}
 		}
 		Button->OnClicked().AddUObject(this, &ThisClass::CloseConfirmationWindow, Action.Result);
+		ButtonActionBindings.Emplace(Button, Action.Result);
 
 		if (UArenaMenuNavButton* NavButton = Cast<UArenaMenuNavButton>(Button))
 		{
@@ -96,6 +101,46 @@ void UArenaConfirmationScreen::NativeOnInitialized()
 	Border_TapToCloseZone->OnMouseButtonDownEvent.BindDynamic(this, &UArenaConfirmationScreen::HandleTapToCloseZoneMouseButtonDown);
 }
 
+FReply UArenaConfirmationScreen::NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent)
+{
+	const FKey PressedKey = InKeyEvent.GetKey();
+	// CommonUI ignores Slate accept keys on SCommonButton by default; confirm the focused dialog button directly.
+	if (!InKeyEvent.IsRepeat() && (PressedKey == EKeys::Enter || PressedKey == EKeys::SpaceBar))
+	{
+		for (const TPair<TWeakObjectPtr<UArenaButtonBase>, ECommonMessagingResult>& Binding : ButtonActionBindings)
+		{
+			if (const UArenaButtonBase* Button = Binding.Key.Get())
+			{
+				if (Button->IsInteractionEnabled() && (Button->HasAnyUserFocus() || Button->HasFocusedDescendants()))
+				{
+					CloseConfirmationWindow(Binding.Value);
+					return FReply::Handled();
+				}
+			}
+		}
+
+		if (HasAnyUserFocus())
+		{
+			if (const UArenaButtonBase* DefaultButton = Cast<UArenaButtonBase>(DefaultFocusButton.Get()))
+			{
+				if (DefaultButton->IsInteractionEnabled())
+				{
+					for (const TPair<TWeakObjectPtr<UArenaButtonBase>, ECommonMessagingResult>& Binding : ButtonActionBindings)
+					{
+						if (Binding.Key.Get() == DefaultButton)
+						{
+							CloseConfirmationWindow(Binding.Value);
+							return FReply::Handled();
+						}
+					}
+				}
+			}
+		}
+	}
+
+	return Super::NativeOnKeyDown(InGeometry, InKeyEvent);
+}
+
 UWidget* UArenaConfirmationScreen::NativeGetDesiredFocusTarget() const
 {
 	if (UWidget* FocusTarget = DefaultFocusButton.Get())
@@ -108,8 +153,16 @@ UWidget* UArenaConfirmationScreen::NativeGetDesiredFocusTarget() const
 
 void UArenaConfirmationScreen::CloseConfirmationWindow(ECommonMessagingResult Result)
 {
+	if (bHasClosed)
+	{
+		return;
+	}
+
+	bHasClosed = true;
+	const FCommonMessagingResultDelegate Callback = OnResultCallback;
+	OnResultCallback.Unbind();
 	DeactivateWidget();
-	OnResultCallback.ExecuteIfBound(Result);
+	Callback.ExecuteIfBound(Result);
 }
 
 

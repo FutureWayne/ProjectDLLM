@@ -125,6 +125,7 @@ private:
 	void RegisterAnyInputProcessor();
 	void UnregisterAnyInputProcessor();
 
+	bool CanAcceptAnyInput() const;
 	bool HandlePreprocessedKeyDown(const FKeyEvent& InKeyEvent);
 	bool HandlePreprocessedMouseButtonDown(const FPointerEvent& InMouseEvent);
 
