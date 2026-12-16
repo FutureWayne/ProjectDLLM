@@ -89,6 +89,7 @@ Content/Assets/
 /Content/Audio/*
 !/Content/Audio/Music/
 /Content/Audio/Music/*
+!/Content/Audio/Music/MUS_Ignition_Loop.uasset
 /Windows/
 *.zip
 
