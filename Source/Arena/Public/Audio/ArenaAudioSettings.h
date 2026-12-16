@@ -7,6 +7,7 @@
 
 #include "ArenaAudioSettings.generated.h"
 
+class UArenaMenuMusicSet;
 class UObject;
 class USoundEffectSubmixPreset;
 class USoundSubmix;
@@ -33,6 +34,9 @@ class ARENA_API UArenaAudioSettings : public UDeveloperSettings
 	GENERATED_BODY()
 
 public:
+
+	UPROPERTY(Config, EditAnywhere, Category = "Menu Music")
+	TSoftObjectPtr<UArenaMenuMusicSet> MenuMusic;
 
 	/** The Default Base Control Bus Mix */
 	UPROPERTY(config, EditAnywhere, Category = MixSettings, meta = (AllowedClasses = "/Script/AudioModulation.SoundControlBusMix"))
