@@ -16,6 +16,7 @@ public class ArenaEditor : ModuleRules
 			"InputCore",
 			"Arena",
 			"CommonGame",
+			"CommonInput",
 			"CommonUser",
 			"OnlineSubsystem",
 			"CommonUI",

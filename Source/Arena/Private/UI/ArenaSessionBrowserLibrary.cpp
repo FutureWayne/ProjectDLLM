@@ -19,6 +19,12 @@ namespace ArenaSessionBrowser
 		bool bIsPublic = false;
 	};
 
+	bool IsTdmMode(const FString& Mode)
+	{
+		return Mode.Equals(TEXT("TDM"), ESearchCase::IgnoreCase)
+			|| Mode.Equals(TEXT("Team Deathmatch"), ESearchCase::IgnoreCase);
+	}
+
 	FRoomMetadata ReadMetadata(const UCommonSession_SearchResult& Room)
 	{
 		FRoomMetadata Data;
@@ -42,14 +48,11 @@ namespace ArenaSessionBrowser
 		}
 
 		// Arena's original lobby advertises the host nickname in GAMEMODE and has only the TDM playlist.
-		if (Data.Mode.IsEmpty() && (Data.Title.Equals(TEXT("TDM"), ESearchCase::IgnoreCase)
-			|| Data.Title.Equals(TEXT("Team Deathmatch"), ESearchCase::IgnoreCase)
-			|| Data.Map.Equals(TEXT("Lobby"), ESearchCase::IgnoreCase)))
+		if (Data.Mode.IsEmpty() && (IsTdmMode(Data.Title) || Data.Map.Equals(TEXT("Lobby"), ESearchCase::IgnoreCase)))
 		{
 			Data.Mode = TEXT("TDM");
 		}
-		Data.bIsTdm = Data.Mode.Equals(TEXT("TDM"), ESearchCase::IgnoreCase)
-			|| Data.Mode.Equals(TEXT("Team Deathmatch"), ESearchCase::IgnoreCase);
+		Data.bIsTdm = IsTdmMode(Data.Mode);
 		return Data;
 	}
 
@@ -88,6 +91,7 @@ void UArenaSessionBrowserLibrary::FilterRooms(const UCommonSession_SearchSession
 	}
 
 	const FString Query = Search.ToString().TrimStartAndEnd();
+	const bool bSearchTdm = ArenaSessionBrowser::IsTdmMode(Query);
 	TArray<UCommonSession_SearchResult*> Matches;
 	for (UCommonSession_SearchResult* Room : Request->Results)
 	{
@@ -108,11 +112,14 @@ void UArenaSessionBrowserLibrary::FilterRooms(const UCommonSession_SearchSession
 		{
 			continue;
 		}
-		if (!Query.IsEmpty() && !Data.Title.Contains(Query) && !Data.Host.Contains(Query)
-			&& !Data.Map.Contains(Query) && !Data.Mode.Contains(Query)
-			&& !(Data.bIsTdm && (FString(TEXT("Team Deathmatch")).Contains(Query) || FString(TEXT("TDM")).Contains(Query))))
+		if (!Query.IsEmpty())
 		{
-			continue;
+			const bool bMatchesMode = Data.bIsTdm ? bSearchTdm : Data.Mode.Contains(Query, ESearchCase::IgnoreCase);
+			if (!bMatchesMode && !Data.Title.Contains(Query, ESearchCase::IgnoreCase)
+				&& !Data.Host.Contains(Query, ESearchCase::IgnoreCase) && !Data.Map.Contains(Query, ESearchCase::IgnoreCase))
+			{
+				continue;
+			}
 		}
 
 		++AllCount;

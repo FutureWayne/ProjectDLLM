@@ -7,6 +7,7 @@
 #include "Blueprint/UserWidget.h"
 #include "Engine/GameInstance.h"
 #include "Engine/LocalPlayer.h"
+#include "Input/CommonUIActionRouterBase.h"
 #include "Misc/ConfigCacheIni.h"
 #include "NativeGameplayTags.h"
 #include "UObject/SoftObjectPath.h"
@@ -27,6 +28,8 @@ bool UCommonSessionMenuSubsystem::Begin(UUserWidget* Menu, const TCHAR* Progress
 	// Subscribe before any request: OSS failures can complete synchronously.
 	CreateHandle = Session->OnCreateSessionCompleteEvent.AddUObject(this, &ThisClass::Finish);
 	JoinHandle = Session->OnJoinSessionCompleteEvent.AddUObject(this, &ThisClass::Finish);
+	// CommonUI can activate the modal before it routes Back away from the source menu.
+	InputToken = UCommonUIExtensions::SuspendInputForPlayer(GetLocalPlayer(), TEXT("SessionRequest"));
 	Menu->SetIsEnabled(false);
 	FString ProgressClassPath;
 	GConfig->GetString(TEXT("/Script/CommonGame.CommonSessionMenuSubsystem"), ProgressClassConfigKey, ProgressClassPath, GGameIni);
@@ -38,12 +41,38 @@ bool UCommonSessionMenuSubsystem::Begin(UUserWidget* Menu, const TCHAR* Progress
 	{
 		ProgressWidget = UCommonUIExtensions::PushContentToLayer_ForPlayer(GetLocalPlayer(), FGameplayTag::RequestGameplayTag(TEXT("UI.Layer.Modal")), ProgressClass);
 	}
-	// A cancellable modal owns input while the source menu is disabled.
-	if (!CancellableProgressClass || !ProgressWidget.IsValid())
+	if (CancellableProgressClass && ProgressWidget.IsValid())
 	{
-		InputToken = UCommonUIExtensions::SuspendInputForPlayer(GetLocalPlayer(), TEXT("SessionRequest"));
+		if (UCommonUIActionRouterBase* Router = GetLocalPlayer()->GetSubsystem<UCommonUIActionRouterBase>())
+		{
+			RoutingHandle = Router->OnBoundActionsUpdated().AddUObject(this, &ThisClass::HandleProgressRoutingChanged);
+			HandleProgressRoutingChanged();
+		}
 	}
 	return true;
+}
+
+void UCommonSessionMenuSubsystem::HandleProgressRoutingChanged()
+{
+	const UCommonUIActionRouterBase* Router = GetLocalPlayer()->GetSubsystem<UCommonUIActionRouterBase>();
+	if (Router && ProgressWidget.IsValid() && Router->GetLeafmostActivatableWidget() == ProgressWidget.Get())
+	{
+		ReleaseInputGuard();
+	}
+}
+
+void UCommonSessionMenuSubsystem::ReleaseInputGuard()
+{
+	if (RoutingHandle.IsValid())
+	{
+		if (UCommonUIActionRouterBase* Router = GetLocalPlayer()->GetSubsystem<UCommonUIActionRouterBase>())
+		{
+			Router->OnBoundActionsUpdated().Remove(RoutingHandle);
+		}
+		RoutingHandle.Reset();
+	}
+	UCommonUIExtensions::ResumeInputForPlayer(GetLocalPlayer(), InputToken);
+	InputToken = NAME_None;
 }
 
 void UCommonSessionMenuSubsystem::Host(UUserWidget* Menu, UCommonSession_HostSessionRequest* Request, bool bQuickPlay)
@@ -78,8 +107,7 @@ void UCommonSessionMenuSubsystem::ReleaseProgress()
 	Sessions.Reset();
 	if (ProgressWidget.IsValid()) { UCommonUIExtensions::PopContentFromLayer(ProgressWidget.Get()); }
 	ProgressWidget.Reset();
-	if (!InputToken.IsNone()) { UCommonUIExtensions::ResumeInputForPlayer(GetLocalPlayer(), InputToken); }
-	InputToken = NAME_None;
+	ReleaseInputGuard();
 	if (SourceMenu.IsValid()) { SourceMenu->SetIsEnabled(bRestoreEnabled); }
 	SourceMenu.Reset();
 }

@@ -22,6 +22,8 @@ public:
 	virtual void Deinitialize() override;
 private:
 	bool Begin(UUserWidget* Menu, const TCHAR* ProgressClassConfigKey);
+	void HandleProgressRoutingChanged();
+	void ReleaseInputGuard();
 	void Finish(const FOnlineResultInformation& Result);
 	void ReleaseProgress();
 	UPROPERTY(Config)
@@ -30,6 +32,7 @@ private:
 	TWeakObjectPtr<UUserWidget> SourceMenu;
 	TWeakObjectPtr<UCommonActivatableWidget> ProgressWidget;
 	FName InputToken;
+	FDelegateHandle RoutingHandle;
 	bool bRestoreEnabled = true;
 	FDelegateHandle CreateHandle;
 	FDelegateHandle JoinHandle;

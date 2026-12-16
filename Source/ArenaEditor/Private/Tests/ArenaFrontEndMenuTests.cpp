@@ -1411,6 +1411,19 @@ bool FArenaSessionBrowserTest::RunTest(const FString& Parameters)
 	}
 	TestTrue(TEXT("Filters reflect their selected state"), Button(TEXT("PingFilter"))->GetSelected());
 	const TSharedRef<SEditableText> SlateSearch = StaticCastSharedRef<SEditableText>(Search->TakeWidget());
+	SlateSearch->SetText(FText::FromString(TEXT(" tDm ")));
+	TestTrue(TEXT("TDM includes legacy lobbies"), List->GetListItems() == TArray<UObject*>{Prime, Night});
+	SlateSearch->SetText(FText::FromString(TEXT("  TEAM deathMATCH ")));
+	TestTrue(TEXT("Full mode alias ignores case and whitespace"), List->GetListItems() == TArray<UObject*>{Prime, Night});
+	SlateSearch->SetText(FText::FromString(TEXT("a")));
+	TestTrue(TEXT("A matches Nova and FFA but not the legacy lobby"), List->GetListItems() == TArray<UObject*>{Prime, Zero});
+	for (const TCHAR* Fragment : {TEXT("ea"), TEXT("team"), TEXT("match"), TEXT("td")})
+	{
+		SlateSearch->SetText(FText::FromString(Fragment));
+		TestEqual(FString::Printf(TEXT("Mode fragment '%s' does not expand to TDM"), Fragment), List->GetNumItems(), 0);
+	}
+	SlateSearch->SetText(FText::FromString(TEXT("tOr pR")));
+	TestTrue(TEXT("Partial room title ignores case"), List->GetListItems() == TArray<UObject*>{Prime});
 	SlateSearch->SetText(FText::FromString(TEXT("  ffa ")));
 	TestEqual(TEXT("Search mode"), List->GetNumItems(), 1);
 	TestTrue(TEXT("Search selects the matching session"), List->GetSelectedItem() == Zero);
@@ -1453,6 +1466,11 @@ bool FArenaSessionBrowserTest::RunTest(const FString& Parameters)
 	ToggleFilter(TEXT("PublicFilter"), false, AllRooms);
 	ToggleFilter(TEXT("PingFilter"), true, {Prime, Night, Zero, Full, Friends, Unlisted});
 	ToggleFilter(TEXT("PingFilter"), false, AllRooms);
+	SlateSearch->SetText(FText::FromString(TEXT("ea")));
+	TestTrue(TEXT("EA matches BREAKERS but not the long TDM mode name"), List->GetListItems() == TArray<UObject*>{Full});
+	SlateSearch->SetText(FText::FromString(TEXT("tdm")));
+	TestTrue(TEXT("Both advertised mode names and legacy rooms match TDM"),
+		List->GetListItems() == TArray<UObject*>{Prime, Night, Full, Friends, Unlisted, Echo, Unknown, NoPing});
 	return !HasAnyErrors();
 }
 
