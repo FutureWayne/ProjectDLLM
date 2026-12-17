@@ -61,6 +61,7 @@
 #include "Slate/WidgetRenderer.h"
 #include "System/ArenaLobbySessionSubsystem.h"
 #include "Teams/ArenaTeamCreationComponent.h"
+#include "Tests/ArenaLobbyTestPlayerState.h"
 #include "Tests/AutomationEditorCommon.h"
 #include "UI/ArenaBoundActionButton.h"
 #include "UI/ArenaConfirmationScreen.h"
@@ -324,6 +325,68 @@ namespace ArenaLobbyTests
 
 		return nullptr;
 	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaLobbyDelayedSlotConflictTest, "Arena.UI.Lobby.DelayedSlotConflict",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FArenaLobbyDelayedSlotConflictTest::RunTest(const FString& Parameters)
+{
+	ArenaLobbyTests::FLobbyTestContext Context;
+	int32 FirstConflicts = 0;
+	int32 LatestConflicts = 0;
+	ON_SCOPE_EXIT
+	{
+		Context.Shutdown();
+	};
+
+	if (!TestTrue(TEXT("Lobby context initialized"), Context.Initialize()))
+	{
+		return false;
+	}
+
+	AArenaLobbyGameState* Lobby = Context.World->GetGameState<AArenaLobbyGameState>();
+	AArenaLobbyTestPlayerState* Player = Context.World->SpawnActor<AArenaLobbyTestPlayerState>();
+	if (!TestNotNull(TEXT("Lobby game state"), Lobby) || !TestNotNull(TEXT("Local requester"), Player))
+	{
+		return false;
+	}
+
+	Context.PlayerController->PlayerState = Player;
+	Player->SetOwner(Context.PlayerController);
+	if (!TestTrue(TEXT("Requester starts seated"), Lobby->TrySeatPlayer(Player, 1, 0) == EArenaLobbySeatResult::Seated)
+		|| !TestNotNull(TEXT("First rival seated"), ArenaLobbyTests::SpawnLobbyPlayer(Context.World, Lobby, TEXT("RivalA"), 2, 0, 2))
+		|| !TestNotNull(TEXT("Second rival seated"), ArenaLobbyTests::SpawnLobbyPlayer(Context.World, Lobby, TEXT("RivalB"), 2, 0, 3)))
+	{
+		return false;
+	}
+
+	// Both seats were claimed before the server processed the clicks. The player
+	// selects the second seat before the first reliable reply reaches the client.
+	Player->RequestLobbySlot(2, 0, FSimpleDelegate::CreateLambda([&FirstConflicts]()
+	{
+		++FirstConflicts;
+	}));
+	Player->RequestLobbySlot(2, 1, FSimpleDelegate::CreateLambda([&LatestConflicts]()
+	{
+		++LatestConflicts;
+	}));
+	if (!TestEqual(TEXT("Server sent one conflict for each request"), Player->ConflictReplies.Num(), 2))
+	{
+		return false;
+	}
+
+	Player->DeliverConflictReply(0);
+	TestEqual(TEXT("The old reply cannot show the superseded conflict"), FirstConflicts, 0);
+	TestEqual(TEXT("The old reply cannot trigger the latest callback"), LatestConflicts, 0);
+
+	Player->DeliverConflictReply(1);
+	TestEqual(TEXT("The latest callback survived the old reply"), LatestConflicts, 1);
+	Player->DeliverConflictReply(1);
+	TestEqual(TEXT("A duplicate reply cannot repeat the feedback"), LatestConflicts, 1);
+	TestEqual(TEXT("The superseded callback never fired"), FirstConflicts, 0);
+	TestTrue(TEXT("Both rejected moves preserve the original seat"), Lobby->GetSlotOccupant(1, 0) == Player);
+	return true;
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaLobbyAuthoritativeStateAndHandoffTest, "Arena.UI.Lobby.AuthoritativeStateAndHandoff",
