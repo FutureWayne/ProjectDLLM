@@ -1,11 +1,13 @@
 // Copyright Ludens Studio. All Rights Reserved.
 
 #include "Settings/ArenaSettingsLocal.h"
+#include "AudioMixerBlueprintLibrary.h"
 #include "Engine/Engine.h"
+#include "Engine/LocalPlayer.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Engine/World.h"
 #include "Misc/App.h"
-#include "CommonInputSubsystem.h"
+#include "CommonInputBaseTypes.h"
 #include "GenericPlatform/GenericPlatformFramePacer.h"
 #include "ICommonUIModule.h"
 #include "CommonUISettings.h"
@@ -14,6 +16,7 @@
 #include "Performance/ArenaPerformanceSettings.h"
 #include "DeviceProfiles/DeviceProfileManager.h"
 #include "DeviceProfiles/DeviceProfile.h"
+#include "HAL/IConsoleManager.h"
 #include "HAL/PlatformFramePacer.h"
 #include "SoundControlBus.h"
 #include "AudioModulationStatics.h"
@@ -345,7 +348,14 @@ void UArenaSettingsLocal::SetToDefaults()
 {
 	Super::SetToDefaults();
 
+	DisplayGamma = DefaultDisplayGamma;
+	OverallVolume = DefaultVolume;
+	MusicVolume = DefaultVolume;
+	SoundFXVolume = DefaultVolume;
+	UIVolume = DefaultVolume;
+	VoiceChatVolume = DefaultVolume;
 	bUseHeadphoneMode = false;
+	bDesiredHeadphoneMode = false;
 	bUseHDRAudioMode = false;
 	bSoundControlBusMixLoaded = false;
 
@@ -353,9 +363,9 @@ void UArenaSettingsLocal::SetToDefaults()
 	UserChosenDeviceProfileSuffix = PlatformSettings->DefaultDeviceProfileSuffix;
 	DesiredUserChosenDeviceProfileSuffix = UserChosenDeviceProfileSuffix;
 
-	FrameRateLimit_InMenu = 144.0f;
-	FrameRateLimit_WhenBackgrounded = 30.0f;
-	FrameRateLimit_OnBattery = 60.0f;
+	FrameRateLimit_InMenu = DefaultFrameRateInMenu;
+	FrameRateLimit_WhenBackgrounded = DefaultFrameRateWhenBackgrounded;
+	FrameRateLimit_OnBattery = DefaultFrameRateOnBattery;
 
 	MobileFrameRateLimit = GetDefaultMobileFrameRate();
 	DesiredMobileFrameRateLimit = MobileFrameRateLimit;
@@ -836,21 +846,16 @@ void UArenaSettingsLocal::SetDesiredDeviceProfileQualitySuffix(const FString& In
 
 void UArenaSettingsLocal::SetHeadphoneModeEnabled(bool bEnabled)
 {
-	if (CanModifyHeadphoneModeEnabled())
+	if (!CanModifyHeadphoneModeEnabled())
 	{
-		static IConsoleVariable* BinauralSpatializationDisabledCVar = IConsoleManager::Get().FindConsoleVariable(TEXT("au.DisableBinauralSpatialization"));
-		if (BinauralSpatializationDisabledCVar)
-		{
-			BinauralSpatializationDisabledCVar->Set(!bEnabled, ECVF_SetByGameSetting);
-
-			// Only save settings if the setting actually changed
-			if (bUseHeadphoneMode != bEnabled)
-			{
-				bUseHeadphoneMode = bEnabled;
-				SaveSettings();
-			}
-		}
+		return;
 	}
+
+	// The attenuation assets use default panning. Opt spatialized sources into the headphone renderer too.
+	IConsoleManager& Console = IConsoleManager::Get();
+	Console.FindConsoleVariable(TEXT("au.DisableBinauralSpatialization"))->Set(!bEnabled, ECVF_SetByGameSetting);
+	Console.FindConsoleVariable(TEXT("au.EnableBinauralAudioForAllSpatialSounds"))->Set(bEnabled, ECVF_SetByGameSetting);
+	bUseHeadphoneMode = bEnabled;
 }
 
 bool UArenaSettingsLocal::IsHeadphoneModeEnabled() const
@@ -860,12 +865,20 @@ bool UArenaSettingsLocal::IsHeadphoneModeEnabled() const
 
 bool UArenaSettingsLocal::CanModifyHeadphoneModeEnabled() const
 {
-	static IConsoleVariable* BinauralSpatializationDisabledCVar = IConsoleManager::Get().FindConsoleVariable(TEXT("au.DisableBinauralSpatialization"));
-	const bool bHRTFOptionAvailable = BinauralSpatializationDisabledCVar && ((BinauralSpatializationDisabledCVar->GetFlags() & EConsoleVariableFlags::ECVF_SetByMask) <= EConsoleVariableFlags::ECVF_SetByGameSetting);
+	if (ArenaSettingsHelpers::HasPlatformTrait(TAG_Platform_Trait_BinauralSettingControlledByOS))
+	{
+		return false;
+	}
 
-	const bool bBinauralSettingControlledByOS = ArenaSettingsHelpers::HasPlatformTrait(TAG_Platform_Trait_BinauralSettingControlledByOS);
-
-	return bHRTFOptionAvailable && !bBinauralSettingControlledByOS;
+	for (const TCHAR* Name : { TEXT("au.DisableBinauralSpatialization"), TEXT("au.EnableBinauralAudioForAllSpatialSounds") })
+	{
+		const IConsoleVariable* Variable = IConsoleManager::Get().FindConsoleVariable(Name);
+		if (!Variable || (Variable->GetFlags() & ECVF_SetByMask) > ECVF_SetByGameSetting)
+		{
+			return false;
+		}
+	}
+	return true;
 }
 
 bool UArenaSettingsLocal::IsHDRAudioModeEnabled() const
@@ -927,6 +940,21 @@ void UArenaSettingsLocal::RunAutoBenchmark(bool bSaveImmediately)
 void UArenaSettingsLocal::ApplyScalabilitySettings()
 {
 	Scalability::SetQualityLevels(ScalabilityQuality);
+
+	// UE leaves r.ScreenPercentage untouched for Auto. Release only our own scalability override.
+	if (ScalabilityQuality.ResolutionQuality == 0.0f)
+	{
+		static IConsoleVariable* ScreenPercentage = IConsoleManager::Get().FindConsoleVariable(TEXT("r.ScreenPercentage"));
+		if (ScreenPercentage && (ScreenPercentage->GetFlags() & ECVF_SetByMask) == ECVF_SetByScalability)
+		{
+			ScreenPercentage->Unset(ECVF_SetByScalability);
+			// Builds without console variable history cannot restore the earlier value via Unset.
+			if ((ScreenPercentage->GetFlags() & ECVF_SetByMask) == ECVF_SetByScalability)
+			{
+				ScreenPercentage->Set(0.0f, ECVF_SetByScalability);
+			}
+		}
+	}
 }
 
 float UArenaSettingsLocal::GetOverallVolume() const
@@ -936,27 +964,8 @@ float UArenaSettingsLocal::GetOverallVolume() const
 
 void UArenaSettingsLocal::SetOverallVolume(float InVolume)
 {
-	// Cache the incoming volume value
-	OverallVolume = InVolume;
-
-	// Check to see if references to the control buses and control bus mixes have been loaded yet
-	// Will likely need to be loaded if this function is the first time a setter has been called from the UI
-	if (!bSoundControlBusMixLoaded)
-	{
-		LoadUserControlBusMix();
-	}
-
-	// Ensure it's been loaded before continuing
-	ensureMsgf(bSoundControlBusMixLoaded, TEXT("UserControlBusMix Settings Failed to Load."));
-
-	// Locate the locally cached bus and set the volume on it
-	if (TObjectPtr<USoundControlBus>* ControlBusDblPtr = ControlBusMap.Find(TEXT("Overall")))
-	{
-		if (USoundControlBus* ControlBusPtr = *ControlBusDblPtr)
-		{
-			SetVolumeForControlBus(ControlBusPtr, OverallVolume);
-		}
-	}
+	OverallVolume = FMath::Clamp(InVolume, 0.0f, 1.0f);
+	SetVolumeForControlBus(TEXT("Overall"), OverallVolume);
 }
 
 float UArenaSettingsLocal::GetMusicVolume() const
@@ -966,27 +975,8 @@ float UArenaSettingsLocal::GetMusicVolume() const
 
 void UArenaSettingsLocal::SetMusicVolume(float InVolume)
 {
-	// Cache the incoming volume value
-	MusicVolume = InVolume;
-
-	// Check to see if references to the control buses and control bus mixes have been loaded yet
-	// Will likely need to be loaded if this function is the first time a setter has been called from the UI
-	if (!bSoundControlBusMixLoaded)
-	{
-		LoadUserControlBusMix();
-	}
-
-	// Ensure it's been loaded before continuing
-	ensureMsgf(bSoundControlBusMixLoaded, TEXT("UserControlBusMix Settings Failed to Load."));
-
-	// Locate the locally cached bus and set the volume on it
-	if (TObjectPtr<USoundControlBus>* ControlBusDblPtr = ControlBusMap.Find(TEXT("Music")))
-	{
-		if (USoundControlBus* ControlBusPtr = *ControlBusDblPtr)
-		{
-			SetVolumeForControlBus(ControlBusPtr, MusicVolume);
-		}
-	}
+	MusicVolume = FMath::Clamp(InVolume, 0.0f, 1.0f);
+	SetVolumeForControlBus(TEXT("Music"), MusicVolume);
 }
 
 float UArenaSettingsLocal::GetSoundFXVolume() const
@@ -996,27 +986,8 @@ float UArenaSettingsLocal::GetSoundFXVolume() const
 
 void UArenaSettingsLocal::SetSoundFXVolume(float InVolume)
 {
-	// Cache the incoming volume value
-	SoundFXVolume = InVolume;
-
-	// Check to see if references to the control buses and control bus mixes have been loaded yet
-	// Will likely need to be loaded if this function is the first time a setter has been called from the UI
-	if (!bSoundControlBusMixLoaded)
-	{
-		LoadUserControlBusMix();
-	}
-
-	// Ensure it's been loaded before continuing
-	ensureMsgf(bSoundControlBusMixLoaded, TEXT("UserControlBusMix Settings Failed to Load."));
-
-	// Locate the locally cached bus and set the volume on it
-	if (TObjectPtr<USoundControlBus>* ControlBusDblPtr = ControlBusMap.Find(TEXT("SoundFX")))
-	{
-		if (USoundControlBus* ControlBusPtr = *ControlBusDblPtr)
-		{
-			SetVolumeForControlBus(ControlBusPtr, SoundFXVolume);
-		}
-	}
+	SoundFXVolume = FMath::Clamp(InVolume, 0.0f, 1.0f);
+	SetVolumeForControlBus(TEXT("SoundFX"), SoundFXVolume);
 }
 
 float UArenaSettingsLocal::GetUIVolume() const
@@ -1026,27 +997,8 @@ float UArenaSettingsLocal::GetUIVolume() const
 
 void UArenaSettingsLocal::SetUIVolume(float InVolume)
 {
-	// Cache the incoming volume value
-	UIVolume = InVolume;
-
-	// Check to see if references to the control buses and control bus mixes have been loaded yet
-	// Will likely need to be loaded if this function is the first time a setter has been called from the UI
-	if (!bSoundControlBusMixLoaded)
-	{
-		LoadUserControlBusMix();
-	}
-
-	// Ensure it's been loaded before continuing
-	ensureMsgf(bSoundControlBusMixLoaded, TEXT("UserControlBusMix Settings Failed to Load."));
-
-	// Locate the locally cached bus and set the volume on it
-	if (TObjectPtr<USoundControlBus>* ControlBusDblPtr = ControlBusMap.Find(TEXT("UI")))
-	{
-		if (USoundControlBus* ControlBusPtr = *ControlBusDblPtr)
-		{
-			SetVolumeForControlBus(ControlBusPtr, UIVolume);
-		}
-	}
+	UIVolume = FMath::Clamp(InVolume, 0.0f, 1.0f);
+	SetVolumeForControlBus(TEXT("UI"), UIVolume);
 }
 
 float UArenaSettingsLocal::GetVoiceChatVolume() const
@@ -1056,70 +1008,78 @@ float UArenaSettingsLocal::GetVoiceChatVolume() const
 
 void UArenaSettingsLocal::SetVoiceChatVolume(float InVolume)
 {
-	// Cache the incoming volume value
-	VoiceChatVolume = InVolume;
-
-	// Check to see if references to the control buses and control bus mixes have been loaded yet
-	// Will likely need to be loaded if this function is the first time a setter has been called from the UI
-	if (!bSoundControlBusMixLoaded)
-	{
-		LoadUserControlBusMix();
-	}
-
-	// Ensure it's been loaded before continuing
-	ensureMsgf(bSoundControlBusMixLoaded, TEXT("UserControlBusMix Settings Failed to Load."));
-
-	// Locate the locally cached bus and set the volume on it
-	if (TObjectPtr<USoundControlBus>* ControlBusDblPtr = ControlBusMap.Find(TEXT("VoiceChat")))
-	{
-		if (USoundControlBus* ControlBusPtr = *ControlBusDblPtr)
-		{
-			SetVolumeForControlBus(ControlBusPtr, VoiceChatVolume);
-		}
-	}
+	VoiceChatVolume = FMath::Clamp(InVolume, 0.0f, 1.0f);
+	SetVolumeForControlBus(TEXT("VoiceChat"), VoiceChatVolume);
 }
 
-void UArenaSettingsLocal::SetVolumeForControlBus(USoundControlBus* InSoundControlBus, float InVolume)
+void UArenaSettingsLocal::SetVolumeForControlBus(FName Channel, float Volume)
 {
-	// Check to see if references to the control buses and control bus mixes have been loaded yet
-	// Will likely need to be loaded if this function is the first time a setter has been called
+	// Keep saved values available while the audio world is starting up or being torn down.
+	const UWorld* World = GEngine ? GEngine->GetCurrentPlayWorld() : nullptr;
+	if (!World || !World->AllowAudioPlayback())
+	{
+		return;
+	}
+
 	if (!bSoundControlBusMixLoaded)
 	{
 		LoadUserControlBusMix();
 	}
 
-	// Ensure it's been loaded before continuing
-	ensureMsgf(bSoundControlBusMixLoaded, TEXT("UserControlBusMix Settings Failed to Load."));
-
-	// Assuming everything has been loaded correctly, we retrieve the world and use AudioModulationStatics to update the Control Bus Volume values and
-	// apply the settings to the cached User Control Bus Mix
-	if (GEngine && InSoundControlBus && bSoundControlBusMixLoaded)
+	USoundControlBus* Bus = ControlBusMap.FindRef(Channel);
+	if (Bus && ControlBusMix)
 	{
-			if (const UWorld* AudioWorld = GEngine->GetCurrentPlayWorld())
-			{
-				ensureMsgf(ControlBusMix, TEXT("Control Bus Mix failed to load."));
-
-				// Create and set the Control Bus Mix Stage Parameters
-				FSoundControlBusMixStage UpdatedControlBusMixStage;
-				UpdatedControlBusMixStage.Bus = InSoundControlBus;
-				UpdatedControlBusMixStage.Value.TargetValue = InVolume;
-				UpdatedControlBusMixStage.Value.AttackTime = 0.01f;
-				UpdatedControlBusMixStage.Value.ReleaseTime = 0.01f;
-
-				// Add the Control Bus Mix Stage to an Array as the UpdateMix function requires
-				TArray<FSoundControlBusMixStage> UpdatedMixStageArray;
-				UpdatedMixStageArray.Add(UpdatedControlBusMixStage);
-
-				// Modify the matching bus Mix Stage parameters on the User Control Bus Mix
-				UAudioModulationStatics::UpdateMix(AudioWorld, ControlBusMix, UpdatedMixStageArray);
-			}
+		FSoundControlBusMixStage Stage;
+		Stage.Bus = Bus;
+		Stage.Value.TargetValue = Volume;
+		Stage.Value.AttackTime = 0.01f;
+		Stage.Value.ReleaseTime = 0.01f;
+		UAudioModulationStatics::UpdateMix(World, ControlBusMix, {Stage});
 	}
 }
 
 void UArenaSettingsLocal::SetAudioOutputDeviceId(const FString& InAudioOutputDeviceId)
 {
-	AudioOutputDeviceId = InAudioOutputDeviceId;
-	OnAudioOutputDeviceChanged.Broadcast(InAudioOutputDeviceId);
+	if (!bChangingAudioOutput)
+	{
+		AudioOutputDeviceId = InAudioOutputDeviceId;
+	}
+}
+
+void UArenaSettingsLocal::ApplyAudioOutputDevice(const ULocalPlayer* Player)
+{
+	if (!Player || !Player->IsPrimaryPlayer() || !GEngine || !GEngine->UseSound()
+		|| bChangingAudioOutput || ActiveAudioOutputDeviceId == AudioOutputDeviceId)
+	{
+		return;
+	}
+
+	// An empty device ID asks the mixer to follow the system default.
+	bChangingAudioOutput = true;
+	bAudioOutputChangeFailed = false;
+	OnAudioOutputDeviceChanged.Broadcast(AudioOutputDeviceId);
+
+	FOnCompletedDeviceSwap Callback;
+	Callback.BindDynamic(this, &ThisClass::HandleAudioDeviceSwap);
+	UAudioMixerBlueprintLibrary::SwapAudioOutputDevice(Player, AudioOutputDeviceId, Callback);
+}
+
+void UArenaSettingsLocal::HandleAudioDeviceSwap(const FSwapAudioOutputResult& Result)
+{
+	bChangingAudioOutput = false;
+	bAudioOutputChangeFailed = Result.Result != ESwapAudioOutputDeviceResultState::Success;
+	if (bAudioOutputChangeFailed)
+	{
+		// The device may have disappeared since enumeration. Do not persist other pending edits.
+		AudioOutputDeviceId = ActiveAudioOutputDeviceId;
+		const FProperty* Property = StaticClass()->FindPropertyByName(GET_MEMBER_NAME_CHECKED(UArenaSettingsLocal, AudioOutputDeviceId));
+		UpdateSinglePropertyInConfigFile(Property, GGameUserSettingsIni);
+	}
+	else
+	{
+		ActiveAudioOutputDeviceId = Result.RequestedDeviceId;
+	}
+	OnAudioOutputDeviceChanged.Broadcast(AudioOutputDeviceId);
 }
 
 void UArenaSettingsLocal::ApplySafeZoneScale()
@@ -1131,60 +1091,11 @@ void UArenaSettingsLocal::ApplyNonResolutionSettings()
 {
 	Super::ApplyNonResolutionSettings();
 
-	// Check if Control Bus Mix references have been loaded,
-	// Might be false if applying non resolution settings without touching any of the setters from UI
-	if (!bSoundControlBusMixLoaded)
-	{
-		LoadUserControlBusMix();
-	}
-
-	// In this section, update each Control Bus to the currently cached UI settings
-	{
-		if (TObjectPtr<USoundControlBus>* ControlBusDblPtr = ControlBusMap.Find(TEXT("Overall")))
-		{
-			if (USoundControlBus* ControlBusPtr = *ControlBusDblPtr)
-			{
-				SetVolumeForControlBus(ControlBusPtr, OverallVolume);
-			}
-		}
-
-		if (TObjectPtr<USoundControlBus>* ControlBusDblPtr = ControlBusMap.Find(TEXT("Music")))
-		{
-			if (USoundControlBus* ControlBusPtr = *ControlBusDblPtr)
-			{
-				SetVolumeForControlBus(ControlBusPtr, MusicVolume);
-			}
-		}
-
-		if (TObjectPtr<USoundControlBus>* ControlBusDblPtr = ControlBusMap.Find(TEXT("SoundFX")))
-		{
-			if (USoundControlBus* ControlBusPtr = *ControlBusDblPtr)
-			{
-				SetVolumeForControlBus(ControlBusPtr, SoundFXVolume);
-			}
-		}
-
-		if (TObjectPtr<USoundControlBus>* ControlBusDblPtr = ControlBusMap.Find(TEXT("UI")))
-		{
-			if (USoundControlBus* ControlBusPtr = *ControlBusDblPtr)
-			{
-				SetVolumeForControlBus(ControlBusPtr, UIVolume);
-			}
-		}
-
-		if (TObjectPtr<USoundControlBus>* ControlBusDblPtr = ControlBusMap.Find(TEXT("VoiceChat")))
-		{
-			if (USoundControlBus* ControlBusPtr = *ControlBusDblPtr)
-			{
-				SetVolumeForControlBus(ControlBusPtr, VoiceChatVolume);
-			}
-		}
-	}
-
-	if (UCommonInputSubsystem* InputSubsystem = UCommonInputSubsystem::Get(GetTypedOuter<ULocalPlayer>()))
-	{
-		InputSubsystem->SetGamepadInputType(ControllerPlatform);
-	}
+	SetVolumeForControlBus(TEXT("Overall"), OverallVolume);
+	SetVolumeForControlBus(TEXT("Music"), MusicVolume);
+	SetVolumeForControlBus(TEXT("SoundFX"), SoundFXVolume);
+	SetVolumeForControlBus(TEXT("UI"), UIVolume);
+	SetVolumeForControlBus(TEXT("VoiceChat"), VoiceChatVolume);
 
 	if (bUseHeadphoneMode != bDesiredHeadphoneMode)
 	{
@@ -1246,135 +1157,29 @@ void UArenaSettingsLocal::SetOverallScalabilityLevel(int32 Value)
 
 void UArenaSettingsLocal::SetControllerPlatform(const FName InControllerPlatform)
 {
-	if (ControllerPlatform != InControllerPlatform)
-	{
-		ControllerPlatform = InControllerPlatform;
-
-		// Apply the change to the common input subsystem so that we refresh any input icons we're using.
-		if (UCommonInputSubsystem* InputSubsystem = UCommonInputSubsystem::Get(GetTypedOuter<ULocalPlayer>()))
-		{
-			InputSubsystem->SetGamepadInputType(ControllerPlatform);
-		}
-	}
+	ControllerPlatform = InControllerPlatform;
 }
 
 FName UArenaSettingsLocal::GetControllerPlatform() const
 {
+	if (ControllerPlatform.IsNone())
+	{
+		return UPlatformSettingsManager::Get().GetSettingsForPlatform<UCommonInputPlatformSettings>()->GetDefaultGamepadName();
+	}
 	return ControllerPlatform;
 }
 
 void UArenaSettingsLocal::LoadUserControlBusMix()
 {
-	if (GEngine)
-	{
-		if (const UWorld* World = GEngine->GetCurrentPlayWorld())
-		{
-			if (const UArenaAudioSettings* ArenaAudioSettings = GetDefault<UArenaAudioSettings>())
-			{
-				USoundControlBus* OverallControlBus = nullptr;
-				USoundControlBus* MusicControlBus = nullptr;
-				USoundControlBus* SoundFXControlBus = nullptr;
-				USoundControlBus* UIControlBus = nullptr;
-				USoundControlBus* VoiceChatControlBus = nullptr;
-	
-				ControlBusMap.Empty();
-	
-				if (UObject* ObjPath = ArenaAudioSettings->OverallVolumeControlBus.TryLoad())
-				{
-					if (USoundControlBus* SoundControlBus = Cast<USoundControlBus>(ObjPath))
-					{
-						OverallControlBus = SoundControlBus;
-						ControlBusMap.Add(TEXT("Overall"), OverallControlBus);
-					}
-					else
-					{
-						ensureMsgf(SoundControlBus, TEXT("Overall Control Bus reference missing from Arena Audio Settings."));
-					}
-				}
-	
-				if (UObject* ObjPath = ArenaAudioSettings->MusicVolumeControlBus.TryLoad())
-				{
-					if (USoundControlBus* SoundControlBus = Cast<USoundControlBus>(ObjPath))
-					{
-						MusicControlBus = SoundControlBus;
-						ControlBusMap.Add(TEXT("Music"), MusicControlBus);
-					}
-					else
-					{
-						ensureMsgf(SoundControlBus, TEXT("Music Control Bus reference missing from Arena Audio Settings."));
-					}
-				}
-	
-				if (UObject* ObjPath = ArenaAudioSettings->SoundFXVolumeControlBus.TryLoad())
-				{
-					if (USoundControlBus* SoundControlBus = Cast<USoundControlBus>(ObjPath))
-					{
-						SoundFXControlBus = SoundControlBus;
-						ControlBusMap.Add(TEXT("SoundFX"), SoundFXControlBus);
-					}
-					else
-					{
-						ensureMsgf(SoundControlBus, TEXT("SoundFX Control Bus reference missing from Arena Audio Settings."));
-					}
-				}
-	
-				if (UObject* ObjPath = ArenaAudioSettings->UIVolumeControlBus.TryLoad())
-				{
-					if (USoundControlBus* SoundControlBus = Cast<USoundControlBus>(ObjPath))
-					{
-						UIControlBus = SoundControlBus;
-						ControlBusMap.Add(TEXT("UI"), UIControlBus);
-					}
-					else
-					{
-						ensureMsgf(SoundControlBus, TEXT("UI Control Bus reference missing from Arena Audio Settings."));
-					}
-				}
-	
-				if (UObject* ObjPath = ArenaAudioSettings->VoiceChatVolumeControlBus.TryLoad())
-				{
-					if (USoundControlBus* SoundControlBus = Cast<USoundControlBus>(ObjPath))
-					{
-						VoiceChatControlBus = SoundControlBus;
-						ControlBusMap.Add(TEXT("VoiceChat"), VoiceChatControlBus);
-					}
-					else
-					{
-						ensureMsgf(SoundControlBus, TEXT("VoiceChat Control Bus reference missing from Arena Audio Settings."));
-					}
-				}
-	
-				if (UObject* ObjPath = ArenaAudioSettings->UserSettingsControlBusMix.TryLoad())
-				{
-					if (USoundControlBusMix* SoundControlBusMix = Cast<USoundControlBusMix>(ObjPath))
-					{
-						ControlBusMix = SoundControlBusMix;
-	
-						const FSoundControlBusMixStage OverallControlBusMixStage = UAudioModulationStatics::CreateBusMixStage(World, OverallControlBus, OverallVolume);
-						const FSoundControlBusMixStage MusicControlBusMixStage = UAudioModulationStatics::CreateBusMixStage(World, MusicControlBus, MusicVolume);
-						const FSoundControlBusMixStage SoundFXControlBusMixStage = UAudioModulationStatics::CreateBusMixStage(World, SoundFXControlBus, SoundFXVolume);
-						const FSoundControlBusMixStage UIControlBusMixStage = UAudioModulationStatics::CreateBusMixStage(World, UIControlBus, UIVolume);
-						const FSoundControlBusMixStage VoiceChatControlBusMixStage = UAudioModulationStatics::CreateBusMixStage(World, VoiceChatControlBus, VoiceChatVolume);
-	
-						TArray<FSoundControlBusMixStage> ControlBusMixStageArray;
-						ControlBusMixStageArray.Add(OverallControlBusMixStage);
-						ControlBusMixStageArray.Add(MusicControlBusMixStage);
-						ControlBusMixStageArray.Add(SoundFXControlBusMixStage);
-						ControlBusMixStageArray.Add(UIControlBusMixStage);
-						ControlBusMixStageArray.Add(VoiceChatControlBusMixStage);
-	
-						UAudioModulationStatics::UpdateMix(World, ControlBusMix, ControlBusMixStageArray);
-	
-						bSoundControlBusMixLoaded = true;
-					}
-					else
-					{
-						ensureMsgf(SoundControlBusMix, TEXT("User Settings Control Bus Mix reference missing from Arena Audio Settings."));
-					}
-				}
-			}
-		}
-	}
+	const UArenaAudioSettings* Audio = GetDefault<UArenaAudioSettings>();
+	ControlBusMix = Cast<USoundControlBusMix>(Audio->UserSettingsControlBusMix.TryLoad());
+	ControlBusMap.Reset();
+	ControlBusMap.Add(TEXT("Overall"), Cast<USoundControlBus>(Audio->OverallVolumeControlBus.TryLoad()));
+	ControlBusMap.Add(TEXT("Music"), Cast<USoundControlBus>(Audio->MusicVolumeControlBus.TryLoad()));
+	ControlBusMap.Add(TEXT("SoundFX"), Cast<USoundControlBus>(Audio->SoundFXVolumeControlBus.TryLoad()));
+	ControlBusMap.Add(TEXT("UI"), Cast<USoundControlBus>(Audio->UIVolumeControlBus.TryLoad()));
+	ControlBusMap.Add(TEXT("VoiceChat"), Cast<USoundControlBus>(Audio->VoiceChatVolumeControlBus.TryLoad()));
+	bSoundControlBusMixLoaded = ControlBusMix != nullptr;
 }
 
 void UArenaSettingsLocal::OnAppActivationStateChanged(bool bIsActive)

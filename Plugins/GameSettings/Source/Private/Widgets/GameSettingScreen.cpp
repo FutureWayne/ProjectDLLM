@@ -14,6 +14,7 @@ class UWidget;
 void UGameSettingScreen::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
+	ChangeTracker.OnDirtyStateChanged.BindUObject(this, &ThisClass::OnSettingsDirtyStateChanged);
 }
 
 void UGameSettingScreen::NativeOnActivated()
@@ -35,7 +36,6 @@ UGameSettingRegistry* UGameSettingScreen::GetOrCreateRegistry()
 	if (Registry == nullptr)
 	{
 		UGameSettingRegistry* NewRegistry = this->CreateRegistry();
-		NewRegistry->OnSettingChangedEvent.AddUObject(this, &ThisClass::HandleSettingChanged);
 
 		Settings_Panel->SetRegistry(NewRegistry);
 
@@ -128,9 +128,5 @@ void UGameSettingScreen::NavigateToSettings(const TArray<FName>& SettingDevNames
 	Settings_Panel->SetFilterState(FilterState);
 }
 
-void UGameSettingScreen::HandleSettingChanged(UGameSetting* Setting, EGameSettingChangeReason Reason)
-{
-	OnSettingsDirtyStateChanged(true);
-}
 
 #undef LOCTEXT_NAMESPACE

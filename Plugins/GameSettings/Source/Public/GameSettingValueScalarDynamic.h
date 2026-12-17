@@ -40,6 +40,7 @@ public:
 	/** UGameSettingValue */
 	virtual void Startup() override;
 	virtual void StoreInitial() override;
+	virtual bool HasChangedFromInitial() const override;
 	virtual void ResetToDefault() override;
 	virtual void RestoreToInitial() override;
 
@@ -50,6 +51,7 @@ public:
 	virtual TRange<double> GetSourceRange() const override;
 	virtual double GetSourceStep() const override;
 	virtual FText GetFormattedText() const override;
+	FText GetFormattedDefaultValue() const;
 
 	/** UGameSettingValueDiscreteDynamic */
 	void SetDynamicGetter(const TSharedRef<FGameSettingDataSource>& InGetter);

@@ -16,6 +16,7 @@ class UObject;
 class USoundControlBus;
 class USoundControlBusMix;
 struct FFrame;
+struct FSwapAudioOutputResult;
 
 USTRUCT()
 struct FArenaScalabilitySnapshot
@@ -40,6 +41,14 @@ class UArenaSettingsLocal : public UGameUserSettings
 public:
 
 	UArenaSettingsLocal();
+
+	// Config class defaults can contain overrides from GameUserSettings.ini.
+	static constexpr float DefaultVolume = 1.0f;
+	static constexpr float DefaultDisplayGamma = 2.2f;
+	static constexpr float DefaultFrameRateOnBattery = 60.0f;
+	static constexpr float DefaultFrameRateInMenu = 144.0f;
+	static constexpr float DefaultFrameRateWhenBackgrounded = 30.0f;
+	static constexpr float DefaultFrameRateAlways = 0.0f;
 
 	static UArenaSettingsLocal* Get();
 
@@ -97,6 +106,7 @@ private:
 public:
 	UFUNCTION()
 	float GetDisplayGamma() const;
+
 	UFUNCTION()
 	void SetDisplayGamma(float InGamma);
 
@@ -104,7 +114,7 @@ private:
 	void ApplyDisplayGamma();
 	
 	UPROPERTY(Config)
-	float DisplayGamma = 2.2;
+	float DisplayGamma = DefaultDisplayGamma;
 
 	//////////////////////////////////////////////////////////////////
 	// Display
@@ -311,15 +321,24 @@ public:
 	UFUNCTION()
 	FString GetAudioOutputDeviceId() const { return AudioOutputDeviceId; }
 
-	/** Sets the user's audio device by id */
+	/** Stage the selection. The mixer changes only on Apply or initial load. */
 	UFUNCTION()
 	void SetAudioOutputDeviceId(const FString& InAudioOutputDeviceId);
 
+	void ApplyAudioOutputDevice(const ULocalPlayer* Player);
+	bool IsChangingAudioOutput() const { return bChangingAudioOutput; }
+	bool DidAudioOutputChangeFail() const { return bAudioOutputChangeFailed; }
+
 private:
+	UFUNCTION()
+	void HandleAudioDeviceSwap(const FSwapAudioOutputResult& Result);
+
 	UPROPERTY(Config)
 	FString AudioOutputDeviceId;
-	
-	void SetVolumeForSoundClass(FName ChannelName, float InVolume);
+
+	FString ActiveAudioOutputDeviceId;
+	bool bChangingAudioOutput = false;
+	bool bAudioOutputChangeFailed = false;
 	
 
 	//////////////////////////////////////////////////////////////////
@@ -334,7 +353,7 @@ public:
 
 	void ApplySafeZoneScale();
 private:
-	void SetVolumeForControlBus(USoundControlBus* InSoundControlBus, float InVolume);
+	void SetVolumeForControlBus(FName Channel, float Volume);
 
 	//////////////////////////////////////////////////////////////////
 	// Keybindings
@@ -351,24 +370,24 @@ private:
 	void LoadUserControlBusMix();
 
 	UPROPERTY(Config)
-	float OverallVolume = 1.0f;
+	float OverallVolume = DefaultVolume;
 	UPROPERTY(Config)
-	float MusicVolume = 1.0f;
+	float MusicVolume = DefaultVolume;
 	UPROPERTY(Config)
-	float SoundFXVolume = 1.0f;
+	float SoundFXVolume = DefaultVolume;
 	UPROPERTY(Config)
-	float UIVolume = 1.0f;
+	float UIVolume = DefaultVolume;
 	UPROPERTY(Config)
-	float VoiceChatVolume = 1.0f;
+	float VoiceChatVolume = DefaultVolume;
 
 	UPROPERTY(Transient)
-	TMap<FName/*SoundClassName*/, TObjectPtr<USoundControlBus>> ControlBusMap;
+	TMap<FName, TObjectPtr<USoundControlBus>> ControlBusMap;
 
 	UPROPERTY(Transient)
 	TObjectPtr<USoundControlBusMix> ControlBusMix = nullptr;
 
 	UPROPERTY(Transient)
-	bool bSoundControlBusMixLoaded;
+	bool bSoundControlBusMixLoaded = false;
 
 	UPROPERTY(Config)
 	float SafeZoneScale = -1;

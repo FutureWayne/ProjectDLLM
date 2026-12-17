@@ -10,6 +10,7 @@
 #include "Engine/AssetManager.h"
 #include "Engine/StreamableManager.h"
 #include "GameSetting.h"
+#include "GameSettingValueScalarDynamic.h"
 #include "Widgets/GameSettingDetailExtension.h"
 #include "Widgets/GameSettingVisualData.h"
 
@@ -45,15 +46,17 @@ void UGameSettingDetailView::NativeConstruct()
 	Super::NativeConstruct();
 }
 
-void UGameSettingDetailView::FillSettingDetails(UGameSetting* InSetting)
+void UGameSettingDetailView::FillSettingDetails(UGameSetting* InSetting, bool bRefresh)
 {
 	// Ignore requests to show the same setting multiple times in a row.
-	if (InSetting && InSetting == CurrentSetting)
+	if (!bRefresh && InSetting && InSetting == CurrentSetting)
 	{
 		return;
 	}
 
+	const bool bSameSetting = InSetting == CurrentSetting;
 	CurrentSetting = InSetting;
+	RefreshValue();
 
 	if (Text_SettingName)
 	{
@@ -76,8 +79,7 @@ void UGameSettingDetailView::FillSettingDetails(UGameSetting* InSetting)
 	{
 		if (InSetting && !InSetting->GetWarningRichText().IsEmpty())
 		{
-			const FText WarningText = FText::Format(LOCTEXT("WarningReasonLine", "<Icon.Warning></> {0}"), InSetting->GetWarningRichText());
-			RichText_WarningDetails->SetText(WarningText);
+			RichText_WarningDetails->SetText(InSetting->GetWarningRichText());
 			RichText_WarningDetails->SetVisibility(ESlateVisibility::HitTestInvisible);
 		}
 		else
@@ -100,13 +102,13 @@ void UGameSettingDetailView::FillSettingDetails(UGameSetting* InSetting)
 			{
 				for (FText Reason : EditableState.GetDisabledReasons())
 				{
-					DisabledDetailLines.Add(FText::Format(LOCTEXT("DisabledReasonLine", "<Icon.Warning></> {0}"), Reason));
+					DisabledDetailLines.Add(Reason);
 				}
 			}
 
 			if (EditableState.GetDisabledOptions().Num() > 0)
 			{
-				DisabledDetailLines.Add(LOCTEXT("DisabledOptionReasonLine", "<Icon.Warning></> There are fewer options than available due to Parental Controls."));
+				DisabledDetailLines.Add(LOCTEXT("DisabledOptionReasonLine", "Parental controls limit the available options."));
 			}
 		}
 
@@ -114,8 +116,14 @@ void UGameSettingDetailView::FillSettingDetails(UGameSetting* InSetting)
 		RichText_DisabledDetails->SetVisibility(DisabledDetailLines.Num() == 0 ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	}
 	
-	if (Box_DetailsExtension)
+	if (Box_DetailsExtension && !bSameSetting)
 	{
+		if (StreamingHandle.IsValid())
+		{
+			StreamingHandle->CancelHandle();
+			StreamingHandle.Reset();
+		}
+
 		// First release the widgets back into the pool.
 		for (UWidget* ChildExtension : Box_DetailsExtension->GetAllChildren())
 		{
@@ -133,11 +141,6 @@ void UGameSettingDetailView::FillSettingDetails(UGameSetting* InSetting)
 				ExtensionClassPtrs = VisualData->GatherDetailExtensions(InSetting);
 			}
 			
-			if (StreamingHandle.IsValid())
-			{
-				StreamingHandle->CancelHandle();
-			}
-
 			bool bEverythingAlreadyLoaded = true;
 
 			TArray<FSoftObjectPath> ExtensionPaths;
@@ -177,9 +180,23 @@ void UGameSettingDetailView::FillSettingDetails(UGameSetting* InSetting)
 	}
 }
 
+void UGameSettingDetailView::RefreshValue()
+{
+	if (const UGameSettingValueScalarDynamic* Scalar = Cast<UGameSettingValueScalarDynamic>(CurrentSetting))
+	{
+		const TOptional<double> Default = Scalar->GetDefaultValueNormalized();
+		OnScalarDetailsChanged(true, Scalar->GetFormattedText(), Scalar->GetValueNormalized(), Default.IsSet(),
+			Scalar->GetFormattedDefaultValue(), Default.Get(-1.0));
+	}
+	else
+	{
+		OnScalarDetailsChanged(false, FText::GetEmpty(), 0.0f, false, FText::GetEmpty(), -1.0f);
+	}
+}
+
 void UGameSettingDetailView::CreateDetailsExtension(UGameSetting* InSetting, TSubclassOf<UGameSettingDetailExtension> ExtensionClass)
 {
-	if (InSetting && ExtensionClass)
+	if (InSetting && InSetting == CurrentSetting && ExtensionClass)
 	{
 		if (UGameSettingDetailExtension* Extension = ExtensionWidgetPool.GetOrCreateInstance(ExtensionClass))
 		{

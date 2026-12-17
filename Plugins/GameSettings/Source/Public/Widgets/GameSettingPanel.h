@@ -69,6 +69,10 @@ protected:
 	void UnregisterRegistryEvents();
 	
 	void HandleSettingItemHoveredChanged(UObject* Item, bool bHovered);
+	UFUNCTION(BlueprintImplementableEvent, Category = "Settings")
+	void OnDetailSelectionChanged();
+
+	void HandleSettingValueChanged(UGameSetting* Setting, EGameSettingChangeReason Reason);
 	void HandleSettingItemSelectionChanged(UObject* Item);
 	void FillSettingDetails(UGameSetting* InSetting);
 	void HandleSettingNamedAction(UGameSetting* Setting, FGameplayTag GameSettings_Action_Tag);

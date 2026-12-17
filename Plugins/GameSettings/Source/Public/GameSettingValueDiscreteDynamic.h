@@ -26,6 +26,7 @@ public:
 	/** UGameSettingValue */
 	virtual void Startup() override;
 	virtual void StoreInitial() override;
+	virtual bool HasChangedFromInitial() const override;
 	virtual void ResetToDefault() override;
 	virtual void RestoreToInitial() override;
 

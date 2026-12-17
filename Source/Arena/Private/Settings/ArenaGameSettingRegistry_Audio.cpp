@@ -1,18 +1,22 @@
 // Copyright Ludens Studio. All Rights Reserved.
 
-#include "Settings/CustomSettings/ArenaSettingValueDiscreteDynamic_AudioOutputDevice.h"
+#include "Settings/ArenaGameSettingRegistry.h"
+
+#include "Audio/ArenaAudioSettings.h"
+#include "AudioDevice.h"
 #include "DataSource/GameSettingDataSource.h"
+#include "DataSource/GameSettingDataSourceDynamic.h"
 #include "EditCondition/WhenCondition.h"
 #include "EditCondition/WhenPlatformHasTrait.h"
 #include "EditCondition/WhenPlayingAsPrimaryPlayer.h"
+#include "Engine/World.h"
 #include "GameSettingCollection.h"
 #include "GameSettingValueScalarDynamic.h"
-#include "Settings/ArenaGameSettingRegistry.h"
+#include "NativeGameplayTags.h"
+#include "Player/ArenaLocalPlayer.h"
 #include "Settings/ArenaSettingsLocal.h"
 #include "Settings/ArenaSettingsShared.h"
-#include "NativeGameplayTags.h"
-#include "DataSource/GameSettingDataSourceDynamic.h"
-#include "Player/ArenaLocalPlayer.h"
+#include "Settings/CustomSettings/ArenaSettingValueDiscreteDynamic_AudioOutputDevice.h"
 
 class ULocalPlayer;
 
@@ -41,11 +45,11 @@ UGameSettingCollection* UArenaGameSettingRegistry::InitializeAudioSettings(UAren
 			UGameSettingValueScalarDynamic* Setting = NewObject<UGameSettingValueScalarDynamic>();
 			Setting->SetDevName(TEXT("OverallVolume"));
 			Setting->SetDisplayName(LOCTEXT("OverallVolume_Name", "Overall"));
-			Setting->SetDescriptionRichText(LOCTEXT("OverallVolume_Description", "Adjusts the volume of everything."));
+			Setting->SetDescriptionRichText(LOCTEXT("OverallVolume_Description", "Set the volume of all game audio, including menu music and sound effects."));
 
 			Setting->SetDynamicGetter(GET_LOCAL_SETTINGS_FUNCTION_PATH(GetOverallVolume));
 			Setting->SetDynamicSetter(GET_LOCAL_SETTINGS_FUNCTION_PATH(SetOverallVolume));
-			Setting->SetDefaultValue(GetDefault<UArenaSettingsLocal>()->GetOverallVolume());
+			Setting->SetDefaultValue(UArenaSettingsLocal::DefaultVolume);
 			Setting->SetDisplayFormat(UGameSettingValueScalarDynamic::ZeroToOnePercent);
 
 			Setting->AddEditCondition(FWhenPlayingAsPrimaryPlayer::Get());
@@ -57,11 +61,11 @@ UGameSettingCollection* UArenaGameSettingRegistry::InitializeAudioSettings(UAren
 			UGameSettingValueScalarDynamic* Setting = NewObject<UGameSettingValueScalarDynamic>();
 			Setting->SetDevName(TEXT("MusicVolume"));
 			Setting->SetDisplayName(LOCTEXT("MusicVolume_Name", "Music"));
-			Setting->SetDescriptionRichText(LOCTEXT("MusicVolume_Description", "Adjusts the volume of music."));
+			Setting->SetDescriptionRichText(LOCTEXT("MusicVolume_Description", "Set the music level relative to the overall volume."));
 
 			Setting->SetDynamicGetter(GET_LOCAL_SETTINGS_FUNCTION_PATH(GetMusicVolume));
 			Setting->SetDynamicSetter(GET_LOCAL_SETTINGS_FUNCTION_PATH(SetMusicVolume));
-			Setting->SetDefaultValue(GetDefault<UArenaSettingsLocal>()->GetMusicVolume());
+			Setting->SetDefaultValue(UArenaSettingsLocal::DefaultVolume);
 			Setting->SetDisplayFormat(UGameSettingValueScalarDynamic::ZeroToOnePercent);
 
 			Setting->AddEditCondition(FWhenPlayingAsPrimaryPlayer::Get());
@@ -77,7 +81,7 @@ UGameSettingCollection* UArenaGameSettingRegistry::InitializeAudioSettings(UAren
 
 			Setting->SetDynamicGetter(GET_LOCAL_SETTINGS_FUNCTION_PATH(GetSoundFXVolume));
 			Setting->SetDynamicSetter(GET_LOCAL_SETTINGS_FUNCTION_PATH(SetSoundFXVolume));
-			Setting->SetDefaultValue(GetDefault<UArenaSettingsLocal>()->GetSoundFXVolume());
+			Setting->SetDefaultValue(UArenaSettingsLocal::DefaultVolume);
 			Setting->SetDisplayFormat(UGameSettingValueScalarDynamic::ZeroToOnePercent);
 
 			Setting->AddEditCondition(FWhenPlayingAsPrimaryPlayer::Get());
@@ -89,11 +93,11 @@ UGameSettingCollection* UArenaGameSettingRegistry::InitializeAudioSettings(UAren
 			UGameSettingValueScalarDynamic* Setting = NewObject<UGameSettingValueScalarDynamic>();
 			Setting->SetDevName(TEXT("UIVolume"));
 			Setting->SetDisplayName(LOCTEXT("UIVolume_Name", "UI"));
-			Setting->SetDescriptionRichText(LOCTEXT("UIVolume_Description", "Adjusts the volume of UI audio effects."));
+			Setting->SetDescriptionRichText(LOCTEXT("UIVolume_Description", "Adjust menu sounds and button feedback."));
 
 			Setting->SetDynamicGetter(GET_LOCAL_SETTINGS_FUNCTION_PATH(GetUIVolume));
 			Setting->SetDynamicSetter(GET_LOCAL_SETTINGS_FUNCTION_PATH(SetUIVolume));
-			Setting->SetDefaultValue(GetDefault<UArenaSettingsLocal>()->GetUIVolume());
+			Setting->SetDefaultValue(UArenaSettingsLocal::DefaultVolume);
 			Setting->SetDisplayFormat(UGameSettingValueScalarDynamic::ZeroToOnePercent);
 
 			Setting->AddEditCondition(FWhenPlayingAsPrimaryPlayer::Get());
@@ -105,11 +109,11 @@ UGameSettingCollection* UArenaGameSettingRegistry::InitializeAudioSettings(UAren
 			UGameSettingValueScalarDynamic* Setting = NewObject<UGameSettingValueScalarDynamic>();
 			Setting->SetDevName(TEXT("VoiceChatVolume"));
 			Setting->SetDisplayName(LOCTEXT("VoiceChatVolume_Name", "Voice Chat"));
-			Setting->SetDescriptionRichText(LOCTEXT("VoiceChatVolume_Description", "Adjusts the volume of voice chat."));
+			Setting->SetDescriptionRichText(LOCTEXT("VoiceChatVolume_Description", "Adjust the voice chat channel when voice services are available."));
 
 			Setting->SetDynamicGetter(GET_LOCAL_SETTINGS_FUNCTION_PATH(GetVoiceChatVolume));
 			Setting->SetDynamicSetter(GET_LOCAL_SETTINGS_FUNCTION_PATH(SetVoiceChatVolume));
-			Setting->SetDefaultValue(GetDefault<UArenaSettingsLocal>()->GetVoiceChatVolume());
+			Setting->SetDefaultValue(UArenaSettingsLocal::DefaultVolume);
 			Setting->SetDisplayFormat(UGameSettingValueScalarDynamic::ZeroToOnePercent);
 
 			Setting->AddEditCondition(FWhenPlayingAsPrimaryPlayer::Get());
@@ -128,114 +132,11 @@ UGameSettingCollection* UArenaGameSettingRegistry::InitializeAudioSettings(UAren
 		Screen->AddSetting(Sound);
 
 		//----------------------------------------------------------------------------------
-		// {
-		// 	UGameSettingCollectionPage* SubtitlePage = NewObject<UGameSettingCollectionPage>();
-		// 	SubtitlePage->SetDevName(TEXT("SubtitlePage"));
-		// 	SubtitlePage->SetDisplayName(LOCTEXT("SubtitlePage_Name", "Subtitles"));
-		// 	SubtitlePage->SetDescriptionRichText(LOCTEXT("SubtitlePage_Description", "Configure the visual appearance of subtitles."));
-		// 	SubtitlePage->SetNavigationText(LOCTEXT("SubtitlePage_Navigation", "Options"));
-		//
-		// 	SubtitlePage->AddEditCondition(FWhenPlayingAsPrimaryPlayer::Get());
-		//
-		// 	Sound->AddSetting(SubtitlePage);
-		// }
-		
-		// 	// Subtitles
-		// 	////////////////////////////////////////////////////////////////////////////////////
-		// 	{
-		// 		UGameSettingCollection* SubtitleCollection = NewObject<UGameSettingCollection>();
-		// 		SubtitleCollection->SetDevName(TEXT("SubtitlesCollection"));
-		// 		SubtitleCollection->SetDisplayName(LOCTEXT("SubtitlesCollection_Name", "Subtitles"));
-		// 		SubtitlePage->AddSetting(SubtitleCollection);
-		//
-		// 		//----------------------------------------------------------------------------------
-		// 		{
-		// 			UGameSettingValueDiscreteDynamic_Bool* Setting = NewObject<UGameSettingValueDiscreteDynamic_Bool>();
-		// 			Setting->SetDevName(TEXT("Subtitles"));
-		// 			Setting->SetDisplayName(LOCTEXT("Subtitles_Name", "Subtitles"));
-		// 			Setting->SetDescriptionRichText(LOCTEXT("Subtitles_Description", "Turns subtitles on/off."));
-		//
-		// 			Setting->SetDynamicGetter(GET_SHARED_SETTINGS_FUNCTION_PATH(GetSubtitlesEnabled));
-		// 			Setting->SetDynamicSetter(GET_SHARED_SETTINGS_FUNCTION_PATH(SetSubtitlesEnabled));
-		// 			Setting->SetDefaultValue(GetDefault<UArenaSettingsShared>()->GetSubtitlesEnabled());
-		//
-		// 			SubtitleCollection->AddSetting(Setting);
-		// 		}
-		// 		//----------------------------------------------------------------------------------
-		// 		{
-		// 			UGameSettingValueDiscreteDynamic_Enum* Setting = NewObject<UGameSettingValueDiscreteDynamic_Enum>();
-		// 			Setting->SetDevName(TEXT("SubtitleTextSize"));
-		// 			Setting->SetDisplayName(LOCTEXT("SubtitleTextSize_Name", "Text Size"));
-		// 			Setting->SetDescriptionRichText(LOCTEXT("SubtitleTextSize_Description", "Choose different sizes of the the subtitle text."));
-		//
-		// 			Setting->SetDynamicGetter(GET_SHARED_SETTINGS_FUNCTION_PATH(GetSubtitlesTextSize));
-		// 			Setting->SetDynamicSetter(GET_SHARED_SETTINGS_FUNCTION_PATH(SetSubtitlesTextSize));
-		// 			Setting->SetDefaultValue(GetDefault<UArenaSettingsShared>()->GetSubtitlesTextSize());
-		// 			Setting->AddEnumOption(ESubtitleDisplayTextSize::ExtraSmall, LOCTEXT("ESubtitleTextSize_ExtraSmall", "Extra Small"));
-		// 			Setting->AddEnumOption(ESubtitleDisplayTextSize::Small, LOCTEXT("ESubtitleTextSize_Small", "Small"));
-		// 			Setting->AddEnumOption(ESubtitleDisplayTextSize::Medium, LOCTEXT("ESubtitleTextSize_Medium", "Medium"));
-		// 			Setting->AddEnumOption(ESubtitleDisplayTextSize::Large, LOCTEXT("ESubtitleTextSize_Large", "Large"));
-		// 			Setting->AddEnumOption(ESubtitleDisplayTextSize::ExtraLarge, LOCTEXT("ESubtitleTextSize_ExtraLarge", "Extra Large"));
-		//
-		// 			SubtitleCollection->AddSetting(Setting);
-		// 		}
-		// 		//----------------------------------------------------------------------------------
-		// 		{
-		// 			UGameSettingValueDiscreteDynamic_Enum* Setting = NewObject<UGameSettingValueDiscreteDynamic_Enum>();
-		// 			Setting->SetDevName(TEXT("SubtitleTextColor"));
-		// 			Setting->SetDisplayName(LOCTEXT("SubtitleTextColor_Name", "Text Color"));
-		// 			Setting->SetDescriptionRichText(LOCTEXT("SubtitleTextColor_Description", "Choose different colors for the subtitle text."));
-		//
-		// 			Setting->SetDynamicGetter(GET_SHARED_SETTINGS_FUNCTION_PATH(GetSubtitlesTextColor));
-		// 			Setting->SetDynamicSetter(GET_SHARED_SETTINGS_FUNCTION_PATH(SetSubtitlesTextColor));
-		// 			Setting->SetDefaultValue(GetDefault<UArenaSettingsShared>()->GetSubtitlesTextColor());
-		// 			Setting->AddEnumOption(ESubtitleDisplayTextColor::White, LOCTEXT("ESubtitleTextColor_White", "White"));
-		// 			Setting->AddEnumOption(ESubtitleDisplayTextColor::Yellow, LOCTEXT("ESubtitleTextColor_Yellow", "Yellow"));
-		//
-		// 			SubtitleCollection->AddSetting(Setting);
-		// 		}
-		// 		//----------------------------------------------------------------------------------
-		// 		{
-		// 			UGameSettingValueDiscreteDynamic_Enum* Setting = NewObject<UGameSettingValueDiscreteDynamic_Enum>();
-		// 			Setting->SetDevName(TEXT("SubtitleTextBorder"));
-		// 			Setting->SetDisplayName(LOCTEXT("SubtitleBackgroundStyle_Name", "Text Border"));
-		// 			Setting->SetDescriptionRichText(LOCTEXT("SubtitleTextBorder_Description", "Choose different borders for the text."));
-		//
-		// 			Setting->SetDynamicGetter(GET_SHARED_SETTINGS_FUNCTION_PATH(GetSubtitlesTextBorder));
-		// 			Setting->SetDynamicSetter(GET_SHARED_SETTINGS_FUNCTION_PATH(SetSubtitlesTextBorder));
-		// 			Setting->SetDefaultValue(GetDefault<UArenaSettingsShared>()->GetSubtitlesTextBorder());
-		// 			Setting->AddEnumOption(ESubtitleDisplayTextBorder::None, LOCTEXT("ESubtitleTextBorder_None", "None"));
-		// 			Setting->AddEnumOption(ESubtitleDisplayTextBorder::Outline, LOCTEXT("ESubtitleTextBorder_Outline", "Outline"));
-		// 			Setting->AddEnumOption(ESubtitleDisplayTextBorder::DropShadow, LOCTEXT("ESubtitleTextBorder_DropShadow", "Drop Shadow"));
-		//
-		// 			SubtitleCollection->AddSetting(Setting);
-		// 		}
-		// 		//----------------------------------------------------------------------------------
-		// 		{
-		// 			UGameSettingValueDiscreteDynamic_Enum* Setting = NewObject<UGameSettingValueDiscreteDynamic_Enum>();
-		// 			Setting->SetDevName(TEXT("SubtitleBackgroundOpacity"));
-		// 			Setting->SetDisplayName(LOCTEXT("SubtitleBackground_Name", "Background Opacity"));
-		// 			Setting->SetDescriptionRichText(LOCTEXT("SubtitleBackgroundOpacity_Description", "Choose a different background or letterboxing for the subtitles."));
-		//
-		// 			Setting->SetDynamicGetter(GET_SHARED_SETTINGS_FUNCTION_PATH(GetSubtitlesBackgroundOpacity));
-		// 			Setting->SetDynamicSetter(GET_SHARED_SETTINGS_FUNCTION_PATH(SetSubtitlesBackgroundOpacity));
-		// 			Setting->SetDefaultValue(GetDefault<UArenaSettingsShared>()->GetSubtitlesBackgroundOpacity());
-		// 			Setting->AddEnumOption(ESubtitleDisplayBackgroundOpacity::Clear, LOCTEXT("ESubtitleBackgroundOpacity_Clear", "Clear"));
-		// 			Setting->AddEnumOption(ESubtitleDisplayBackgroundOpacity::Low, LOCTEXT("ESubtitleBackgroundOpacity_Low", "Low"));
-		// 			Setting->AddEnumOption(ESubtitleDisplayBackgroundOpacity::Medium, LOCTEXT("ESubtitleBackgroundOpacity_Medium", "Medium"));
-		// 			Setting->AddEnumOption(ESubtitleDisplayBackgroundOpacity::High, LOCTEXT("ESubtitleBackgroundOpacity_High", "High"));
-		// 			Setting->AddEnumOption(ESubtitleDisplayBackgroundOpacity::Solid, LOCTEXT("ESubtitleBackgroundOpacity_Solid", "Solid"));
-		//
-		// 			SubtitleCollection->AddSetting(Setting);
-		// 		}
-		// 	}
-		// }
-		//----------------------------------------------------------------------------------
 		{
 			UArenaSettingValueDiscreteDynamic_AudioOutputDevice* Setting = NewObject<UArenaSettingValueDiscreteDynamic_AudioOutputDevice>();
 			Setting->SetDevName(TEXT("AudioOutputDevice"));
 			Setting->SetDisplayName(LOCTEXT("AudioOutputDevice_Name", "Audio Output Device"));
-			Setting->SetDescriptionRichText(LOCTEXT("AudioOutputDevice_Description", "Changes the audio output device for game audio (not voice chat)."));
+			Setting->SetDescriptionRichText(LOCTEXT("AudioOutputDevice_Description", "Choose where to play game audio. Apply to switch outputs. Voice chat uses its own device."));
 		
 			Setting->SetDynamicGetter(GET_LOCAL_SETTINGS_FUNCTION_PATH(GetAudioOutputDeviceId));
 			Setting->SetDynamicSetter(GET_LOCAL_SETTINGS_FUNCTION_PATH(SetAudioOutputDeviceId));
@@ -275,18 +176,20 @@ UGameSettingCollection* UArenaGameSettingRegistry::InitializeAudioSettings(UAren
 			UGameSettingValueDiscreteDynamic_Bool* Setting = NewObject<UGameSettingValueDiscreteDynamic_Bool>();
 			Setting->SetDevName(TEXT("HeadphoneMode"));
 			Setting->SetDisplayName(LOCTEXT("HeadphoneMode_Name", "3D Headphones"));
-			Setting->SetDescriptionRichText(LOCTEXT("HeadphoneMode_Description", "Enable binaural audio.  Provides 3D audio spatialization, so you can hear the location of sounds more precisely, including above, below, and behind you. Recommended for use with stereo headphones only."));
+			Setting->SetDescriptionRichText(LOCTEXT("HeadphoneMode_Description", "Use timing and level differences between the ears to locate sounds. Recommended for stereo headphones. Apply to change the audio renderer."));
 		
 			Setting->SetDynamicGetter(GET_LOCAL_SETTINGS_FUNCTION_PATH(bDesiredHeadphoneMode));
 			Setting->SetDynamicSetter(GET_LOCAL_SETTINGS_FUNCTION_PATH(bDesiredHeadphoneMode));
-			Setting->SetDefaultValue(GetDefault<UArenaSettingsLocal>()->IsHeadphoneModeEnabled());
+			Setting->SetDefaultValue(false);
 		
 			Setting->AddEditCondition(MakeShared<FWhenCondition>(
-				[](const ULocalPlayer*, FGameSettingEditableState& InOutEditState)
+				[](const ULocalPlayer* Player, FGameSettingEditableState& InOutEditState)
 				{
-					if (!GetDefault<UArenaSettingsLocal>()->CanModifyHeadphoneModeEnabled())
+					const UWorld* World = Player->GetWorld();
+					const FAudioDevice* Device = World ? World->GetAudioDeviceRaw() : nullptr;
+					if (!Device || !Device->IsSpatializationPluginEnabled() || !UArenaSettingsLocal::Get()->CanModifyHeadphoneModeEnabled())
 					{
-						InOutEditState.Kill(TEXT("Binaural Spatialization option cannot be modified on this platform"));
+						InOutEditState.Disable(LOCTEXT("NoHeadphoneRenderer", "The current audio device does not offer adjustable binaural audio."));
 					}
 				}));
 		
@@ -299,11 +202,19 @@ UGameSettingCollection* UArenaGameSettingRegistry::InitializeAudioSettings(UAren
 			UGameSettingValueDiscreteDynamic_Bool* Setting = NewObject<UGameSettingValueDiscreteDynamic_Bool>();
 			Setting->SetDevName(TEXT("HDRAudioMode"));
 			Setting->SetDisplayName(LOCTEXT("HDRAudioMode_Name", "High Dynamic Range Audio"));
-			Setting->SetDescriptionRichText(LOCTEXT("HDRAudioMode_Description", "Enable high dynamic range audio. Changes the runtime processing chain to increase the dynamic range of the audio mixdown, appropriate for theater or more cinematic experiences."));
+			Setting->SetDescriptionRichText(LOCTEXT("HDRAudioMode_Description", "Increase the contrast between quiet and loud sounds for a home theater."));
 		
 			Setting->SetDynamicGetter(GET_LOCAL_SETTINGS_FUNCTION_PATH(bUseHDRAudioMode));
 			Setting->SetDynamicSetter(GET_LOCAL_SETTINGS_FUNCTION_PATH(SetHDRAudioModeEnabled));
-			Setting->SetDefaultValue(GetDefault<UArenaSettingsLocal>()->IsHDRAudioModeEnabled());
+			Setting->AddEditCondition(MakeShared<FWhenCondition>([](const ULocalPlayer*, FGameSettingEditableState& State)
+			{
+				const UArenaAudioSettings* Audio = GetDefault<UArenaAudioSettings>();
+				if (Audio->HDRAudioSubmixEffectChain.IsEmpty() && Audio->LDRAudioSubmixEffectChain.IsEmpty())
+				{
+					State.Disable(LOCTEXT("NoDynamicRange", "This build has no alternate audio mix."));
+				}
+			}));
+			Setting->SetDefaultValue(false);
 		
 			Setting->AddEditCondition(FWhenPlayingAsPrimaryPlayer::Get());
 		

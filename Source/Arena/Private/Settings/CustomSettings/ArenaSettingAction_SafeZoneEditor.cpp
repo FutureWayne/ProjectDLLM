@@ -18,12 +18,17 @@ UArenaSettingAction_SafeZoneEditor::UArenaSettingAction_SafeZoneEditor()
 	SafeZoneValueSetting = NewObject<UArenaSettingValueScalarDynamic_SafeZoneValue>();
 	SafeZoneValueSetting->SetDevName(TEXT("SafeZoneValue"));
 	SafeZoneValueSetting->SetDisplayName(LOCTEXT("SafeZoneValue_Name", "Safe Zone Value"));
-	SafeZoneValueSetting->SetDescriptionRichText(LOCTEXT("SafeZoneValue_Description", "The safezone area percentage."));
+	SafeZoneValueSetting->SetDescriptionRichText(LOCTEXT("SafeZoneValue_Description", "Safe zone adjustment as a percentage."));
 	SafeZoneValueSetting->SetDefaultValue(0.0f);
 	SafeZoneValueSetting->SetDynamicGetter(GET_LOCAL_SETTINGS_FUNCTION_PATH(GetSafeZone));
 	SafeZoneValueSetting->SetDynamicSetter(GET_LOCAL_SETTINGS_FUNCTION_PATH(SetSafeZone));
 	SafeZoneValueSetting->SetDisplayFormat([](double SourceValue, double NormalizedValue){ return FText::AsNumber(SourceValue); });
 	SafeZoneValueSetting->SetSettingParent(this);
+}
+
+void UArenaSettingAction_SafeZoneEditor::ResetSafeZone()
+{
+	SafeZoneValueSetting->ResetToDefault();
 }
 
 TArray<UGameSetting*> UArenaSettingAction_SafeZoneEditor::GetChildSettings()

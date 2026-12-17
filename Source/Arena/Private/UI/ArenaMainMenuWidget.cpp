@@ -15,6 +15,7 @@
 #include "Messaging/CommonMessagingSubsystem.h"
 #include "Misc/App.h"
 #include "NativeGameplayTags.h"
+#include "Settings/ArenaSettingsLocal.h"
 #include "UI/ArenaMenuNavButton.h"
 
 #define LOCTEXT_NAMESPACE "ArenaMainMenuWidget"
@@ -138,12 +139,22 @@ void UArenaMainMenuWidget::NativeDestruct()
 {
 	UnbindSubsystems();
 
+	if (UArenaSettingsLocal* Settings = UArenaSettingsLocal::Get())
+	{
+		Settings->SetShouldUseFrontendPerformanceSettings(false);
+	}
 	Super::NativeDestruct();
 }
 
 void UArenaMainMenuWidget::NativeOnActivated()
 {
 	Super::NativeOnActivated();
+
+	// Pushing a settings page deactivates the menu but keeps the frontend in memory.
+	if (UArenaSettingsLocal* Settings = UArenaSettingsLocal::Get())
+	{
+		Settings->SetShouldUseFrontendPerformanceSettings(true);
+	}
 
 	BindSubsystems();
 

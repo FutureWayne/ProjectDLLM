@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include "Delegates/Delegate.h"
 #include "UObject/ObjectKey.h"
 #include "UObject/WeakObjectPtrTemplates.h"
 
@@ -30,12 +31,13 @@ public:
 	void ClearDirtyState();
 
 	bool IsRestoringSettings() const { return bRestoringSettings; }
-	bool HaveSettingsBeenChanged() const { return bSettingsChanged; }
+	bool HaveSettingsBeenChanged() const { return !DirtySettings.IsEmpty(); }
+
+	TDelegate<void(bool)> OnDirtyStateChanged;
 
 private:
 	void HandleSettingChanged(UGameSetting* Setting, EGameSettingChangeReason Reason);
 
-	bool bSettingsChanged = false;
 	bool bRestoringSettings = false;
 
 	TWeakObjectPtr<UGameSettingRegistry> Registry;
