@@ -418,6 +418,14 @@ bool FillSessionFromLobbyData(FOnlineSubsystemSteam* SteamSubsystem, const FUniq
 	return false;
 }
 
+bool ShouldSteamLobbyBeJoinable(const FNamedOnlineSession& Session, int32 LobbyMemberCount, int32 MaxLobbyMembers)
+{
+	return Session.bHosting
+		&& Session.SessionSettings.bAllowJoinInProgress
+		&& MaxLobbyMembers > 0
+		&& LobbyMemberCount < MaxLobbyMembers;
+}
+
 /**
  *	Populate an FSession data structure from the data stored with the members of the lobby
  *
@@ -443,8 +451,8 @@ bool FillMembersFromLobbyData(const FUniqueNetIdSteam& LobbyId, FNamedOnlineSess
 
 		if (SteamMatchmakingPtr->GetLobbyOwner(LobbyId) == SteamUser()->GetSteamID())
 		{
-			// Auto update joinability based on lobby population
-			bool bLobbyJoinable = Session.SessionSettings.bAllowJoinInProgress && (LobbyMemberCount < MaxLobbyMembers);
+			// Only the original host may re-enable lobby joinability; prevent migrated guests from reopening a closing lobby.
+			const bool bLobbyJoinable = ShouldSteamLobbyBeJoinable(Session, LobbyMemberCount, MaxLobbyMembers);
 
 			UE_LOG_ONLINE_SESSION(Log, TEXT("Updating lobby joinability to %s."), bLobbyJoinable ? TEXT("true") : TEXT("false"));
 			if (!SteamMatchmakingPtr->SetLobbyJoinable(LobbyId, bLobbyJoinable))
@@ -654,7 +662,7 @@ void FOnlineAsyncTaskSteamUpdateLobby::Tick()
 						if (SteamMatchmakingPtr->SetLobbyMemberLimit(*SessionInfo->SessionId, NumConnections))
 						{
 							int32 MaxLobbyMembers = SteamMatchmakingPtr->GetLobbyMemberLimit(*SessionInfo->SessionId);
-							bool bLobbyJoinable = Session->SessionSettings.bAllowJoinInProgress && (LobbyMemberCount < MaxLobbyMembers) && (MaxLobbyMembers != 0);
+							const bool bLobbyJoinable = ShouldSteamLobbyBeJoinable(*Session, LobbyMemberCount, MaxLobbyMembers);
 							if (SteamMatchmakingPtr->SetLobbyJoinable(*SessionInfo->SessionId, bLobbyJoinable))
 							{
 								bWasSuccessful = true;
@@ -796,7 +804,21 @@ void FOnlineAsyncTaskSteamJoinLobby::TriggerDelegates()
 	IOnlineSessionPtr SessionInt = Subsystem->GetSessionInterface();
 	if (SessionInt.IsValid())
 	{
-		SessionInt->TriggerOnJoinSessionCompleteDelegates(SessionName, bWasSuccessful ? EOnJoinSessionCompleteResult::Success : EOnJoinSessionCompleteResult::UnknownError);
+		EOnJoinSessionCompleteResult::Type JoinResult = EOnJoinSessionCompleteResult::UnknownError;
+		if (bWasSuccessful)
+		{
+			JoinResult = EOnJoinSessionCompleteResult::Success;
+		}
+		else if (CallbackResults.m_EChatRoomEnterResponse == k_EChatRoomEnterResponseFull)
+		{
+			JoinResult = EOnJoinSessionCompleteResult::SessionIsFull;
+		}
+		else if (CallbackResults.m_EChatRoomEnterResponse == k_EChatRoomEnterResponseDoesntExist)
+		{
+			JoinResult = EOnJoinSessionCompleteResult::SessionDoesNotExist;
+		}
+
+		SessionInt->TriggerOnJoinSessionCompleteDelegates(SessionName, JoinResult);
 	}
 }
 

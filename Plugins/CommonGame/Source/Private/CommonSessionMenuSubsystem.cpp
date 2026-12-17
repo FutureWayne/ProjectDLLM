@@ -1,5 +1,6 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 #include "CommonSessionMenuSubsystem.h"
+#include "CommonGameInstance.h"
 #include "CommonSessionSubsystem.h"
 #include "CommonUserSubsystem.h"
 #include "CommonUIExtensions.h"
@@ -152,11 +153,23 @@ void UCommonSessionMenuSubsystem::Join(UUserWidget* Menu, UCommonSession_SearchR
 void UCommonSessionMenuSubsystem::Finish(const FOnlineResultInformation& Result)
 {
 	const bool bCancelled = Result.ErrorId == TEXT("Cancelled");
+	const bool bHandledByRecovery = Sessions.IsValid()
+		&& Sessions->IsConnectionRecoveryPending()
+		&& Cast<UCommonGameInstance>(GetLocalPlayer()->GetGameInstance()) != nullptr;
 	ReleaseProgress(bCancelled);
-	if (!Result.bWasSuccessful && !bCancelled)
+	if (!Result.bWasSuccessful && !bCancelled && !bHandledByRecovery)
 	{
+		FText Title = NSLOCTEXT("CommonGame", "SessionFailedTitle", "Session");
+		if (Result.ErrorId == TEXT("LobbyFull") || Result.ErrorId == TEXT("SessionIsFull"))
+		{
+			Title = NSLOCTEXT("CommonGame", "LobbyFullTitle", "Lobby Full");
+		}
+		else if (Result.ErrorId == TEXT("LobbyClosed"))
+		{
+			Title = NSLOCTEXT("CommonGame", "LobbyClosedTitle", "Lobby Closed");
+		}
 		GetLocalPlayer()->GetGameInstance()->GetSubsystem<UCommonUserSubsystem>()->SendSystemMessage(FCommonUserTags::SystemMessage_Error,
-			NSLOCTEXT("CommonGame", "SessionFailedTitle", "Session"), Result.ErrorText);
+			Title, Result.ErrorText);
 	}
 }
 

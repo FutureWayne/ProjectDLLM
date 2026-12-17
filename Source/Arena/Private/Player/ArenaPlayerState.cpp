@@ -9,6 +9,8 @@
 #include "AbilitySystem/ArenaHealthSet.h"
 #include "Character/DEPRECATED_ABlasterCharacter.h"
 #include "GameFramework/GameplayMessageSubsystem.h"
+#include "GameMode/ArenaLobbyGameMode.h"
+#include "GameState/ArenaLobbyGameState.h"
 #include "Messages/ArenaVerbMessage.h"
 #include "Net/UnrealNetwork.h"
 #include "Player/ArenaPlayerController.h"
@@ -31,6 +33,86 @@ void AArenaPlayerState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Ou
 
 	DOREPLIFETIME(AArenaPlayerState, MyTeamID);
 	DOREPLIFETIME(AArenaPlayerState, StatTags);
+}
+
+void AArenaPlayerState::RequestLobbySlot(int32 TeamId, int32 SlotIndex, FSimpleDelegate OnSlotTaken)
+{
+	LobbySlotTakenCallback = MoveTemp(OnSlotTaken);
+	ServerRequestLobbySlot(TeamId, SlotIndex, ++LobbySlotRequestId);
+}
+
+void AArenaPlayerState::ClearLobbySlotCallback(const UObject* Listener)
+{
+	if (LobbySlotTakenCallback.IsBoundToObject(Listener))
+	{
+		LobbySlotTakenCallback.Unbind();
+	}
+}
+
+void AArenaPlayerState::ServerRequestLobbySlot_Implementation(int32 TeamId, int32 SlotIndex, uint32 RequestId)
+{
+	const APlayerController* Controller = GetPlayerController();
+	if (!IsValid(Controller) || Controller->PlayerState != this)
+	{
+		return;
+	}
+	if (AArenaLobbyGameMode* Lobby = GetWorld()->GetAuthGameMode<AArenaLobbyGameMode>())
+	{
+		if (Lobby->TryMoveToLobbySlot(this, TeamId, SlotIndex) == EArenaLobbySeatResult::Taken)
+		{
+			ClientLobbySlotTaken(RequestId);
+		}
+	}
+}
+
+void AArenaPlayerState::ClientLobbySlotTaken_Implementation(uint32 RequestId)
+{
+	if (RequestId == LobbySlotRequestId)
+	{
+		FSimpleDelegate Callback = MoveTemp(LobbySlotTakenCallback);
+		Callback.ExecuteIfBound();
+	}
+}
+
+void AArenaPlayerState::CopyProperties(APlayerState* PlayerState)
+{
+	Super::CopyProperties(PlayerState);
+
+	if (AArenaPlayerState* TargetPlayerState = Cast<AArenaPlayerState>(PlayerState))
+	{
+		if (bPreserveTeamOnNextTravel && MyTeamID != FGenericTeamId::NoTeam && TargetPlayerState->HasAuthority())
+		{
+			TargetPlayerState->SetGenericTeamId(MyTeamID);
+			TargetPlayerState->bHasPreservedLobbyTeam = true;
+		}
+	}
+
+	bPreserveTeamOnNextTravel = false;
+}
+
+void AArenaPlayerState::SetPreserveTeamOnNextTravel(bool bInPreserve)
+{
+	if (HasAuthority())
+	{
+		bPreserveTeamOnNextTravel = bInPreserve;
+	}
+}
+
+bool AArenaPlayerState::IsPendingLobbyTeamPreservation() const
+{
+	return HasAuthority() && bPreserveTeamOnNextTravel;
+}
+
+bool AArenaPlayerState::ConsumePreservedLobbyTeam()
+{
+	if (!HasAuthority())
+	{
+		return false;
+	}
+
+	const bool bPreserved = bHasPreservedLobbyTeam;
+	bHasPreservedLobbyTeam = false;
+	return bPreserved;
 }
 
 UAbilitySystemComponent* AArenaPlayerState::GetAbilitySystemComponent() const

@@ -10,6 +10,7 @@
 
 class IWidgetCompilerLog;
 
+class UArenaButtonBase;
 class UCommonTextBlock;
 class UCommonRichTextBlock;
 class UDynamicEntryBox;
@@ -30,6 +31,7 @@ public:
 
 protected:
 	virtual void NativeOnInitialized() override;
+	virtual FReply NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent) override;
 	virtual UWidget* NativeGetDesiredFocusTarget() const override;
 	virtual void CloseConfirmationWindow(ECommonMessagingResult Result);
 
@@ -45,6 +47,10 @@ private:
 	FCommonMessagingResultDelegate OnResultCallback;
 
 	TWeakObjectPtr<UWidget> DefaultFocusButton;
+
+	TArray<TPair<TWeakObjectPtr<UArenaButtonBase>, ECommonMessagingResult>> ButtonActionBindings;
+
+	bool bHasClosed = false;
 
 private:
 	UPROPERTY(Meta = (BindWidget))

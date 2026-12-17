@@ -21,6 +21,7 @@ public class ArenaEditor : ModuleRules
 			"OnlineSubsystem",
 			"CommonUI",
 			"DataRegistry",
+			"DeveloperSettings",
 			"AsyncMixin",
 			"UMG",
 			"UMGEditor",

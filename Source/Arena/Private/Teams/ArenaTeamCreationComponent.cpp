@@ -68,12 +68,26 @@ void UArenaTeamCreationComponent::ServerAssignPlayersToTeams()
 
 void UArenaTeamCreationComponent::ServerChooseTeamForPlayer(AArenaPlayerState* PS)
 {
+	const bool bPendingTravelPreservation = PS->IsPendingLobbyTeamPreservation();
+	const bool bPreservedFromLobby = PS->ConsumePreservedLobbyTeam();
 	if (PS->IsOnlyASpectator())
 	{
+		PS->SetPreserveTeamOnNextTravel(false);
 		PS->SetGenericTeamId(FGenericTeamId::NoTeam);
 	}
 	else
 	{
+		const int32 ExistingTeamId = PS->GetTeamId();
+		if ((bPendingTravelPreservation || bPreservedFromLobby) && ExistingTeamId != INDEX_NONE && TeamsToCreate.Contains(static_cast<uint8>(ExistingTeamId)))
+		{
+			return;
+		}
+
+		if (bPendingTravelPreservation)
+		{
+			PS->SetPreserveTeamOnNextTravel(false);
+		}
+
 		const FGenericTeamId TeamId = IntegerToGenericTeamId(GetLeastPopulatedTeamID());
 		PS->SetGenericTeamId(TeamId);
 	}
@@ -130,10 +144,12 @@ int32 UArenaTeamCreationComponent::GetLeastPopulatedTeamID() const
 		{
 			const int32 PlayerTeamId = ArenaPS->GetTeamId();
 
-			if (((PlayerTeamId != INDEX_NONE) && !ArenaPS->IsInactive()))
+			if ((PlayerTeamId != INDEX_NONE) && !ArenaPS->IsInactive())
 			{
-				check(TeamMemberCounts.Contains(PlayerTeamId));
-				TeamMemberCounts[PlayerTeamId]++;
+				if (uint32* TeamCount = TeamMemberCounts.Find(PlayerTeamId))
+				{
+					(*TeamCount)++;
+				}
 			}
 		}
 	}

@@ -429,6 +429,10 @@ void UCommonSessionSubsystem::Deinitialize()
 #endif
 	QueuedJoin = nullptr;
 	SearchSettings.Reset();
+	VoluntarilyLeavingWorld.Reset();
+	RecoveringWorld.Reset();
+	RecoveringNetDriver.Reset();
+	bPendingConnectionRecovery = false;
 	Super::Deinitialize();
 }
 
@@ -995,6 +999,35 @@ void UCommonSessionSubsystem::CleanUpSessions()
 #endif
 }
 
+void UCommonSessionSubsystem::CloseAndCleanUpHostedSession()
+{
+#if COMMONUSER_OSSV1
+	if (!bCleanupQuarantined)
+	{
+		if (UWorld* World = GetWorld())
+		{
+			if (const IOnlineSessionPtr Sessions = Online::GetSessionInterface(World))
+			{
+				if (FNamedOnlineSession* CurrentSession = Sessions->GetNamedSession(NAME_GameSession); CurrentSession && CurrentSession->bHosting)
+				{
+					CurrentSession->SessionSettings.bShouldAdvertise = false;
+					CurrentSession->SessionSettings.bAllowJoinInProgress = false;
+					CurrentSession->SessionSettings.bAllowInvites = false;
+					CurrentSession->SessionSettings.bAllowJoinViaPresence = false;
+					Sessions->UpdateSession(NAME_GameSession, CurrentSession->SessionSettings, true);
+				}
+			}
+		}
+	}
+#endif
+	CleanUpSessions();
+}
+
+void UCommonSessionSubsystem::MarkWorldVoluntarilyLeaving(UWorld* World)
+{
+	VoluntarilyLeavingWorld = World;
+}
+
 #if COMMONUSER_OSSV1
 void UCommonSessionSubsystem::CleanUpSessionsOSSv1()
 {
@@ -1258,7 +1291,7 @@ void UCommonSessionSubsystem::FinishJoinSession(EOnJoinSessionCompleteResult::Ty
 		else { InternalTravelToSession(NAME_GameSession); }
 		return;
 	}
-	const FText Error = Result == EOnJoinSessionCompleteResult::SessionIsFull ? LOCTEXT("SessionIsFull", "Game is full.") :
+	const FText Error = Result == EOnJoinSessionCompleteResult::SessionIsFull ? LOCTEXT("SessionIsFull", "The lobby is full.") :
 		Result == EOnJoinSessionCompleteResult::SessionDoesNotExist ? LOCTEXT("SessionDoesNotExist", "Game no longer exists.") : LOCTEXT("JoinFailed", "Failed to join the game.");
 	FailOperation(LexToString(Result), Error);
 }
@@ -1483,7 +1516,21 @@ void UCommonSessionSubsystem::DestroyHostReservationBeacon()
 #if COMMONUSER_OSSV1
 void UCommonSessionSubsystem::HandleSessionFailure(const FUniqueNetId& NetId, ESessionFailure::Type FailureType)
 {
-	RecoverConnection(TEXT("SessionFailure"), LOCTEXT("LostOnlineSession", "The online session was disconnected."));
+	UWorld* World = GetWorld();
+	if (World && World == VoluntarilyLeavingWorld.Get())
+	{
+		return;
+	}
+	if (World && World == RecoveringWorld.Get())
+	{
+		return;
+	}
+	FOnlineResultInformation Translated;
+	Translated.bWasSuccessful = false;
+	Translated.ErrorId = TEXT("SessionFailure");
+	Translated.ErrorText = LOCTEXT("LostOnlineSession", "The online session was disconnected.");
+	OnTranslateNetworkFailure.ExecuteIfBound(World, World ? World->GetNetDriver() : nullptr, ENetworkFailure::ConnectionLost, Translated.ErrorText.ToString(), Translated);
+	RecoverConnection(Translated.ErrorId, Translated.ErrorText, false, World, World ? World->GetNetDriver() : nullptr);
 }
 
 void UCommonSessionSubsystem::HandleSessionUserInviteAccepted(const bool bWasSuccessful, const int32 LocalUserIndex, FUniqueNetIdPtr AcceptingUserId, const FOnlineSessionSearchResult& SearchResult)
@@ -1511,8 +1558,8 @@ void UCommonSessionSubsystem::HandleSessionUserInviteAccepted(const bool bWasSuc
 
 void UCommonSessionSubsystem::TravelLocalSessionFailure(UWorld* World, ETravelFailure::Type FailureType, const FString& ReasonString)
 {
-	if (World != GetWorld()) { return; }
-	RecoverConnection(TEXT("TravelFailure"), FText::FromString(ReasonString));
+	if (World != GetWorld() || (World && World == VoluntarilyLeavingWorld.Get())) { return; }
+	RecoverConnection(TEXT("TravelFailure"), FText::FromString(ReasonString), false, World, World ? World->GetNetDriver() : nullptr);
 }
 
 void UCommonSessionSubsystem::HandlePostLoadMap(UWorld* World)
@@ -1533,6 +1580,16 @@ void UCommonSessionSubsystem::HandlePostLoadMap(UWorld* World)
 	if (!(World->WorldType == EWorldType::Game || World->WorldType == EWorldType::PIE))
 	{
 		return;
+	}
+
+	if (VoluntarilyLeavingWorld.IsValid() && World != VoluntarilyLeavingWorld.Get())
+	{
+		VoluntarilyLeavingWorld.Reset();
+	}
+	if (RecoveringWorld.IsValid() && World != RecoveringWorld.Get())
+	{
+		RecoveringWorld.Reset();
+		RecoveringNetDriver.Reset();
 	}
 
 #if COMMONUSER_OSSV1
@@ -1604,6 +1661,9 @@ void UCommonSessionSubsystem::BeginOperation(EOperation Operation)
 	bOwnsPendingSession = false;
 	bOfflineTravel = false;
 	bLeftPreviousSession = false;
+	VoluntarilyLeavingWorld.Reset();
+	RecoveringWorld.Reset();
+	RecoveringNetDriver.Reset();
 	OperationDeadline = FPlatformTime::Seconds() + 60.0;
 }
 
@@ -1662,7 +1722,9 @@ void UCommonSessionSubsystem::FailOperation(const FString& ErrorId, const FText&
 	if (bCleanup) { BeginCleanup(); }
 	QueuedJoin = nullptr;
 	CancelActiveSearch(ErrorText);
+	bPendingConnectionRecovery = bRecover;
 	CompleteOperation(Result);
+	bPendingConnectionRecovery = false;
 	NotifySessionInformationUpdated(ECommonSessionInformationState::OutOfGame);
 #if COMMONUSER_OSSV1
 	if (bCleanup) { CleanUpSessionsOSSv1(); }
@@ -1812,27 +1874,61 @@ void UCommonSessionSubsystem::NetworkSessionFailure(UWorld* World, UNetDriver* N
 {
 	// PendingConnectionFailure is broadcast with a null World before the first map loads.
 	const FWorldContext* PendingContext = GEngine && NetDriver ? GEngine->GetWorldContextFromPendingNetGameNetDriver(NetDriver) : nullptr;
-	if (!bWantToDestroyPendingSession && ((World && World->GetGameInstance() == GetGameInstance()) ||
-		(PendingContext && PendingContext->OwningGameInstance == GetGameInstance())))
+	const bool bMatchesGameInstance = (World && World->GetGameInstance() == GetGameInstance())
+		|| (PendingContext && PendingContext->OwningGameInstance == GetGameInstance());
+	if (!bMatchesGameInstance || bWantToDestroyPendingSession)
 	{
-		RecoverConnection(TEXT("NetworkFailure"), FText::FromString(Reason));
+		return;
 	}
+
+	UWorld* EffectiveWorld = World ? World : (PendingContext ? PendingContext->World() : nullptr);
+	if (EffectiveWorld && EffectiveWorld == VoluntarilyLeavingWorld.Get())
+	{
+		return;
+	}
+	if ((EffectiveWorld && EffectiveWorld == RecoveringWorld.Get()) || (NetDriver && NetDriver == RecoveringNetDriver.Get()))
+	{
+		return;
+	}
+
+	const bool bIsClientFailure = FailureType == ENetworkFailure::PendingConnectionFailure
+		|| FailureType == ENetworkFailure::FailureReceived
+		|| (NetDriver && NetDriver->GetNetMode() == NM_Client)
+		|| (EffectiveWorld && EffectiveWorld->GetNetMode() == NM_Client);
+	if ((FailureType == ENetworkFailure::ConnectionLost || FailureType == ENetworkFailure::ConnectionTimeout) && !bIsClientFailure)
+	{
+		return;
+	}
+
+	FOnlineResultInformation Translated;
+	Translated.bWasSuccessful = false;
+	Translated.ErrorId = TEXT("NetworkFailure");
+	Translated.ErrorText = FText::FromString(Reason);
+	OnTranslateNetworkFailure.ExecuteIfBound(EffectiveWorld, NetDriver, FailureType, Reason, Translated);
+	RecoverConnection(Translated.ErrorId, Translated.ErrorText, bIsClientFailure, EffectiveWorld, NetDriver);
 }
 
-void UCommonSessionSubsystem::RecoverConnection(const FString& ErrorId, const FText& ErrorText)
+void UCommonSessionSubsystem::RecoverConnection(const FString& ErrorId, const FText& ErrorText, bool bAllowWithoutActiveSession, UWorld* FailedWorld, UNetDriver* FailedNetDriver)
 {
 	if (bCleanupQuarantined) { return; }
 	if (ActiveOperation != EOperation::None)
 	{
+		if (FailedWorld) { RecoveringWorld = FailedWorld; }
+		if (FailedNetDriver) { RecoveringNetDriver = FailedNetDriver; }
 		FailOperation(ErrorId, ErrorText);
 		return;
 	}
-	if (!HasActiveSession() || bWantToDestroyPendingSession) { return; }
+	if ((!HasActiveSession() && !bAllowWithoutActiveSession) || bWantToDestroyPendingSession) { return; }
+	if (FailedWorld) { RecoveringWorld = FailedWorld; }
+	if (FailedNetDriver) { RecoveringNetDriver = FailedNetDriver; }
 	FOnlineResultInformation Result;
 	Result.bWasSuccessful = false;
 	Result.ErrorId = ErrorId;
 	Result.ErrorText = ErrorText;
-	CleanUpSessions();
+	if (HasActiveSession())
+	{
+		CleanUpSessions();
+	}
 	OnSessionConnectionFailureEvent.Broadcast(Result);
 }
 
