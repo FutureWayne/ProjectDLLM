@@ -3,6 +3,7 @@
 #include "UI/ArenaStartupWidget.h"
 
 #include "ArenaLogChannels.h"
+#include "CommonLocalPlayer.h"
 #include "CommonUIExtensions.h"
 #include "CommonUserSubsystem.h"
 #include "Components/Widget.h"
@@ -10,11 +11,14 @@
 #include "Engine/LocalPlayer.h"
 #include "Framework/Application/IInputProcessor.h"
 #include "Framework/Application/SlateApplication.h"
-#include "InputCoreTypes.h"
+#include "Input/CommonUIActionRouterBase.h"
 #include "Input/Events.h"
+#include "InputCoreTypes.h"
 #include "Misc/App.h"
 #include "NativeGameplayTags.h"
+#include "PrimaryGameLayout.h"
 #include "UI/ArenaMenuNavButton.h"
+#include "Widgets/CommonActivatableWidgetContainer.h"
 #include "Widgets/SWindow.h"
 
 #define LOCTEXT_NAMESPACE "ArenaStartupWidget"
@@ -22,6 +26,7 @@
 namespace ArenaStartupWidget
 {
 	UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_UI_LAYER_MENU, "UI.Layer.Menu");
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_UI_LAYER_MODAL, "UI.Layer.Modal");
 
 	FText GetBuildInfoText()
 	{
@@ -137,7 +142,10 @@ void UArenaStartupWidget::NativeOnActivated()
 	BindUserSubsystem();
 	SetState(EArenaStartupState::WaitingForInput, true);
 	RegisterAnyInputProcessor();
-	SetFocus();
+	if (CanAcceptAnyInput())
+	{
+		SetFocus();
+	}
 }
 
 void UArenaStartupWidget::NativeOnDeactivated()
@@ -161,7 +169,7 @@ UWidget* UArenaStartupWidget::NativeGetDesiredFocusTarget() const
 
 FReply UArenaStartupWidget::NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent)
 {
-	if (CurrentSnapshot.State != EArenaStartupState::WaitingForInput)
+	if (!CanAcceptAnyInput())
 	{
 		return Super::NativeOnKeyDown(InGeometry, InKeyEvent);
 	}
@@ -177,7 +185,7 @@ FReply UArenaStartupWidget::NativeOnKeyDown(const FGeometry& InGeometry, const F
 
 FReply UArenaStartupWidget::NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
 {
-	if (CurrentSnapshot.State != EArenaStartupState::WaitingForInput)
+	if (!CanAcceptAnyInput())
 	{
 		return Super::NativeOnMouseButtonDown(InGeometry, InMouseEvent);
 	}
@@ -326,9 +334,55 @@ void UArenaStartupWidget::UnregisterAnyInputProcessor()
 	AnyInputProcessor.Reset();
 }
 
+bool UArenaStartupWidget::CanAcceptAnyInput() const
+{
+	if (!IsActivated() || CurrentSnapshot.State != EArenaStartupState::WaitingForInput || !IsVisible() || !GetIsEnabled())
+	{
+		return false;
+	}
+
+	if (ULocalPlayer* LocalPlayer = GetOwningLocalPlayer())
+	{
+		if (UCommonLocalPlayer* CommonLocalPlayer = Cast<UCommonLocalPlayer>(LocalPlayer))
+		{
+			if (UPrimaryGameLayout* PrimaryLayout = CommonLocalPlayer->GetRootUILayout())
+			{
+				if (const UCommonActivatableWidgetContainerBase* ModalLayer = PrimaryLayout->GetLayerWidget(ArenaStartupWidget::TAG_UI_LAYER_MODAL))
+				{
+					if (ModalLayer->GetActiveWidget() != nullptr)
+					{
+						return false;
+					}
+				}
+
+				const FGameplayTag ResolvedMenuLayerTag = MenuLayerTag.IsValid() ? MenuLayerTag : ArenaStartupWidget::TAG_UI_LAYER_MENU;
+				if (const UCommonActivatableWidgetContainerBase* MenuLayer = PrimaryLayout->GetLayerWidget(ResolvedMenuLayerTag))
+				{
+					const UCommonActivatableWidget* ActiveMenuWidget = MenuLayer->GetActiveWidget();
+					if (ActiveMenuWidget != nullptr && ActiveMenuWidget != this)
+					{
+						return false;
+					}
+				}
+			}
+		}
+
+		if (const UCommonUIActionRouterBase* ActionRouter = LocalPlayer->GetSubsystem<UCommonUIActionRouterBase>())
+		{
+			const UCommonActivatableWidget* LeafmostWidget = ActionRouter->GetLeafmostActivatableWidget();
+			if (LeafmostWidget != nullptr && LeafmostWidget != this)
+			{
+				return false;
+			}
+		}
+	}
+
+	return true;
+}
+
 bool UArenaStartupWidget::HandlePreprocessedKeyDown(const FKeyEvent& InKeyEvent)
 {
-	if (!IsActivated() || CurrentSnapshot.State != EArenaStartupState::WaitingForInput || !IsVisible())
+	if (!CanAcceptAnyInput())
 	{
 		return false;
 	}
@@ -357,7 +411,7 @@ bool UArenaStartupWidget::HandlePreprocessedKeyDown(const FKeyEvent& InKeyEvent)
 
 bool UArenaStartupWidget::HandlePreprocessedMouseButtonDown(const FPointerEvent& InMouseEvent)
 {
-	if (!IsActivated() || CurrentSnapshot.State != EArenaStartupState::WaitingForInput || !IsVisible())
+	if (!CanAcceptAnyInput())
 	{
 		return false;
 	}
@@ -380,6 +434,11 @@ bool UArenaStartupWidget::HandlePreprocessedMouseButtonDown(const FPointerEvent&
 		InMouseEvent.GetScreenSpacePosition(),
 		SlateApp.GetInteractiveTopLevelWindows());
 	if (!WidgetWindow.IsValid() || !WidgetsUnderMouse.IsValid() || WidgetsUnderMouse.GetWindow() != WidgetWindow)
+	{
+		return false;
+	}
+
+	if (!WidgetsUnderMouse.ContainsWidget(CachedWidget.Get()))
 	{
 		return false;
 	}

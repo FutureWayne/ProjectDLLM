@@ -1,0 +1,575 @@
+// Copyright Ludens Studio. All Rights Reserved.
+
+#include "GameMode/ArenaLobbyGameMode.h"
+
+#include "ArenaLogChannels.h"
+#include "CommonSessionSubsystem.h"
+#include "Engine/GameInstance.h"
+#include "Engine/NetConnection.h"
+#include "Engine/NetDriver.h"
+#include "Engine/World.h"
+#include "GameFramework/GameSession.h"
+#include "GameFramework/GameStateBase.h"
+#include "GameFramework/PlayerController.h"
+#include "GameState/ArenaLobbyGameState.h"
+#include "Kismet/GameplayStatics.h"
+#include "Net/Core/Connection/NetCloseResult.h"
+#include "Net/DataChannel.h"
+#include "Player/ArenaPlayerState.h"
+#include "Teams/ArenaTeamAgentInterface.h"
+
+AArenaLobbyGameMode::AArenaLobbyGameMode(const FObjectInitializer& ObjectInitializer)
+	: Super(ObjectInitializer)
+{
+	GameStateClass = AArenaLobbyGameState::StaticClass();
+	PlayerStateClass = AArenaPlayerState::StaticClass();
+	bUseSeamlessTravel = true;
+	LobbyTeamIds = { 1, 2 };
+}
+
+void AArenaLobbyGameMode::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	const UWorld* World = GetWorld();
+	const bool bIsNormalMatchTravel = bStartGameRequested || (World && World->IsInSeamlessTravel());
+	if (HasAuthority() && !bLobbyClosed && !bIsNormalMatchTravel && World)
+	{
+		const bool bHostExitingGame = EndPlayReason == EEndPlayReason::Quit
+			|| (GetNetMode() == NM_ListenServer && World->GetNetDriver() != nullptr);
+		if (bHostExitingGame)
+		{
+			CloseLobbyOnHostDeparture(/*bMarkVoluntarilyLeaving=*/false);
+		}
+	}
+
+	PendingPostLoginControllers.Reset();
+
+	Super::EndPlay(EndPlayReason);
+}
+
+void AArenaLobbyGameMode::InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage)
+{
+	Super::InitGame(MapName, Options, ErrorMessage);
+
+	bStartGameRequested = false;
+	bLobbyClosed = false;
+	PendingPostLoginControllers.Reset();
+
+	// Scope the 3v3 player cap to this lobby's GameSession instance without mutating global MaxPlayers config.
+	if (GameSession)
+	{
+		GameSession->MaxPlayers = ResolveMaxPlayerCount();
+	}
+}
+
+void AArenaLobbyGameMode::InitGameState()
+{
+	Super::InitGameState();
+
+	if (AArenaLobbyGameState* LobbyGameState = GetGameState<AArenaLobbyGameState>())
+	{
+		LobbyGameState->SetMaxPlayerCount(ResolveMaxPlayerCount());
+		LobbyGameState->SetLobbyClosed(bLobbyClosed);
+	}
+}
+
+void AArenaLobbyGameMode::PreLogin(const FString& Options, const FString& Address, const FUniqueNetIdRepl& UniqueId, FString& ErrorMessage)
+{
+	if (bLobbyClosed)
+	{
+		ErrorMessage = GetLobbyClosedErrorMessage();
+		FGameModeEvents::GameModePreLoginEvent.Broadcast(this, UniqueId, ErrorMessage);
+		return;
+	}
+
+	if (IsLobbyAtCapacity())
+	{
+		ErrorMessage = GetLobbyFullErrorMessage();
+		FGameModeEvents::GameModePreLoginEvent.Broadcast(this, UniqueId, ErrorMessage);
+		return;
+	}
+
+	if (UGameplayStatics::GetIntOption(Options, TEXT("SpectatorOnly"), 0) != 0)
+	{
+		ErrorMessage = GetLobbySpectatorRejectedErrorMessage();
+		FGameModeEvents::GameModePreLoginEvent.Broadcast(this, UniqueId, ErrorMessage);
+		return;
+	}
+
+	Super::PreLogin(Options, Address, UniqueId, ErrorMessage);
+}
+
+APlayerController* AArenaLobbyGameMode::Login(UPlayer* NewPlayer, ENetRole InRemoteRole, const FString& Portal,
+	const FString& Options, const FUniqueNetIdRepl& UniqueId, FString& ErrorMessage)
+{
+	if (bLobbyClosed)
+	{
+		ErrorMessage = GetLobbyClosedErrorMessage();
+		return nullptr;
+	}
+
+	const UNetConnection* IncomingConnection = Cast<UNetConnection>(NewPlayer);
+	if (IsLobbyAtCapacity(IncomingConnection))
+	{
+		ErrorMessage = GetLobbyFullErrorMessage();
+		return nullptr;
+	}
+
+	if (UGameplayStatics::GetIntOption(Options, TEXT("SpectatorOnly"), 0) != 0)
+	{
+		ErrorMessage = GetLobbySpectatorRejectedErrorMessage();
+		return nullptr;
+	}
+
+	APlayerController* NewPlayerController = Super::Login(NewPlayer, InRemoteRole, Portal, Options, UniqueId, ErrorMessage);
+	if (NewPlayerController)
+	{
+		PendingPostLoginControllers.Add(NewPlayerController);
+	}
+	return NewPlayerController;
+}
+
+void AArenaLobbyGameMode::PostLogin(APlayerController* NewPlayer)
+{
+	if (NewPlayer)
+	{
+		PendingPostLoginControllers.Remove(NewPlayer);
+	}
+
+	Super::PostLogin(NewPlayer);
+
+	if (!NewPlayer)
+	{
+		return;
+	}
+
+	if (bLobbyClosed && !NewPlayer->IsLocalController())
+	{
+		RejectRemotePlayerController(NewPlayer, GetLobbyClosedErrorMessage(), ENetCloseResult::HostClosedConnection);
+		return;
+	}
+
+	if (AArenaLobbyGameState* LobbyGameState = GetGameState<AArenaLobbyGameState>())
+	{
+		if (NewPlayer->IsLocalController() && NewPlayer->PlayerState && !bLobbyClosed)
+		{
+			LobbyGameState->SetHostPlayerState(NewPlayer->PlayerState);
+		}
+	}
+
+	if (AArenaPlayerState* ArenaPlayerState = NewPlayer->GetPlayerState<AArenaPlayerState>())
+	{
+		if (!ServerAssignTeamForPlayer(ArenaPlayerState) && !NewPlayer->IsLocalController())
+		{
+			RejectRemotePlayerController(NewPlayer, GetLobbyFullErrorMessage(), ENetCloseResult::JoinFailure);
+		}
+	}
+}
+
+void AArenaLobbyGameMode::Logout(AController* Exiting)
+{
+	if (APlayerController* ExitingPC = Cast<APlayerController>(Exiting))
+	{
+		PendingPostLoginControllers.Remove(ExitingPC);
+	}
+
+	bool bExitingPlayerWasHost = false;
+	if (AArenaLobbyGameState* LobbyGameState = GetGameState<AArenaLobbyGameState>())
+	{
+		if (Exiting)
+		{
+			LobbyGameState->ReleaseSlot(Exiting->PlayerState);
+		}
+		if (Exiting && Exiting->PlayerState && LobbyGameState->GetHostPlayerState() == Exiting->PlayerState)
+		{
+			bExitingPlayerWasHost = true;
+			LobbyGameState->SetHostPlayerState(nullptr);
+		}
+	}
+
+	Super::Logout(Exiting);
+
+	const UWorld* World = GetWorld();
+	const bool bIsNormalMatchTravel = bStartGameRequested || (World && World->IsInSeamlessTravel());
+	if (bExitingPlayerWasHost && HasAuthority() && !bLobbyClosed && !bIsNormalMatchTravel)
+	{
+		CloseLobbyOnHostDeparture(/*bMarkVoluntarilyLeaving=*/false);
+	}
+}
+
+void AArenaLobbyGameMode::StartGame()
+{
+	// Preserve the Blueprint entry point without bypassing caller validation.
+	const AArenaLobbyGameState* LobbyState = GetGameState<AArenaLobbyGameState>();
+	const APlayerState* Host = LobbyState ? LobbyState->GetHostPlayerState() : nullptr;
+	TryStartGame(Host ? Host->GetPlayerController() : nullptr);
+}
+
+bool AArenaLobbyGameMode::TryStartGame(const APlayerController* RequestingPlayer)
+{
+	if (!HasAuthority() || bLobbyClosed || bStartGameRequested || !IsValid(RequestingPlayer) || !RequestingPlayer->HasAuthority())
+	{
+		return false;
+	}
+
+	const AArenaLobbyGameState* LobbyState = GetGameState<AArenaLobbyGameState>();
+	const APlayerState* Host = LobbyState ? LobbyState->GetHostPlayerState() : nullptr;
+	if (!IsValid(Host) || RequestingPlayer->PlayerState != Host || !RequestingPlayer->IsLocalController())
+	{
+		UE_LOG(LogArena, Verbose, TEXT("AArenaLobbyGameMode::TryStartGame rejected non-host controller %s."), *GetNameSafe(RequestingPlayer));
+		return false;
+	}
+
+	UWorld* World = GetWorld();
+	if (!World || !World->NextURL.IsEmpty() || World->IsInSeamlessTravel())
+	{
+		return false;
+	}
+
+	bStartGameRequested = true;
+	bUseSeamlessTravel = true;
+	SetPreserveTeamOnLobbyPlayers(true);
+
+	const FString TargetURL = MatchTravelURL.IsEmpty()
+		? TEXT("/Game/Maps/PVP_Resize_and_Design?listen")
+		: MatchTravelURL;
+
+	UE_LOG(LogArena, Log, TEXT("AArenaLobbyGameMode::TryStartGame traveling to %s"), *TargetURL);
+	if (!ExecuteStartGameTravel(World, TargetURL))
+	{
+		bStartGameRequested = false;
+		SetPreserveTeamOnLobbyPlayers(false);
+		UE_LOG(LogArena, Log, TEXT("AArenaLobbyGameMode::TryStartGame travel to %s was refused; rolled back lobby start state."), *TargetURL);
+		return false;
+	}
+
+	return true;
+}
+
+bool AArenaLobbyGameMode::TryCloseLobbyByHost(const APlayerController* RequestingPlayer, const TSoftObjectPtr<UWorld>& FrontEndMap)
+{
+	if (!HasAuthority() || bLobbyClosed || bStartGameRequested || !IsValid(RequestingPlayer) || !RequestingPlayer->HasAuthority())
+	{
+		return false;
+	}
+
+	const AArenaLobbyGameState* LobbyState = GetGameState<AArenaLobbyGameState>();
+	const APlayerState* Host = LobbyState ? LobbyState->GetHostPlayerState() : nullptr;
+	if (!IsValid(Host) || RequestingPlayer->PlayerState != Host || !RequestingPlayer->IsLocalController())
+	{
+		UE_LOG(LogArena, Verbose, TEXT("AArenaLobbyGameMode::TryCloseLobbyByHost rejected non-host controller %s."), *GetNameSafe(RequestingPlayer));
+		return false;
+	}
+
+	UWorld* World = GetWorld();
+	if (!World || World->IsInSeamlessTravel())
+	{
+		return false;
+	}
+
+	UE_LOG(LogArena, Log, TEXT("AArenaLobbyGameMode::TryCloseLobbyByHost closing lobby for host %s."), *GetNameSafe(RequestingPlayer));
+	CloseLobbyOnHostDeparture(/*bMarkVoluntarilyLeaving=*/true);
+
+#if WITH_DEV_AUTOMATION_TESTS
+	if (HostCloseTravelOverrideForTesting)
+	{
+		HostCloseTravelOverrideForTesting(World, FrontEndMap);
+		return true;
+	}
+#endif
+
+	if (!FrontEndMap.IsNull())
+	{
+		UGameplayStatics::OpenLevelBySoftObjectPtr(World, FrontEndMap, true);
+	}
+	else if (UGameInstance* GameInstance = GetGameInstance())
+	{
+		GameInstance->ReturnToMainMenu();
+	}
+
+	return true;
+}
+
+bool AArenaLobbyGameMode::ExecuteStartGameTravel(UWorld* World, const FString& TargetURL)
+{
+	if (!World)
+	{
+		return false;
+	}
+
+#if WITH_DEV_AUTOMATION_TESTS
+	if (StartGameTravelOverrideForTesting)
+	{
+		return StartGameTravelOverrideForTesting(World, TargetURL);
+	}
+#endif
+
+	const bool bTravelAccepted = World->ServerTravel(TargetURL, false, false);
+	return bTravelAccepted && (!World->NextURL.IsEmpty() || World->IsInSeamlessTravel());
+}
+
+void AArenaLobbyGameMode::SetPreserveTeamOnLobbyPlayers(bool bPreserve) const
+{
+	if (!GameState)
+	{
+		return;
+	}
+
+	for (APlayerState* PlayerState : GameState->PlayerArray)
+	{
+		if (AArenaPlayerState* ArenaPlayerState = Cast<AArenaPlayerState>(PlayerState))
+		{
+			const int32 PlayerTeamId = ArenaPlayerState->GetTeamId();
+			const bool bShouldPreserve = bPreserve
+				&& !ArenaPlayerState->IsInactive()
+				&& !ArenaPlayerState->IsOnlyASpectator()
+				&& PlayerTeamId != INDEX_NONE
+				&& LobbyTeamIds.Contains(static_cast<uint8>(PlayerTeamId));
+			ArenaPlayerState->SetPreserveTeamOnNextTravel(bShouldPreserve);
+		}
+	}
+}
+
+EArenaLobbySeatResult AArenaLobbyGameMode::TryMoveToLobbySlot(AArenaPlayerState* Player, int32 TeamId, int32 SlotIndex)
+{
+	AArenaLobbyGameState* LobbyState = GetGameState<AArenaLobbyGameState>();
+	const UWorld* World = GetWorld();
+	if (!HasAuthority() || bLobbyClosed || !LobbyState || !IsValid(Player) || !LobbyState->HasLobbySlot(Player)
+		|| bStartGameRequested || !World || !World->NextURL.IsEmpty() || World->IsInSeamlessTravel()
+		|| (TeamId != 1 && TeamId != 2) || !LobbyTeamIds.Contains(static_cast<uint8>(TeamId)))
+	{
+		return EArenaLobbySeatResult::Rejected;
+	}
+	return LobbyState->TrySeatPlayer(Player, TeamId, SlotIndex);
+}
+
+int32 AArenaLobbyGameMode::GetCurrentLobbyOccupancy(const UNetConnection* ExcludingConnection) const
+{
+	const AArenaLobbyGameState* LobbyGameState = GetGameState<AArenaLobbyGameState>();
+	const int32 GameModeCount = FMath::Max(0, NumPlayers + NumTravellingPlayers + NumSpectators);
+	const int32 SeatedCount = LobbyGameState ? LobbyGameState->GetOccupiedSeatCount() : 0;
+
+	int32 PendingPostLoginCount = 0;
+	for (const TWeakObjectPtr<APlayerController>& WeakPC : PendingPostLoginControllers)
+	{
+		if (const APlayerController* PendingPC = WeakPC.Get())
+		{
+			if (!PendingPC->PlayerState || !PendingPC->PlayerState->IsInactive())
+			{
+				++PendingPostLoginCount;
+			}
+		}
+	}
+
+	int32 PendingWelcomedConnections = 0;
+	const UWorld* World = GetWorld();
+	if (const UNetDriver* NetDriver = World ? World->GetNetDriver() : nullptr)
+	{
+		for (const UNetConnection* Connection : NetDriver->ClientConnections)
+		{
+			if (IsValid(Connection)
+				&& Connection != ExcludingConnection
+				&& Connection->GetConnectionState() != USOCK_Closed
+				&& Connection->ClientLoginState == EClientLoginState::Welcomed
+				&& !IsValid(Connection->PlayerController))
+			{
+				++PendingWelcomedConnections;
+			}
+		}
+	}
+
+	return FMath::Max(GameModeCount, SeatedCount) + PendingPostLoginCount + PendingWelcomedConnections;
+}
+
+bool AArenaLobbyGameMode::IsLobbyAtCapacity(const UNetConnection* ExcludingConnection) const
+{
+	const AArenaLobbyGameState* LobbyGameState = GetGameState<AArenaLobbyGameState>();
+	const int32 MaxCapacity = LobbyGameState ? LobbyGameState->GetMaxPlayerCount() : ResolveMaxPlayerCount();
+	return GetCurrentLobbyOccupancy(ExcludingConnection) >= FMath::Max(2, MaxCapacity);
+}
+
+FString AArenaLobbyGameMode::GetLobbyFullErrorMessage()
+{
+	return TEXT("The lobby is full.");
+}
+
+FString AArenaLobbyGameMode::GetLobbyClosedErrorMessage()
+{
+	return TEXT("The host has left and the lobby has been closed.");
+}
+
+FString AArenaLobbyGameMode::GetLobbySpectatorRejectedErrorMessage()
+{
+	return TEXT("Spectators are not allowed in the lobby.");
+}
+
+bool AArenaLobbyGameMode::ServerAssignTeamForPlayer(AArenaPlayerState* ArenaPlayerState)
+{
+	AArenaLobbyGameState* LobbyState = GetGameState<AArenaLobbyGameState>();
+	if (!HasAuthority() || !LobbyState || !ArenaPlayerState)
+	{
+		return false;
+	}
+
+	if (ArenaPlayerState->IsOnlyASpectator())
+	{
+		LobbyState->ReleaseSlot(ArenaPlayerState);
+		ArenaPlayerState->SetGenericTeamId(FGenericTeamId::NoTeam);
+		return true;
+	}
+
+	if (LobbyState->HasLobbySlot(ArenaPlayerState))
+	{
+		return true;
+	}
+
+	const int32 ExistingTeamId = ArenaPlayerState->GetTeamId();
+	const int32 Capacity = FMath::Min(AArenaLobbyGameState::SlotsPerTeam, LobbyState->GetMaxPlayerCount() / 2);
+	int32 BestTeam = INDEX_NONE;
+	int32 BestSlot = INDEX_NONE;
+	int32 LowestCount = Capacity;
+	for (uint8 TeamId : LobbyTeamIds)
+	{
+		if (TeamId != 1 && TeamId != 2)
+		{
+			continue;
+		}
+
+		int32 Count = 0;
+		int32 FirstOpen = INDEX_NONE;
+		for (int32 Index = 0; Index < Capacity; ++Index)
+		{
+			if (LobbyState->GetSlotOccupant(TeamId, Index))
+			{
+				++Count;
+			}
+			else if (FirstOpen == INDEX_NONE)
+			{
+				FirstOpen = Index;
+			}
+		}
+		if (FirstOpen == INDEX_NONE)
+		{
+			continue;
+		}
+
+		if (TeamId == ExistingTeamId || Count < LowestCount || (Count == LowestCount && TeamId < BestTeam))
+		{
+			BestTeam = TeamId;
+			BestSlot = FirstOpen;
+			LowestCount = Count;
+			if (TeamId == ExistingTeamId)
+			{
+				break;
+			}
+		}
+	}
+
+	if (BestSlot == INDEX_NONE || LobbyState->TrySeatPlayer(ArenaPlayerState, BestTeam, BestSlot) != EArenaLobbySeatResult::Seated)
+	{
+		ArenaPlayerState->SetGenericTeamId(FGenericTeamId::NoTeam);
+		return false;
+	}
+
+	return true;
+}
+
+int32 AArenaLobbyGameMode::ResolveMaxPlayerCount() const
+{
+	return FMath::Clamp(MaxLobbyPlayers, 2, 2 * AArenaLobbyGameState::SlotsPerTeam);
+}
+
+void AArenaLobbyGameMode::CloseLobbyOnHostDeparture(bool bMarkVoluntarilyLeaving)
+{
+	if (!HasAuthority() || bLobbyClosed)
+	{
+		return;
+	}
+
+	bLobbyClosed = true;
+
+	if (AArenaLobbyGameState* LobbyGameState = GetGameState<AArenaLobbyGameState>())
+	{
+		LobbyGameState->SetLobbyClosed(true);
+		LobbyGameState->SetHostPlayerState(nullptr);
+	}
+
+	DisconnectRemoteClientsForLobbyClose();
+
+	if (const UGameInstance* GameInstance = GetGameInstance())
+	{
+		if (UCommonSessionSubsystem* SessionSubsystem = GameInstance->GetSubsystem<UCommonSessionSubsystem>())
+		{
+			if (bMarkVoluntarilyLeaving)
+			{
+				SessionSubsystem->MarkWorldVoluntarilyLeaving(GetWorld());
+			}
+			if (SessionSubsystem->HasActiveSession() || SessionSubsystem->IsSessionBusy())
+			{
+				SessionSubsystem->CloseAndCleanUpHostedSession();
+			}
+		}
+	}
+}
+
+void AArenaLobbyGameMode::DisconnectRemoteClientsForLobbyClose() const
+{
+	const UWorld* World = GetWorld();
+	UNetDriver* NetDriver = World ? World->GetNetDriver() : nullptr;
+	if (!NetDriver)
+	{
+		return;
+	}
+
+	// Copy the connection array because closing a connection can mutate ClientConnections.
+	TArray<TObjectPtr<UNetConnection>> RemoteConnections = NetDriver->ClientConnections;
+	for (UNetConnection* Connection : RemoteConnections)
+	{
+		if (!IsValid(Connection) || Connection->GetConnectionState() == USOCK_Closed)
+		{
+			continue;
+		}
+
+		if (Connection->Channels.IsValidIndex(0) && Connection->Channels[0])
+		{
+			FString FailureMessage = GetLobbyClosedErrorMessage();
+			Connection->SendCloseReason(ENetCloseResult::HostClosedConnection);
+			FNetControlMessage<NMT_Failure>::Send(Connection, FailureMessage);
+			Connection->FlushNet(true);
+			Connection->Close(ENetCloseResult::HostClosedConnection);
+		}
+		else
+		{
+			Connection->SetConnectionState(USOCK_Closed);
+		}
+	}
+}
+
+void AArenaLobbyGameMode::RejectRemotePlayerController(APlayerController* RemotePlayer, const FString& FailureMessage,
+	ENetCloseResult CloseResult) const
+{
+	if (!IsValid(RemotePlayer) || RemotePlayer->IsLocalController())
+	{
+		return;
+	}
+
+	if (UNetConnection* Connection = Cast<UNetConnection>(RemotePlayer->Player))
+	{
+		if (Connection->GetConnectionState() != USOCK_Closed)
+		{
+			if (Connection->Channels.IsValidIndex(0) && Connection->Channels[0])
+			{
+				FString FailureCopy = FailureMessage;
+				Connection->SendCloseReason(CloseResult);
+				FNetControlMessage<NMT_Failure>::Send(Connection, FailureCopy);
+				Connection->FlushNet(true);
+				Connection->Close(CloseResult);
+			}
+			else
+			{
+				Connection->SetConnectionState(USOCK_Closed);
+			}
+		}
+	}
+
+	RemotePlayer->Destroy();
+}

@@ -2,13 +2,16 @@
 
 Upstream: Epic UE 5.8.3 OnlineSubsystemSteam (5.8.3-release). Source and descriptor copied without binaries or intermediates. The project plugin overrides the engine plugin of the same name.
 
-Local changes isolate lobby search data per query, filter updates against the expected lobby IDs, and retire cancelled tasks without clearing a replacement query. See SteamLobbySearchState.h and CommonUser session regression tests. Keep these changes when updating the engine plugin.
+Keep the following local changes when upgrading the plugin.
 
-Imported source whitespace is normalized; copyright headers and upstream behavior are preserved except for the documented lobby search fix.
+- Each search tracks its own expected lobby IDs. Cancelled tasks cannot clear a newer search. See `SteamLobbySearchState.h` and the original [search isolation patch](LOCAL_CHANGES.patch) against the whitespace-normalized upstream files.
+- In `OnlineSessionInterfaceSteam.cpp`, set `bHosting` on creation and clear it on join. UE 5.9 initializes both named-session constructors to false. Steam can transfer ownership after the original host leaves, so ownership alone cannot identify the host.
+- In `OnlineSessionAsyncLobbySteam.cpp`, both `FillMembersFromLobbyData` and `FOnlineAsyncTaskSteamUpdateLobby::Tick` call `ShouldSteamLobbyBeJoinable`. Only the original host can reopen a lobby when a seat becomes available. Closing the room disables joins before session cleanup.
+- Map Steam `JoinLobby` responses `k_EChatRoomEnterResponseFull` and `k_EChatRoomEnterResponseDoesntExist` to `SessionIsFull` and `SessionDoesNotExist` so the frontend can explain the failure.
+
+Run `Online.Steam.Session.HostFlagAndLobbyJoinability` in `SteamLobbySearchStateTests.cpp` to verify creator and guest flags, capacity changes, and closure. The test uses LAN sessions and requires no live Steam account.
 
 Installed upstream build: UE 5.8.3, changelist 58210709.
-
-Review [LOCAL_CHANGES.patch](LOCAL_CHANGES.patch) for the focused changes against whitespace-normalized upstream files. New files are SteamLobbySearchState.h and SteamLobbySearchStateTests.cpp.
 
 Each task owns a thread-safe expected/received lobby set. Lobby update events accept only IDs expected by the active query; duplicates do not advance completion. Cancelled tasks retire without clearing another task's state. Steam supplies no query ID with a LobbyDataUpdate: a late update for an ID also expected by the retry may refresh that lobby, but unrelated lobby IDs cannot enter the retry.
 

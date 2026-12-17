@@ -251,6 +251,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FCommonSessionOnDestroySessionReque
  */
 DECLARE_MULTICAST_DELEGATE_OneParam(FCommonSessionOnPreClientTravel, FString& /*URL*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FCommonSessionOnCleanupComplete, bool);
+DECLARE_DELEGATE_FiveParams(FCommonSessionTranslateNetworkFailure, UWorld* /*World*/, UNetDriver* /*NetDriver*/, ENetworkFailure::Type /*FailureType*/, const FString& /*RawReason*/, FOnlineResultInformation& /*InOutResult*/);
 
 /**
  * Event triggered at different points in the session ecosystem that represent a user-presentable state of the session.
@@ -314,6 +315,16 @@ public:
 	UFUNCTION(BlueprintCallable, Category=Session)
 	virtual void CleanUpSessions();
 
+	/** Immediately stops advertising / accepting joins on a hosted session and cleans it up. */
+	UFUNCTION(BlueprintCallable, Category=Session)
+	virtual void CloseAndCleanUpHostedSession();
+
+	/** Suppresses unexpected disconnect recovery for a world the local player is intentionally leaving. */
+	void MarkWorldVoluntarilyLeaving(UWorld* World);
+
+	/** True during completion callbacks when connection failure recovery will present the error after returning to the frontend. */
+	bool IsConnectionRecoveryPending() const { return bPendingConnectionRecovery; }
+
 	UFUNCTION(BlueprintPure, Category=Session)
 	bool IsSessionBusy() const;
 
@@ -321,6 +332,8 @@ public:
 	FCommonSessionOnCleanupComplete OnSessionCleanupCompleteEvent;
 	/** Connection failures after a completed operation, such as a host disconnect. */
 	FCommonSessionOnJoinSessionComplete OnSessionConnectionFailureEvent;
+	/** Optional game-level translator for classifying network/session failures (e.g. lobby full or host closed lobby). */
+	FCommonSessionTranslateNetworkFailure OnTranslateNetworkFailure;
 
 	//////////////////////////////////////////////////////////////////////
 	// Events
@@ -483,6 +496,10 @@ protected:
 	double OperationDeadline = 0.0;
 	FTSTicker::FDelegateHandle OperationTicker;
 	TWeakObjectPtr<UWorld> TravelSourceWorld;
+	TWeakObjectPtr<UWorld> VoluntarilyLeavingWorld;
+	TWeakObjectPtr<UWorld> RecoveringWorld;
+	TWeakObjectPtr<UNetDriver> RecoveringNetDriver;
+	bool bPendingConnectionRecovery = false;
 	TWeakObjectPtr<APlayerController> JoiningPlayer;
 	UPROPERTY(Transient)
 	TObjectPtr<UCommonSession_SearchResult> QueuedJoin;
@@ -500,7 +517,7 @@ protected:
 	void ContinueQueuedJoin();
 	bool TickOperation(float DeltaTime);
 	void NetworkSessionFailure(UWorld* World, UNetDriver* NetDriver, ENetworkFailure::Type FailureType, const FString& Reason);
-	void RecoverConnection(const FString& ErrorId, const FText& ErrorText);
+	void RecoverConnection(const FString& ErrorId, const FText& ErrorText, bool bAllowWithoutActiveSession = false, UWorld* FailedWorld = nullptr, UNetDriver* FailedNetDriver = nullptr);
 
 	/** The travel URL that will be used after session operations are complete */
 	FString PendingTravelURL;

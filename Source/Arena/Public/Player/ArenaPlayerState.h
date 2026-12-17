@@ -27,6 +27,7 @@ public:
 	AArenaPlayerState();
 	
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+	virtual void CopyProperties(APlayerState* PlayerState) override;
 
 	// Implement IAbilitySystemInterface
 	virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override;
@@ -55,6 +56,19 @@ public:
 	{
 		return GenericTeamIdToInteger(MyTeamID);
 	}
+
+	/** Only the latest local request can report a conflict. Successful moves are replicated through Seats. */
+	void RequestLobbySlot(int32 TeamId, int32 SlotIndex, FSimpleDelegate OnSlotTaken = FSimpleDelegate());
+	void ClearLobbySlotCallback(const UObject* Listener);
+
+	/** Authority-only one-shot handoff flag set by AArenaLobbyGameMode right before seamless travel into a match. */
+	void SetPreserveTeamOnNextTravel(bool bInPreserve);
+
+	/** Returns true while this PlayerState is still carrying a lobby team waiting for SeamlessTravel CopyProperties. */
+	bool IsPendingLobbyTeamPreservation() const;
+
+	/** Authority-only query/consume helper used by UArenaTeamCreationComponent on match entry. */
+	bool ConsumePreservedLobbyTeam();
 
 	// Adds a specified number of stacks to the tag (does nothing if StackCount is below 1)
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category=Teams)
@@ -88,6 +102,15 @@ protected:
 	TObjectPtr<UArenaCombatSet> ArenaCombatSet;
 	
 private:
+	UFUNCTION(Server, Reliable)
+	void ServerRequestLobbySlot(int32 TeamId, int32 SlotIndex, uint32 RequestId);
+
+	UFUNCTION(Client, Reliable)
+	void ClientLobbySlotTaken(uint32 RequestId);
+
+	uint32 LobbySlotRequestId = 0;
+	FSimpleDelegate LobbySlotTakenCallback;
+
 	UFUNCTION()
 	void OnRep_MyTeamID(FGenericTeamId OldTeamID);
 
@@ -102,4 +125,7 @@ private:
 	FOnArenaTeamIndexChangedDelegate OnTeamChangedDelegate;
 
 	FArenaAbilitySet_GrantedHandles AbilitySetHandles;
+
+	bool bPreserveTeamOnNextTravel = false;
+	bool bHasPreservedLobbyTeam = false;
 };

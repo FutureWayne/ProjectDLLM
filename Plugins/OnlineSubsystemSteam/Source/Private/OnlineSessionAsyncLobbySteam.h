@@ -154,6 +154,7 @@ public:
 		SessionName(InSessionName),
 		LobbyId(InLobbyId.AsShared())
 	{
+		FMemory::Memzero(CallbackResults);
 	}
 
 	/**
@@ -432,6 +433,12 @@ ELobbyType BuildLobbyType(FOnlineSessionSettings* SessionSettings);
  * @return true if successful, false otherwise
  */
 bool FillSessionFromLobbyData(FOnlineSubsystemSteam* SteamSubsystem, const FUniqueNetIdSteam& LobbyId, class FOnlineSession& Session, FOnlineSessionSearchResult* SearchData = nullptr);
+
+/**
+ * Determines whether a Steam lobby should currently be marked joinable.
+ * Only the original host session may keep or reopen joinability while join-in-progress is enabled and capacity remains.
+ */
+bool ShouldSteamLobbyBeJoinable(const class FNamedOnlineSession& Session, int32 LobbyMemberCount, int32 MaxLobbyMembers);
 
 /**
  *	Populate an FSession data structure from the data stored with the members of the lobby
