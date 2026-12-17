@@ -17,6 +17,11 @@
 取消或清理输入后自动恢复。控制器只读取以当前 Pawn 为 Avatar 的 ASC，避免换角色后
 使用上一个角色的状态。无需新增复制字段或更改共享设置中的普通灵敏度值。
 
+手柄右摇杆单独绑定 `IA_LookGamepad` 和 `InputTag.LookGamepad`。普通与瞄准档位共用上述
+技能激活判定，分别读取手柄灵敏度和独立的轴反转设置。普通第 4 档沿用 60 Hz 下的
+基础转速，转向增量按帧时长折算。左右摇杆的径向死区由映射上的
+`UArenaGamepadDeadZone` 读取，避免对鼠标或键盘输入应用摇杆死区。
+
 回归测试：`Arena.Input.MouseSensitivity.SettingsToLookInput`，覆盖设置页使用的反射 setter
 到实际控制器转向输入、独立轴倍率、轴反转、恢复数值、存档序列化与输入屏蔽。
 `Arena.Input.MouseSensitivity.SecondaryGrenadeTargeting` 覆盖真实 GAS 输入处理、激活、

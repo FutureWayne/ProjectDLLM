@@ -20,19 +20,22 @@ public:
 
 	/** UGameSettingValue */
 	virtual void StoreInitial() override;
+	virtual bool HasChangedFromInitial() const override;
 	virtual void ResetToDefault() override;
 	virtual void RestoreToInitial() override;
 
 	/** UGameSettingValueDiscrete */
 	virtual void SetDiscreteOptionByIndex(int32 Index) override;
 	virtual int32 GetDiscreteOptionIndex() const override;
+	virtual int32 GetDiscreteOptionDefaultIndex() const override;
 	virtual TArray<FText> GetDiscreteOptions() const override;
 
 protected:
 	/** UGameSettingValue */
 	virtual void OnInitialized() override;
-	virtual void OnApply() override;
+	virtual void OnGatherEditState(FGameSettingEditableState& InOutEditState) const override;
 
 protected:
 	TArray<FString> AvailableCultureNames;
+	int32 InitialIndex = 0;
 };

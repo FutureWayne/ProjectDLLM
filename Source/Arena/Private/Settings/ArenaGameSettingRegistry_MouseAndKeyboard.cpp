@@ -12,7 +12,6 @@
 #include "Settings/ArenaSettingsLocal.h"
 #include "Settings/ArenaSettingsShared.h"
 #include "Player/ArenaLocalPlayer.h"
-#include "PlayerMappableInputConfig.h"
 
 class ULocalPlayer;
 
@@ -130,88 +129,37 @@ UGameSettingCollection* UArenaGameSettingRegistry::InitializeMouseAndKeyboardSet
 		//----------------------------------------------------------------------------------
 	}
 
-	// Bindings for Mouse & Keyboard - Automatically Generated
-	////////////////////////////////////////////////////////////////////////////////////
+	const UEnhancedInputLocalPlayerSubsystem* Subsystem = InLocalPlayer->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>();
+	const UEnhancedInputUserSettings* UserSettings = Subsystem ? Subsystem->GetUserSettings() : nullptr;
+	const UEnhancedPlayerMappableKeyProfile* Profile = UserSettings ? UserSettings->GetActiveKeyProfile() : nullptr;
+	if (Profile)
 	{
-		UGameSettingCollection* KeyBinding = NewObject<UGameSettingCollection>();
-		KeyBinding->SetDevName(TEXT("KeyBindingCollection"));
-		KeyBinding->SetDisplayName(LOCTEXT("KeyBindingCollection_Name", "Keyboard & Mouse"));
-		Screen->AddSetting(KeyBinding);
+		TArray<FName> MappingNames;
+		Profile->GetPlayerMappingRows().GetKeys(MappingNames);
+		MappingNames.Sort(FNameLexicalLess());
 
-		const UEnhancedInputLocalPlayerSubsystem* EISubsystem = InLocalPlayer->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>();
-		const UEnhancedInputUserSettings* UserSettings = EISubsystem->GetUserSettings();
-
-		// If you want to just get one profile pair, then you can do UserSettings->GetCurrentProfile
-
-		// A map of key bindings mapped to their display category
-		TMap<FString, UGameSettingCollection*> CategoryToSettingCollection;
-
-		// Returns an existing setting collection for the display category if there is one.
-		// If there isn't one, then it will create a new one and initialize it
-		auto GetOrCreateSettingCollection = [&CategoryToSettingCollection, &Screen](FText DisplayCategory) -> UGameSettingCollection*
+		TMap<FString, UGameSettingCollection*> Categories;
+		for (FName Name : MappingNames)
 		{
-			static const FString DefaultDevName = TEXT("Default_KBM");
-			static const FText DefaultDevDisplayName = NSLOCTEXT("ArenaInputSettings", "ArenaInputDefaults", "Default Experiences");
-
-			if (DisplayCategory.IsEmpty())
+			const FKeyMappingRow& Row = Profile->GetPlayerMappingRows().FindChecked(Name);
+			UArenaSettingKeyboardInput* Binding = NewObject<UArenaSettingKeyboardInput>();
+			if (!Binding->InitializeInputData(*Profile, Row))
 			{
-				DisplayCategory = DefaultDevDisplayName;
+				continue;
 			}
-			
-			FString DisplayCatString = DisplayCategory.ToString();
-			
-			if (UGameSettingCollection** ExistingCategory = CategoryToSettingCollection.Find(DisplayCatString))
+
+			const FText Category = Row.Mappings.begin()->GetDisplayCategory();
+			UGameSettingCollection*& Collection = Categories.FindOrAdd(Category.ToString());
+			if (!Collection)
 			{
-				return *ExistingCategory;
+				Collection = NewObject<UGameSettingCollection>();
+				Collection->SetDevName(FName(TEXT("KeyBindings_") + Name.ToString()));
+				Collection->SetDisplayName(Category.IsEmpty() ? LOCTEXT("KeyBindingCollection_Name", "Key Bindings") : Category);
+				Screen->AddSetting(Collection);
 			}
-			
-			UGameSettingCollection* ConfigSettingCollection = NewObject<UGameSettingCollection>();
-			ConfigSettingCollection->SetDevName(FName(DisplayCatString));
-			ConfigSettingCollection->SetDisplayName(DisplayCategory);
-			Screen->AddSetting(ConfigSettingCollection);
-			CategoryToSettingCollection.Add(DisplayCatString, ConfigSettingCollection);
-			
-			return ConfigSettingCollection;
-		};
 
-		static TSet<FName> CreatedMappingNames;
-		CreatedMappingNames.Reset();
-		
-		for (const TPair<FGameplayTag, TObjectPtr<UEnhancedPlayerMappableKeyProfile>>& ProfilePair : UserSettings->GetAllSavedKeyProfiles())
-		{
-			const FGameplayTag& ProfileName = ProfilePair.Key;
-			const TObjectPtr<UEnhancedPlayerMappableKeyProfile>& Profile = ProfilePair.Value;
-
-			for (const TPair<FName, FKeyMappingRow>& RowPair : Profile->GetPlayerMappingRows())
-			{
-				// Create a setting row for anything with valid mappings and that we haven't created yet
-				if (RowPair.Value.HasAnyMappings() /* && !CreatedMappingNames.Contains(RowPair.Key)*/)
-				{
-					// We only want keyboard keys on this settings screen, so we will filter down by mappings
-					// that are set to keyboard keys
-					FPlayerMappableKeyQueryOptions Options = {};
-					Options.KeyToMatch = EKeys::W;
-					Options.bMatchBasicKeyTypes = true;
-															
-					const FText& DesiredDisplayCategory = RowPair.Value.Mappings.begin()->GetDisplayCategory();
-					
-					if (UGameSettingCollection* Collection = GetOrCreateSettingCollection(DesiredDisplayCategory))
-					{
-						// Create the settings widget and initialize it, adding it to this config's section
-						UArenaSettingKeyboardInput* InputBinding = NewObject<UArenaSettingKeyboardInput>();
-
-						InputBinding->InitializeInputData(Profile, RowPair.Value, Options);
-						InputBinding->AddEditCondition(WhenPlatformSupportsMouseAndKeyboard);
-
-						Collection->AddSetting(InputBinding);
-						CreatedMappingNames.Add(RowPair.Key);
-					}
-					else
-					{
-						ensure(false);
-					}
-				}
-			}
+			Binding->AddEditCondition(WhenPlatformSupportsMouseAndKeyboard);
+			Collection->AddSetting(Binding);
 		}
 	}
 

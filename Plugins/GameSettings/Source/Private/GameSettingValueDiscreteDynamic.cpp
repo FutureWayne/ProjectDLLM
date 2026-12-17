@@ -113,6 +113,11 @@ void UGameSettingValueDiscreteDynamic::StoreInitial()
 	InitialValue = GetValueAsString();
 }
 
+bool UGameSettingValueDiscreteDynamic::HasChangedFromInitial() const
+{
+	return !AreOptionsEqual(GetValueAsString(), InitialValue);
+}
+
 void UGameSettingValueDiscreteDynamic::ResetToDefault()
 {
 	if (DefaultValue.IsSet())

@@ -4,6 +4,7 @@
 #include "GameState/ArenaGameState.h"
 
 #include "AbilitySystem/ArenaAbilitySystemComponent.h"
+#include "CoreGlobals.h"
 #include "Engine/World.h"
 #include "GameFramework/GameplayMessageSubsystem.h"
 #include "GameplayEffectTypes.h"
@@ -26,6 +27,34 @@ void AArenaGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutL
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 
 	DOREPLIFETIME(ThisClass, MatchFinaleData);
+	DOREPLIFETIME(ThisClass, ServerFrameRate);
+}
+
+void AArenaGameState::UpdateServerTimeSeconds()
+{
+	Super::UpdateServerTimeSeconds();
+
+	if (GetNetMode() == NM_Standalone || !HasAuthority())
+	{
+		return;
+	}
+
+	// Count actual frames against real time, even when the final phase changes time dilation.
+	const double Now = GetWorld()->GetRealTimeSeconds();
+	if (RateSampleStartSeconds >= 0.0)
+	{
+		const double Seconds = Now - RateSampleStartSeconds;
+		if (Seconds < 1.0)
+		{
+			return;
+		}
+
+		const double Rate = static_cast<double>(GFrameCounter - RateSampleStartFrame) / Seconds;
+		ServerFrameRate = static_cast<uint16>(FMath::Clamp(FMath::RoundToInt(Rate), 1, static_cast<int32>(MAX_uint16)));
+	}
+
+	RateSampleStartSeconds = Now;
+	RateSampleStartFrame = GFrameCounter;
 }
 
 void AArenaGameState::PreInitializeComponents()

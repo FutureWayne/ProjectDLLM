@@ -42,6 +42,9 @@ public:
 	virtual void SeamlessTravelTransitionCheckpoint(bool bToTransitionMap) override;
 	//~End of AGameStateBase interface
 
+	/** Latest measured server rate. Zero means no network sample is available yet. */
+	uint16 GetServerFrameRate() const { return ServerFrameRate; }
+
 	//~IAbilitySystemInterface
 	virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override;
 	//~End of IAbilitySystemInterface
@@ -97,6 +100,7 @@ public:
 	void MulticastReliableMessageToClients(const FArenaVerbMessage Message);
 
 protected:
+	virtual void UpdateServerTimeSeconds() override;
 	virtual void OnRep_ReplicatedWorldTimeSecondsDouble() override;
 
 private:
@@ -111,6 +115,13 @@ private:
 
 	UPROPERTY(VisibleAnywhere, Category = "Arena|GameState")
 	TObjectPtr<UArenaAbilitySystemComponent> AbilitySystemComponent;
+
+	// Share the existing server clock timer instead of ticking the game state.
+	UPROPERTY(Replicated, Transient)
+	uint16 ServerFrameRate = 0;
+
+	uint64 RateSampleStartFrame = 0;
+	double RateSampleStartSeconds = -1.0;
 
 	UPROPERTY(ReplicatedUsing = OnRep_MatchFinaleData)
 	FArenaMatchFinaleData MatchFinaleData;

@@ -24,17 +24,25 @@ void UArenaSettingValueDiscrete_Resolution::OnInitialized()
 
 void UArenaSettingValueDiscrete_Resolution::StoreInitial()
 {
-	// Ignored
+	const UGameUserSettings* Settings = GEngine->GetGameUserSettings();
+	InitialResolution = Settings->GetScreenResolution();
+	InitialWindowMode = Settings->GetFullscreenMode();
+}
+
+bool UArenaSettingValueDiscrete_Resolution::HasChangedFromInitial() const
+{
+	return GEngine->GetGameUserSettings()->GetScreenResolution() != InitialResolution;
 }
 
 void UArenaSettingValueDiscrete_Resolution::ResetToDefault()
 {
-	// Ignored
+	SetDiscreteOptionByIndex(GetDiscreteOptionDefaultIndex());
 }
 
 void UArenaSettingValueDiscrete_Resolution::RestoreToInitial()
 {
-	// Ignored
+	GEngine->GetGameUserSettings()->SetScreenResolution(InitialResolution);
+	NotifySettingChanged(EGameSettingChangeReason::RestoreToInitial);
 }
 
 void UArenaSettingValueDiscrete_Resolution::SetDiscreteOptionByIndex(int32 Index)
@@ -53,6 +61,11 @@ int32 UArenaSettingValueDiscrete_Resolution::GetDiscreteOptionIndex() const
 	return FindIndexOfDisplayResolutionForceValid(UserSettings->GetScreenResolution());
 }
 
+int32 UArenaSettingValueDiscrete_Resolution::GetDiscreteOptionDefaultIndex() const
+{
+	return FindClosestResolutionIndex(GEngine->GetGameUserSettings()->GetDesktopResolution());
+}
+
 TArray<FText> UArenaSettingValueDiscrete_Resolution::GetDiscreteOptions() const
 {
 	TArray<FText> ReturnResolutionTexts;
@@ -69,7 +82,17 @@ void UArenaSettingValueDiscrete_Resolution::OnDependencyChanged()
 {
 	const FIntPoint CurrentResolution = GEngine->GetGameUserSettings()->GetScreenResolution();
 	SelectAppropriateResolutions();
-	SetDiscreteOptionByIndex(FindClosestResolutionIndex(CurrentResolution));
+	// Undo may restore the exact window size before restoring the window mode.
+	if (LastWindowMode == InitialWindowMode && CurrentResolution == InitialResolution)
+	{
+		return;
+	}
+
+	const int32 Index = FindClosestResolutionIndex(CurrentResolution);
+	if (Resolutions.IsValidIndex(Index) && Resolutions[Index]->GetResolution() != CurrentResolution)
+	{
+		GEngine->GetGameUserSettings()->SetScreenResolution(Resolutions[Index]->GetResolution());
+	}
 }
 
 void UArenaSettingValueDiscrete_Resolution::InitializeResolutions()
@@ -179,6 +202,11 @@ void UArenaSettingValueDiscrete_Resolution::InitializeResolutions()
 				break;
 			}
 		}
+	}
+
+	if (ResolutionsFullscreen.IsEmpty())
+	{
+		ResolutionsFullscreen = ResolutionsWindowedFullscreen;
 	}
 
 	SelectAppropriateResolutions();
@@ -299,18 +327,16 @@ int32 UArenaSettingValueDiscrete_Resolution::FindIndexOfDisplayResolutionForceVa
 
 int32 UArenaSettingValueDiscrete_Resolution::FindClosestResolutionIndex(const FIntPoint& Resolution) const
 {	
-	int32 Index = 0;
-	int32 LastDiff = Resolution.SizeSquared();
-
-	for (int32 i = 0, Num = Resolutions.Num(); i < Num; ++i)
+	int32 Index = INDEX_NONE;
+	int32 BestDistance = MAX_int32;
+	for (int32 Candidate = 0; Candidate < Resolutions.Num(); ++Candidate)
 	{
-		// We compare the squared diagonals
-		int32 Diff = FMath::Abs(Resolution.SizeSquared() - Resolutions[i]->GetResolution().SizeSquared());
-		if (Diff <= LastDiff)
-		{				
-			Index = i;
+		const int32 Distance = (Resolution - Resolutions[Candidate]->GetResolution()).SizeSquared();
+		if (Distance < BestDistance)
+		{
+			Index = Candidate;
+			BestDistance = Distance;
 		}
-		LastDiff = Diff;
 	}
 
 	return Index;

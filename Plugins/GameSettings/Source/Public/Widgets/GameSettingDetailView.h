@@ -25,7 +25,8 @@ class GAMESETTINGS_API UGameSettingDetailView : public UUserWidget
 public:
 	UGameSettingDetailView(const FObjectInitializer& ObjectInitializer);
 
-	void FillSettingDetails(UGameSetting* InSetting);
+	void FillSettingDetails(UGameSetting* InSetting, bool bRefresh = false);
+	void RefreshValue();
 
 	//UVisual interface
 	virtual void ReleaseSlateResources(bool bReleaseChildren) override;
@@ -34,6 +35,9 @@ public:
 protected:
 	virtual void NativeConstruct() override;
 	virtual void NativeOnInitialized() override;
+
+	UFUNCTION(BlueprintImplementableEvent, Category = "Settings")
+	void OnScalarDetailsChanged(bool bIsScalar, const FText& ValueText, float Value, bool bHasDefault, const FText& DefaultText, float DefaultValue);
 
 	void CreateDetailsExtension(UGameSetting* InSetting, TSubclassOf<UGameSettingDetailExtension> ExtensionClass);
 

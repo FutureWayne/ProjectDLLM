@@ -1,6 +1,7 @@
 // Copyright Ludens Studio. All Rights Reserved.
 
 #include "CommonInputBaseTypes.h"
+#include "CommonInputSubsystem.h"
 #include "DataSource/GameSettingDataSource.h"
 #include "GameSettingCollection.h"
 #include "GameSettingValueDiscreteDynamic.h"
@@ -35,8 +36,8 @@ UGameSettingCollection* UArenaGameSettingRegistry::InitializeGamepadSettings(UAr
 		{
 			UGameSettingValueDiscreteDynamic* Setting = NewObject<UGameSettingValueDiscreteDynamic>();
 			Setting->SetDevName(TEXT("ControllerHardware"));
-			Setting->SetDisplayName(LOCTEXT("ControllerHardware_Name", "Controller Hardware"));
-			Setting->SetDescriptionRichText(LOCTEXT("ControllerHardware_Description", "The type of controller you're using."));
+			Setting->SetDisplayName(LOCTEXT("ControllerHardware_Name", "Controller Icons"));
+			Setting->SetDescriptionRichText(LOCTEXT("ControllerHardware_Description", "Choose which controller icons appear in button prompts."));
 			Setting->SetDynamicGetter(GET_LOCAL_SETTINGS_FUNCTION_PATH(GetControllerPlatform));
 			Setting->SetDynamicSetter(GET_LOCAL_SETTINGS_FUNCTION_PATH(SetControllerPlatform));
 			
@@ -59,17 +60,15 @@ UGameSettingCollection* UArenaGameSettingRegistry::InitializeGamepadSettings(UAr
 				// and we are allowed to change it
 				if (Setting->GetDynamicOptions().Num() > 1 && PlatformInputSettings->CanChangeGamepadType())
 				{
+					Setting->SetDefaultValueFromString(PlatformInputSettings->GetDefaultGamepadName().ToString());
+					Setting->OnSettingChangedEvent.AddLambda([](UGameSetting* Changed, EGameSettingChangeReason)
+					{
+						if (UCommonInputSubsystem* Input = UCommonInputSubsystem::Get(Changed->GetOwningLocalPlayer()))
+						{
+							Input->SetGamepadInputType(UArenaSettingsLocal::Get()->GetControllerPlatform());
+						}
+					});
 					Hardware->AddSetting(Setting);
-
-					const FName CurrentControllerPlatform = GetDefault<UArenaSettingsLocal>()->GetControllerPlatform();
-					if (CurrentControllerPlatform == NAME_None)
-					{
-						Setting->SetDiscreteOptionByIndex(0);
-					}
-					else
-					{
-						Setting->SetDefaultValueFromString(CurrentControllerPlatform.ToString());
-					}
 				}
 			}
 		}
@@ -91,11 +90,11 @@ UGameSettingCollection* UArenaGameSettingRegistry::InitializeGamepadSettings(UAr
 			UGameSettingValueDiscreteDynamic_Bool* Setting = NewObject<UGameSettingValueDiscreteDynamic_Bool>();
 			Setting->SetDevName(TEXT("InvertVerticalAxis_Gamepad"));
 			Setting->SetDisplayName(LOCTEXT("InvertVerticalAxis_Gamepad_Name", "Invert Vertical Axis"));
-			Setting->SetDescriptionRichText(LOCTEXT("InvertVerticalAxis_Gamepad_Description", "Enable the inversion of the vertical look axis."));
+			Setting->SetDescriptionRichText(LOCTEXT("InvertVerticalAxis_Gamepad_Description", "Reverse vertical camera movement on the right stick."));
 
-			Setting->SetDynamicGetter(GET_SHARED_SETTINGS_FUNCTION_PATH(GetInvertVerticalAxis));
-			Setting->SetDynamicSetter(GET_SHARED_SETTINGS_FUNCTION_PATH(SetInvertVerticalAxis));
-			Setting->SetDefaultValue(GetDefault<UArenaSettingsShared>()->GetInvertVerticalAxis());
+			Setting->SetDynamicGetter(GET_SHARED_SETTINGS_FUNCTION_PATH(GetGamepadInvertVerticalAxis));
+			Setting->SetDynamicSetter(GET_SHARED_SETTINGS_FUNCTION_PATH(SetGamepadInvertVerticalAxis));
+			Setting->SetDefaultValue(GetDefault<UArenaSettingsShared>()->GetGamepadInvertVerticalAxis());
 
 			Hardware->AddSetting(Setting);
 		}
@@ -104,11 +103,11 @@ UGameSettingCollection* UArenaGameSettingRegistry::InitializeGamepadSettings(UAr
 			UGameSettingValueDiscreteDynamic_Bool* Setting = NewObject<UGameSettingValueDiscreteDynamic_Bool>();
 			Setting->SetDevName(TEXT("InvertHorizontalAxis_Gamepad"));
 			Setting->SetDisplayName(LOCTEXT("InvertHorizontalAxis_Gamepad_Name", "Invert Horizontal Axis"));
-			Setting->SetDescriptionRichText(LOCTEXT("InvertHorizontalAxis_Gamepad_Description", "Enable the inversion of the Horizontal look axis."));
+			Setting->SetDescriptionRichText(LOCTEXT("InvertHorizontalAxis_Gamepad_Description", "Reverse horizontal camera movement on the right stick."));
 
-			Setting->SetDynamicGetter(GET_SHARED_SETTINGS_FUNCTION_PATH(GetInvertHorizontalAxis));
-			Setting->SetDynamicSetter(GET_SHARED_SETTINGS_FUNCTION_PATH(SetInvertHorizontalAxis));
-			Setting->SetDefaultValue(GetDefault<UArenaSettingsShared>()->GetInvertHorizontalAxis());
+			Setting->SetDynamicGetter(GET_SHARED_SETTINGS_FUNCTION_PATH(GetGamepadInvertHorizontalAxis));
+			Setting->SetDynamicSetter(GET_SHARED_SETTINGS_FUNCTION_PATH(SetGamepadInvertHorizontalAxis));
+			Setting->SetDefaultValue(GetDefault<UArenaSettingsShared>()->GetGamepadInvertHorizontalAxis());
 
 			Hardware->AddSetting(Setting);
 		}
@@ -133,16 +132,16 @@ UGameSettingCollection* UArenaGameSettingRegistry::InitializeGamepadSettings(UAr
 
 		const FText EGamepadSensitivityText[] = {
 			FText::GetEmpty(),
-			LOCTEXT("EFortGamepadSensitivity_Slow", "1 (Slow)"),
-			LOCTEXT("EFortGamepadSensitivity_SlowPlus", "2 (Slow+)"),
-			LOCTEXT("EFortGamepadSensitivity_SlowPlusPlus", "3 (Slow++)"),
-			LOCTEXT("EFortGamepadSensitivity_Normal", "4 (Normal)"),
-			LOCTEXT("EFortGamepadSensitivity_NormalPlus", "5 (Normal+)"),
-			LOCTEXT("EFortGamepadSensitivity_NormalPlusPlus", "6 (Normal++)"),
-			LOCTEXT("EFortGamepadSensitivity_Fast", "7 (Fast)"),
-			LOCTEXT("EFortGamepadSensitivity_FastPlus", "8 (Fast+)"),
-			LOCTEXT("EFortGamepadSensitivity_FastPlusPlus", "9 (Fast++)"),
-			LOCTEXT("EFortGamepadSensitivity_Insane", "10 (Insane)"),
+			LOCTEXT("GamepadSensitivity_Slow", "1 (Slow)"),
+			LOCTEXT("GamepadSensitivity_SlowPlus", "2 (Slow+)"),
+			LOCTEXT("GamepadSensitivity_SlowPlusPlus", "3 (Slow++)"),
+			LOCTEXT("GamepadSensitivity_Normal", "4 (Normal)"),
+			LOCTEXT("GamepadSensitivity_NormalPlus", "5 (Normal+)"),
+			LOCTEXT("GamepadSensitivity_NormalPlusPlus", "6 (Normal++)"),
+			LOCTEXT("GamepadSensitivity_Fast", "7 (Fast)"),
+			LOCTEXT("GamepadSensitivity_FastPlus", "8 (Fast+)"),
+			LOCTEXT("GamepadSensitivity_FastPlusPlus", "9 (Fast++)"),
+			LOCTEXT("GamepadSensitivity_Insane", "10 (Insane)"),
 		};
 		
 		//----------------------------------------------------------------------------------
@@ -150,7 +149,7 @@ UGameSettingCollection* UArenaGameSettingRegistry::InitializeGamepadSettings(UAr
 			UGameSettingValueDiscreteDynamic_Enum* Setting = NewObject<UGameSettingValueDiscreteDynamic_Enum>();
 			Setting->SetDevName(TEXT("LookSensitivityPreset"));
 			Setting->SetDisplayName(LOCTEXT("LookSensitivityPreset_Name", "Look Sensitivity"));
-			Setting->SetDescriptionRichText(LOCTEXT("LookSensitivityPreset_Description", "How quickly your view rotates."));
+			Setting->SetDescriptionRichText(LOCTEXT("LookSensitivityPreset_Description", "Adjust how fast the right stick turns the camera."));
 			
 			Setting->SetDynamicGetter(GET_SHARED_SETTINGS_FUNCTION_PATH(GetGamepadLookSensitivityPreset));
 			Setting->SetDynamicSetter(GET_SHARED_SETTINGS_FUNCTION_PATH(SetLookSensitivityPreset));
@@ -167,8 +166,8 @@ UGameSettingCollection* UArenaGameSettingRegistry::InitializeGamepadSettings(UAr
 		{
 			UGameSettingValueDiscreteDynamic_Enum* Setting = NewObject<UGameSettingValueDiscreteDynamic_Enum>();
 			Setting->SetDevName(TEXT("LookSensitivityPresetAds"));
-			Setting->SetDisplayName(LOCTEXT("LookSensitivityPresetAds_Name", "Aim Sensitivity (ADS)"));
-			Setting->SetDescriptionRichText(LOCTEXT("LookSensitivityPresetAds_Description", "How quickly your view rotates while aiming down sights (ADS)."));
+			Setting->SetDisplayName(LOCTEXT("LookSensitivityPresetAds_Name", "Targeting Sensitivity"));
+			Setting->SetDescriptionRichText(LOCTEXT("LookSensitivityPresetAds_Description", "Set the turn speed while aiming a secondary grenade."));
 			
 			Setting->SetDynamicGetter(GET_SHARED_SETTINGS_FUNCTION_PATH(GetGamepadTargetingSensitivityPreset));
 			Setting->SetDynamicSetter(GET_SHARED_SETTINGS_FUNCTION_PATH(SetGamepadTargetingSensitivityPreset));
@@ -189,20 +188,21 @@ UGameSettingCollection* UArenaGameSettingRegistry::InitializeGamepadSettings(UAr
 	{
 		UGameSettingCollection* DeadZone = NewObject<UGameSettingCollection>();
 		DeadZone->SetDevName(TEXT("DeadZoneCollection"));
-		DeadZone->SetDisplayName(LOCTEXT("DeadZoneCollection_Name", "Controller DeadZone"));
+		DeadZone->SetDisplayName(LOCTEXT("DeadZoneCollection_Name", "Stick Dead Zones"));
 		Screen->AddSetting(DeadZone);
 
 		//----------------------------------------------------------------------------------
 		{
 			UGameSettingValueScalarDynamic* Setting = NewObject<UGameSettingValueScalarDynamic>();
 			Setting->SetDevName(TEXT("MoveStickDeadZone"));
-			Setting->SetDisplayName(LOCTEXT("MoveStickDeadZone_Name", "Left Stick DeadZone"));
+			Setting->SetDisplayName(LOCTEXT("MoveStickDeadZone_Name", "Left Stick Dead Zone"));
 			Setting->SetDescriptionRichText(LOCTEXT("MoveStickDeadZone_Description", "Increase or decrease the area surrounding the stick that we ignore input from.  Setting this value too low may result in the character continuing to move even after removing your finger from the stick."));
 
 			Setting->SetDynamicGetter(GET_SHARED_SETTINGS_FUNCTION_PATH(GetGamepadMoveStickDeadZone));
 			Setting->SetDynamicSetter(GET_SHARED_SETTINGS_FUNCTION_PATH(SetGamepadMoveStickDeadZone));
 			Setting->SetDefaultValue(GetDefault<UArenaSettingsShared>()->GetGamepadMoveStickDeadZone());
-			Setting->SetDisplayFormat(UGameSettingValueScalarDynamic::ZeroToOnePercent);
+			Setting->SetSourceRangeAndStep(TRange<double>(0.05, 0.95), 0.01);
+			Setting->SetDisplayFormat(UGameSettingValueScalarDynamic::SourceAsPercent1);
 			Setting->SetMinimumLimit(0.05);
 			Setting->SetMaximumLimit(0.95);
 
@@ -212,13 +212,14 @@ UGameSettingCollection* UArenaGameSettingRegistry::InitializeGamepadSettings(UAr
 		{
 			UGameSettingValueScalarDynamic* Setting = NewObject<UGameSettingValueScalarDynamic>();
 			Setting->SetDevName(TEXT("LookStickDeadZone"));
-			Setting->SetDisplayName(LOCTEXT("LookStickDeadZone_Name", "Right Stick DeadZone"));
+			Setting->SetDisplayName(LOCTEXT("LookStickDeadZone_Name", "Right Stick Dead Zone"));
 			Setting->SetDescriptionRichText(LOCTEXT("LookStickDeadZone_Description", "Increase or decrease the area surrounding the stick that we ignore input from.  Setting this value too low may result in the camera continuing to move even after removing your finger from the stick."));
 
 			Setting->SetDynamicGetter(GET_SHARED_SETTINGS_FUNCTION_PATH(GetGamepadLookStickDeadZone));
 			Setting->SetDynamicSetter(GET_SHARED_SETTINGS_FUNCTION_PATH(SetGamepadLookStickDeadZone));
 			Setting->SetDefaultValue(GetDefault<UArenaSettingsShared>()->GetGamepadLookStickDeadZone());
-			Setting->SetDisplayFormat(UGameSettingValueScalarDynamic::ZeroToOnePercent);
+			Setting->SetSourceRangeAndStep(TRange<double>(0.05, 0.95), 0.01);
+			Setting->SetDisplayFormat(UGameSettingValueScalarDynamic::SourceAsPercent1);
 			Setting->SetMinimumLimit(0.05);
 			Setting->SetMaximumLimit(0.95);
 

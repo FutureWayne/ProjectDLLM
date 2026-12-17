@@ -93,6 +93,11 @@ void UArenaSettingValueDiscrete_PerfStat::StoreInitial()
 	InitialMode = Settings->GetPerfStatDisplayState(StatToDisplay);
 }
 
+bool UArenaSettingValueDiscrete_PerfStat::HasChangedFromInitial() const
+{
+	return UArenaSettingsLocal::Get()->GetPerfStatDisplayState(StatToDisplay) != InitialMode;
+}
+
 void UArenaSettingValueDiscrete_PerfStat::ResetToDefault()
 {
 	UArenaSettingsLocal* Settings = UArenaSettingsLocal::Get();
@@ -123,6 +128,11 @@ int32 UArenaSettingValueDiscrete_PerfStat::GetDiscreteOptionIndex() const
 {
 	const UArenaSettingsLocal* Settings = UArenaSettingsLocal::Get();
 	return DisplayModes.Find(Settings->GetPerfStatDisplayState(StatToDisplay));
+}
+
+int32 UArenaSettingValueDiscrete_PerfStat::GetDiscreteOptionDefaultIndex() const
+{
+	return DisplayModes.Find(EArenaStatDisplayMode::Hidden);
 }
 
 TArray<FText> UArenaSettingValueDiscrete_PerfStat::GetDiscreteOptions() const

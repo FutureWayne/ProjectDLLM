@@ -110,6 +110,11 @@ void UGameSettingValueScalarDynamic::StoreInitial()
 	InitialValue = GetValue();
 }
 
+bool UGameSettingValueScalarDynamic::HasChangedFromInitial() const
+{
+	return !FMath::IsNearlyEqual(GetValue(), InitialValue, UE_SMALL_NUMBER);
+}
+
 void UGameSettingValueScalarDynamic::ResetToDefault()
 {
 	if (DefaultValue.IsSet())
@@ -186,8 +191,11 @@ TOptional<double> UGameSettingValueScalarDynamic::GetDefaultValue() const
 
 void UGameSettingValueScalarDynamic::SetValue(double InValue, EGameSettingChangeReason Reason)
 {
-	InValue = FMath::RoundHalfFromZero(InValue / SourceStep);
-	InValue = InValue * SourceStep;
+	// The original value can come from a benchmark or a previous version with a different step.
+	if (Reason != EGameSettingChangeReason::RestoreToInitial)
+	{
+		InValue = FMath::RoundHalfFromZero(InValue / SourceStep) * SourceStep;
+	}
 
 	if (Minimum.IsSet())
 	{
@@ -211,6 +219,11 @@ FText UGameSettingValueScalarDynamic::GetFormattedText() const
 	const double NormalizedValue = GetValueNormalized();
 
 	return DisplayFormat(SourceValue, NormalizedValue);
+}
+
+FText UGameSettingValueScalarDynamic::GetFormattedDefaultValue() const
+{
+	return DefaultValue.IsSet() ? DisplayFormat(DefaultValue.GetValue(), GetDefaultValueNormalized().GetValue()) : FText::GetEmpty();
 }
 
 #undef LOCTEXT_NAMESPACE

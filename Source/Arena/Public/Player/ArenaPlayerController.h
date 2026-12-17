@@ -46,6 +46,7 @@ public:
 
 	void Input_Move(const FInputActionValue& InputActionValue);
 	void Input_LookMouse(const FInputActionValue& InputActionValue);
+	void Input_LookGamepad(const FInputActionValue& InputActionValue);
 
 	UFUNCTION(BlueprintCallable, Category = "Arena|PlayerController")
 	AArenaPlayerState* GetArenaPlayerState() const;
@@ -86,6 +87,8 @@ protected:
 	//~End of IArenaCameraAssistInterface interface
 
 private:
+	void HandleLookInput(FVector2D Value, bool bGamepad);
+
 	UPROPERTY()
 	TObjectPtr<UArenaAbilitySystemComponent> ArenaAbilitySystemComponent;
 

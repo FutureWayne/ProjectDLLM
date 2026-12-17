@@ -3,6 +3,7 @@
 #include "Widgets/GameSettingListEntry.h"
 
 #include "AnalogSlider.h"
+#include "Blueprint/WidgetTree.h"
 #include "CommonInputSubsystem.h"
 #include "CommonInputTypeEnum.h"
 #include "CommonTextBlock.h"
@@ -25,6 +26,12 @@ struct FGeometry;
 
 void UGameSettingListEntryBase::SetSetting(UGameSetting* InSetting)
 {
+	if (Setting)
+	{
+		Setting->OnSettingEditConditionChangedEvent.RemoveAll(this);
+		Setting->OnSettingChangedEvent.RemoveAll(this);
+	}
+
 	Setting = InSetting;
 	Setting->OnSettingEditConditionChangedEvent.AddUObject(this, &ThisClass::HandleEditConditionChanged);
 	Setting->OnSettingChangedEvent.AddUObject(this, &ThisClass::HandleSettingChanged);
@@ -53,6 +60,17 @@ void UGameSettingListEntryBase::NativeOnEntryReleased()
 	}
 
 	Setting = nullptr;
+	DisplayNameOverride = FText::GetEmpty();
+	IUserObjectListEntry::NativeOnEntryReleased();
+}
+
+void UGameSettingListEntryBase::NativeOnItemSelectionChanged(bool bIsSelected)
+{
+	IUserObjectListEntry::NativeOnItemSelectionChanged(bIsSelected);
+	if (Setting)
+	{
+		OnEntryStateChanged(bIsSelected, Setting->GetEditState().IsEnabled());
+	}
 }
 
 void UGameSettingListEntryBase::HandleSettingChanged(UGameSetting* InSetting, EGameSettingChangeReason Reason)
@@ -72,6 +90,7 @@ void UGameSettingListEntryBase::HandleEditConditionChanged(UGameSetting* InSetti
 {
 	const FGameSettingEditableState EditableState = Setting->GetEditState();
 	RefreshEditableState(EditableState);
+	OnEntryStateChanged(IsListItemSelected(), EditableState.IsEnabled());
 }
 
 void UGameSettingListEntryBase::RefreshEditableState(const FGameSettingEditableState& InEditableState)
@@ -79,15 +98,40 @@ void UGameSettingListEntryBase::RefreshEditableState(const FGameSettingEditableS
 	// No-Op
 }
 
+FReply UGameSettingListEntryBase::NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent)
+{
+	const FKey Key = InKeyEvent.GetKey();
+	// CommonUI can let keyboard accept bubble past the focused button.
+	if (Setting && Setting->GetEditState().IsEnabled() && !InKeyEvent.IsRepeat()
+		&& (Key == EKeys::Enter || Key == EKeys::SpaceBar || Key == EKeys::Virtual_Gamepad_Accept.GetVirtualKey()))
+	{
+		UCommonButtonBase* FocusedButton = nullptr;
+		WidgetTree->ForEachWidget([&FocusedButton](UWidget* Widget)
+		{
+			UCommonButtonBase* Button = Cast<UCommonButtonBase>(Widget);
+			if (Button && Button->IsInteractionEnabled() && (Button->HasAnyUserFocus() || Button->HasFocusedDescendants()))
+			{
+				FocusedButton = Button;
+			}
+		});
+		if (FocusedButton)
+		{
+			FocusedButton->OnClicked().Broadcast();
+			return FReply::Handled();
+		}
+	}
+	return Super::NativeOnKeyDown(InGeometry, InKeyEvent);
+}
+
 FReply UGameSettingListEntryBase::NativeOnFocusReceived(const FGeometry& InGeometry, const FFocusEvent& InFocusEvent)
 {
 	const UCommonInputSubsystem* InputSubsystem = GetInputSubsystem();
-	if (InputSubsystem && InputSubsystem->GetCurrentInputType() == ECommonInputType::Gamepad)
+	if (InputSubsystem && InputSubsystem->GetCurrentInputType() != ECommonInputType::Touch)
 	{
 		if (UWidget* PrimaryFocus = GetPrimaryGamepadFocusWidget())
 		{
 			TSharedPtr<SWidget> WidgetToFocus = PrimaryFocus->GetCachedWidget();
-			if (WidgetToFocus.IsValid())
+			if (WidgetToFocus.IsValid() && WidgetToFocus->IsEnabled() && Setting && Setting->GetEditState().IsEnabled())
 			{
 				return FReply::Handled().SetUserFocus(WidgetToFocus.ToSharedRef(), InFocusEvent.GetCause());
 			}
@@ -127,10 +171,14 @@ void UGameSettingListEntrySetting_Discrete::Refresh()
 	if (ensure(DiscreteSetting))
 	{
 		const TArray<FText> Options = DiscreteSetting->GetDiscreteOptions();
-		ensure(Options.Num() > 0);
+		if (Options.IsEmpty())
+		{
+			return;
+		}
 
 		Rotator_SettingValue->PopulateTextLabels(Options);
-		Rotator_SettingValue->SetSelectedItem(DiscreteSetting->GetDiscreteOptionIndex());
+		const int32 Index = DiscreteSetting->GetDiscreteOptionIndex();
+		Rotator_SettingValue->SetSelectedItem(Options.IsValidIndex(Index) ? Index : 0);
 		Rotator_SettingValue->SetDefaultOption(DiscreteSetting->GetDiscreteOptionDefaultIndex());
 	}
 }
@@ -150,6 +198,7 @@ void UGameSettingListEntrySetting_Discrete::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
 
+	Rotator_SettingValue->OnClicked().AddUObject(this, &ThisClass::HandleOptionIncrease);
 	Rotator_SettingValue->OnRotatedEvent.AddUObject(this, &ThisClass::HandleRotatorChangedValue);
 	Button_Decrease->OnClicked().AddUObject(this, &ThisClass::HandleOptionDecrease);
 	Button_Increase->OnClicked().AddUObject(this, &ThisClass::HandleOptionIncrease);
@@ -164,21 +213,27 @@ void UGameSettingListEntrySetting_Discrete::NativeOnEntryReleased()
 
 void UGameSettingListEntrySetting_Discrete::HandleOptionDecrease()
 {
-	//TODO NDarnell Doing this through the UI feels wrong, should use Setting directly.
+	if (!DiscreteSetting || !DiscreteSetting->GetEditState().IsEnabled() || DiscreteSetting->GetDiscreteOptions().Num() < 2)
+	{
+		return;
+	}
 	Rotator_SettingValue->ShiftTextLeft();
 	DiscreteSetting->SetDiscreteOptionByIndex(Rotator_SettingValue->GetSelectedIndex());
 }
 
 void UGameSettingListEntrySetting_Discrete::HandleOptionIncrease()
 {
-	//TODO NDarnell Doing this through the UI feels wrong, should use Setting directly.
+	if (!DiscreteSetting || !DiscreteSetting->GetEditState().IsEnabled() || DiscreteSetting->GetDiscreteOptions().Num() < 2)
+	{
+		return;
+	}
 	Rotator_SettingValue->ShiftTextRight();
 	DiscreteSetting->SetDiscreteOptionByIndex(Rotator_SettingValue->GetSelectedIndex());
 }
 
 void UGameSettingListEntrySetting_Discrete::HandleRotatorChangedValue(int32 Value, bool bUserInitiated)
 {
-	if (bUserInitiated)
+	if (bUserInitiated && DiscreteSetting && DiscreteSetting->GetEditState().IsEnabled() && DiscreteSetting->GetDiscreteOptions().Num() > 1)
 	{
 		DiscreteSetting->SetDiscreteOptionByIndex(Value);
 	}
@@ -191,9 +246,16 @@ void UGameSettingListEntrySetting_Discrete::OnSettingChanged()
 
 void UGameSettingListEntrySetting_Discrete::HandleEditConditionChanged(UGameSetting* InSetting)
 {
+	const bool bWasEnabled = Rotator_SettingValue->GetIsEnabled();
 	Super::HandleEditConditionChanged(InSetting);
-
 	Refresh();
+
+	// A temporary lock, such as a device swap, can leave focus on the row itself.
+	APlayerController* Player = GetOwningPlayer();
+	if (!bWasEnabled && Rotator_SettingValue->GetIsEnabled() && Player && HasUserFocus(Player))
+	{
+		Rotator_SettingValue->SetUserFocus(Player);
+	}
 }
 
 
@@ -214,6 +276,8 @@ void UGameSettingListEntrySetting_Scalar::Refresh()
 {
 	if (ensure(ScalarSetting))
 	{
+		// USlider::SetValue also broadcasts for programmatic changes.
+		TGuardValue<bool> Suspend(bSuspendChangeUpdates, true);
 		const float Value = ScalarSetting->GetValueNormalized();
 
 		Slider_SettingValue->SetValue(Value);
@@ -251,6 +315,11 @@ void UGameSettingListEntrySetting_Scalar::NativeOnEntryReleased()
 
 void UGameSettingListEntrySetting_Scalar::HandleSliderValueChanged(float Value)
 {
+	if (bSuspendChangeUpdates)
+	{
+		return;
+	}
+
 	TGuardValue<bool> Suspend(bSuspendChangeUpdates, true);
 
 	if (ensure(ScalarSetting))

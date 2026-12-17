@@ -2,10 +2,17 @@
 
 #include "Settings/ArenaSettingsShared.h"
 
+#include "CommonInputSubsystem.h"
+#include "GameFramework/PlayerController.h"
+#include "Kismet/GameplayStatics.h"
 #include "Framework/Application/SlateApplication.h"
+#include "Settings/ArenaSettingsLocal.h"
 #include "Internationalization/Culture.h"
+#include "Internationalization/TextLocalizationManager.h"
 #include "Misc/App.h"
+#include "Misc/CommandLine.h"
 #include "Misc/ConfigCacheIni.h"
+#include "Misc/Parse.h"
 #include "Player/ArenaLocalPlayer.h"
 #include "Rendering/SlateRenderer.h"
 #include "EnhancedInputSubsystems.h"
@@ -44,7 +51,8 @@ int32 UArenaSettingsShared::GetLatestDataVersion() const
 {
 	// 0 = before subclassing ULocalPlayerSaveGame
 	// 1 = first proper version
-	return 1;
+	// 2 = per-player game language
+	return 2;
 }
 
 UArenaSettingsShared* UArenaSettingsShared::CreateTemporarySettings(const UArenaLocalPlayer* LocalPlayer)
@@ -99,8 +107,17 @@ void UArenaSettingsShared::SaveSettings()
 
 void UArenaSettingsShared::ApplySettings()
 {
+	ApplySubtitleSettings();
+	ApplyColorVisionSettings();
+	ApplyForceFeedback();
 	ApplyBackgroundAudioSettings();
 	ApplyCultureSettings();
+	UArenaSettingsLocal::Get()->ApplyAudioOutputDevice(OwningPlayer);
+
+	if (UCommonInputSubsystem* Input = UCommonInputSubsystem::Get(OwningPlayer))
+	{
+		Input->SetGamepadInputType(UArenaSettingsLocal::Get()->GetControllerPlatform());
+	}
 
 	if (UEnhancedInputLocalPlayerSubsystem* System = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(OwningPlayer))
 	{
@@ -116,9 +133,8 @@ void UArenaSettingsShared::SetColorBlindStrength(int32 InColorBlindStrength)
 	InColorBlindStrength = FMath::Clamp(InColorBlindStrength, 0, 10);
 	if (ColorBlindStrength != InColorBlindStrength)
 	{
-		ColorBlindStrength = InColorBlindStrength;
-		FSlateApplication::Get().GetRenderer()->SetColorVisionDeficiencyType(
-			(EColorVisionDeficiency)(int32)ColorBlindMode, (int32)ColorBlindStrength, true, false);
+		ChangeValueAndDirty(ColorBlindStrength, InColorBlindStrength);
+		ApplyColorVisionSettings();
 	}
 }
 
@@ -131,9 +147,8 @@ void UArenaSettingsShared::SetColorBlindMode(EColorBlindMode InMode)
 {
 	if (ColorBlindMode != InMode)
 	{
-		ColorBlindMode = InMode;
-		FSlateApplication::Get().GetRenderer()->SetColorVisionDeficiencyType(
-			(EColorVisionDeficiency)(int32)ColorBlindMode, (int32)ColorBlindStrength, true, false);
+		ChangeValueAndDirty(ColorBlindMode, InMode);
+		ApplyColorVisionSettings();
 	}
 }
 
@@ -164,32 +179,66 @@ void UArenaSettingsShared::ApplyBackgroundAudioSettings()
 
 void UArenaSettingsShared::ApplyCultureSettings()
 {
-	if (bResetToDefaultCulture)
+	const bool bChanged = bResetToDefaultCulture || !PendingCulture.IsEmpty();
+	if (!OwningPlayer || !OwningPlayer->IsPrimaryPlayer() || (bAppliedInitialLanguage && !bChanged))
 	{
-		const FCulturePtr SystemDefaultCulture = FInternationalization::Get().GetDefaultCulture();
-		check(SystemDefaultCulture.IsValid());
-
-		const FString CultureToApply = SystemDefaultCulture->GetName();
-		if (FInternationalization::Get().SetCurrentCulture(CultureToApply))
-		{
-			// Clear this string
-			GConfig->RemoveKey(TEXT("Internationalization"), TEXT("Culture"), GGameUserSettingsIni);
-			GConfig->Flush(false, GGameUserSettingsIni);
-		}
-		bResetToDefaultCulture = false;
+		return;
 	}
-	else if (!PendingCulture.IsEmpty())
+
+	if (!bAppliedInitialLanguage && GetSavedDataVersion() < 2)
 	{
-		// SetCurrentCulture may trigger PendingCulture to be cleared (if a culture change is broadcast) so we take a copy of it to work with
-		const FString CultureToApply = PendingCulture;
-		if (FInternationalization::Get().SetCurrentCulture(CultureToApply))
+		// Older saves used the process-wide culture override in GameUserSettings.ini.
+		GConfig->GetString(TEXT("Internationalization"), TEXT("Culture"), PreferredLanguage, GGameUserSettingsIni);
+	}
+	bAppliedInitialLanguage = true;
+
+	if (bChanged)
+	{
+		PreferredLanguage = bResetToDefaultCulture ? FString() : PendingCulture;
+		ResetCultureToCurrentSettings();
+		if (GConfig->RemoveKey(TEXT("Internationalization"), TEXT("Culture"), GGameUserSettingsIni))
 		{
-			// Note: This is intentionally saved to the users config
-			// We need to localize text before the player logs in and very early in the loading screen
-			GConfig->SetString(TEXT("Internationalization"), TEXT("Culture"), *CultureToApply, GGameUserSettingsIni);
 			GConfig->Flush(false, GGameUserSettingsIni);
 		}
-		ClearPendingCulture();
+	}
+	else
+	{
+		FString Override;
+		if (FParse::Value(FCommandLine::Get(), TEXT("LANGUAGE="), Override) || FParse::Value(FCommandLine::Get(), TEXT("CULTURE="), Override))
+		{
+			return;
+		}
+	}
+
+	FInternationalization& I18N = FInternationalization::Get();
+	FTextLocalizationManager& Localization = FTextLocalizationManager::Get();
+	const FString Requested = PreferredLanguage.IsEmpty() ? I18N.GetDefaultLanguage()->GetName() : PreferredLanguage;
+	const TArray<FString> Supported = Localization.GetLocalizedCultureNames(ELocalizationLoadFlags::Game);
+	FString Language = Localization.GetNativeCultureName(ELocalizedTextSourceCategory::Game);
+	for (const FString& Candidate : I18N.GetPrioritizedCultureNames(Requested))
+	{
+		if (Supported.Contains(Candidate) && I18N.IsCultureAllowed(Candidate))
+		{
+			Language = Candidate;
+			break;
+		}
+	}
+
+#if WITH_EDITOR
+	if (GIsEditor)
+	{
+		// The editor restores its preview automatically on EndPIE.
+		if (Localization.ShouldGameLocalizationPreviewAutoEnable())
+		{
+			Localization.EnableGameLocalizationPreview(Language);
+		}
+		return;
+	}
+#endif
+
+	if (!Language.IsEmpty() && I18N.GetCurrentLanguage()->GetName() != Language)
+	{
+		I18N.SetCurrentLanguage(Language);
 	}
 }
 
@@ -222,14 +271,6 @@ void UArenaSettingsShared::ClearPendingCulture()
 	PendingCulture.Reset();
 }
 
-bool UArenaSettingsShared::IsUsingDefaultCulture() const
-{
-	FString Culture;
-	GConfig->GetString(TEXT("Internationalization"), TEXT("Culture"), Culture, GGameUserSettingsIni);
-
-	return Culture.IsEmpty();
-}
-
 void UArenaSettingsShared::ResetToDefaultCulture()
 {
 	ClearPendingCulture();
@@ -239,10 +280,52 @@ void UArenaSettingsShared::ResetToDefaultCulture()
 
 //////////////////////////////////////////////////////////////////////
 
-void UArenaSettingsShared::ApplyInputSensitivity()
+void UArenaSettingsShared::SetSubtitlesEnabled(bool bEnabled)
 {
-	
+	ChangeValueAndDirty(bSubtitlesEnabled, bEnabled);
+	ApplySubtitleSettings();
 }
 
+void UArenaSettingsShared::ApplySubtitleSettings() const
+{
+	if (OwningPlayer && OwningPlayer->IsPrimaryPlayer() && GEngine && !GEngine->bSubtitlesForcedOff)
+	{
+		UGameplayStatics::SetSubtitlesEnabled(bSubtitlesEnabled);
+	}
+}
 
+void UArenaSettingsShared::ApplyColorVisionSettings() const
+{
+	if (OwningPlayer && OwningPlayer->IsPrimaryPlayer() && FSlateApplication::IsInitialized())
+	{
+		if (FSlateRenderer* Renderer = FSlateApplication::Get().GetRenderer())
+		{
+			Renderer->SetColorVisionDeficiencyType(static_cast<EColorVisionDeficiency>(ColorBlindMode), ColorBlindStrength, true, false);
+		}
+	}
+}
 
+void UArenaSettingsShared::SetForceFeedbackEnabled(bool bEnabled)
+{
+	ChangeValueAndDirty(bForceFeedbackEnabled, bEnabled);
+	ApplyForceFeedback();
+}
+
+void UArenaSettingsShared::ApplyForceFeedback() const
+{
+	if (OwningPlayer && OwningPlayer->PlayerController)
+	{
+		OwningPlayer->PlayerController->bForceFeedbackEnabled = bForceFeedbackEnabled;
+	}
+}
+
+FVector2D UArenaSettingsShared::GetGamepadLookDelta(FVector2D Stick, bool bTargeting, float DeltaSeconds) const
+{
+	const EArenaGamepadSensitivity Preset = bTargeting ? GamepadTargetingSensitivityPreset : GamepadLookSensitivityPreset;
+	const int32 Level = FMath::Clamp(static_cast<int32>(Preset), 1, static_cast<int32>(EArenaGamepadSensitivity::Insane));
+	// Preserve the original full-stick turn at 60 Hz for Normal, independent of render frame rate.
+	const float Speed = 60.0f * Level / static_cast<int32>(EArenaGamepadSensitivity::Normal);
+	Stick.X *= bGamepadInvertHorizontalAxis ? -1.0 : 1.0;
+	Stick.Y *= bGamepadInvertVerticalAxis ? -1.0 : 1.0;
+	return Stick * (Speed * DeltaSeconds);
+}

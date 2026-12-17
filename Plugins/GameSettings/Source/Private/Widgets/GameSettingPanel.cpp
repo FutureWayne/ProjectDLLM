@@ -4,6 +4,8 @@
 
 #include "CommonInputSubsystem.h"
 #include "CommonInputTypeEnum.h"
+#include "Framework/Application/SlateApplication.h"
+#include "GameSettingCollection.h"
 #include "GameSettingRegistry.h"
 #include "Widgets/GameSettingDetailView.h"
 #include "Widgets/GameSettingListView.h"
@@ -37,26 +39,29 @@ void UGameSettingPanel::NativeConstruct()
 
 void UGameSettingPanel::NativeDestruct()
 {
-	Super::NativeDestruct();
-
+	FTSTicker::GetCoreTicker().RemoveTicker(RefreshHandle);
+	RefreshHandle.Reset();
 	UnregisterRegistryEvents();
+	Super::NativeDestruct();
 }
 
 FReply UGameSettingPanel::NativeOnFocusReceived(const FGeometry& InGeometry, const FFocusEvent& InFocusEvent)
 {
-	const UCommonInputSubsystem* InputSubsystem = GetInputSubsystem();
-	if (InputSubsystem && InputSubsystem->GetCurrentInputType() == ECommonInputType::Gamepad)
+	if (UGameSetting* Selected = GetSelectedSetting())
 	{
-		if (TSharedPtr<SWidget> PrimarySlateWidget = ListView_Settings->GetCachedWidget())
+		// CommonUI restores focus when the device changes. Route the first key to the existing row now.
+		if (UUserWidget* Row = ListView_Settings->GetEntryWidgetFromItem(Selected))
 		{
-			ListView_Settings->NavigateToIndex(0);
-			ListView_Settings->SetSelectedIndex(0);
-
-			return FReply::Handled();
+			if (TSharedPtr<SWidget> CachedRow = Row->GetCachedWidget())
+			{
+				return FReply::Handled().SetUserFocus(CachedRow.ToSharedRef(), InFocusEvent.GetCause());
+			}
 		}
+		ListView_Settings->NavigateToIndex(ListView_Settings->GetIndexForItem(Selected));
+		return FReply::Handled();
 	}
 
-	return FReply::Unhandled();
+	return Super::NativeOnFocusReceived(InGeometry, InFocusEvent);
 }
 
 void UGameSettingPanel::SetRegistry(UGameSettingRegistry* InRegistry)
@@ -68,6 +73,7 @@ void UGameSettingPanel::SetRegistry(UGameSettingRegistry* InRegistry)
 		if (RefreshHandle.IsValid())
 		{
 			FTSTicker::GetCoreTicker().RemoveTicker(RefreshHandle);
+			RefreshHandle.Reset();
 		}
 
 		Registry = InRegistry;
@@ -82,6 +88,7 @@ void UGameSettingPanel::RegisterRegistryEvents()
 {
 	if (Registry)
 	{
+		Registry->OnSettingChangedEvent.AddUObject(this, &ThisClass::HandleSettingValueChanged);
 		Registry->OnSettingEditConditionChangedEvent.AddUObject(this, &ThisClass::HandleSettingEditConditionsChanged);
 		Registry->OnSettingNamedActionEvent.AddUObject(this, &ThisClass::HandleSettingNamedAction);
 		Registry->OnExecuteNavigationEvent.AddUObject(this, &ThisClass::HandleSettingNavigation);
@@ -92,6 +99,7 @@ void UGameSettingPanel::UnregisterRegistryEvents()
 {
 	if (Registry)
 	{
+		Registry->OnSettingChangedEvent.RemoveAll(this);
 		Registry->OnSettingEditConditionChangedEvent.RemoveAll(this);
 		Registry->OnSettingNamedActionEvent.RemoveAll(this);
 		Registry->OnExecuteNavigationEvent.RemoveAll(this);
@@ -175,7 +183,12 @@ void UGameSettingPanel::RefreshSettingsList()
 
 			RefreshHandle.Reset();
 
-			int32 IndexToSelect = 0;
+			// Category headers are not settings. Start at the first navigable row.
+			int32 IndexToSelect = VisibleSettings.IndexOfByPredicate([](const UGameSetting* Item)
+			{
+				const UGameSettingCollection* Group = Cast<UGameSettingCollection>(Item);
+				return !Group || Group->IsSelectable();
+			});
 			if (DesiredSelectionPostRefresh != NAME_None)
 			{
 				for (int32 SettingIdx = 0; SettingIdx < VisibleSettings.Num(); ++SettingIdx)
@@ -190,10 +203,7 @@ void UGameSettingPanel::RefreshSettingsList()
 				DesiredSelectionPostRefresh = NAME_None;
 			}
 
-			// If the list directly has the focus, instead of a child widget, then it's likely the panel and items
-			// were not yet available when we received focus, so lets go ahead and focus the first item now.
-			//if (HasUserFocus(GetOwningPlayer()))
-			if (bAdjustListViewPostRefresh)
+			if (bAdjustListViewPostRefresh && IndexToSelect != INDEX_NONE)
 			{
 				ListView_Settings->NavigateToIndex(IndexToSelect);
 				ListView_Settings->SetSelectedIndex(IndexToSelect);
@@ -219,24 +229,37 @@ void UGameSettingPanel::RefreshSettingsList()
 
 void UGameSettingPanel::HandleSettingItemHoveredChanged(UObject* Item, bool bHovered)
 {
-	UGameSetting* Setting = bHovered ? Cast<UGameSetting>(Item) : ToRawPtr(LastHoveredOrSelectedSetting);
-	if (bHovered && Setting)
+	const UGameSettingCollection* Group = Cast<UGameSettingCollection>(Item);
+	if (!bHovered || !Item || (Group && !Group->IsSelectable()))
 	{
-		LastHoveredOrSelectedSetting = Setting;
+		return;
 	}
 
-	FillSettingDetails(Setting);
+	// A drag or a gamepad scroll can move another row under the pointer.
+	const UCommonInputSubsystem* Input = UCommonInputSubsystem::Get(GetOwningLocalPlayer());
+	if (!Input || Input->GetCurrentInputType() != ECommonInputType::MouseAndKeyboard
+		|| !FSlateApplication::Get().GetPressedMouseButtons().IsEmpty())
+	{
+		return;
+	}
+
+	ListView_Settings->SetSelectedItem(Item);
+	UUserWidget* Row = ListView_Settings->GetEntryWidgetFromItem(Item);
+	if (Row && !Row->HasAnyUserFocus() && !Row->HasFocusedDescendants())
+	{
+		Row->SetUserFocus(GetOwningPlayer());
+	}
 }
 
 void UGameSettingPanel::HandleSettingItemSelectionChanged(UObject* Item)
 {
-	UGameSetting* Setting = Cast<UGameSetting>(Item);
-	if (Setting)
+	if (LastHoveredOrSelectedSetting != Item)
 	{
-		LastHoveredOrSelectedSetting = Setting;
+		OnDetailSelectionChanged();
 	}
+	LastHoveredOrSelectedSetting = Cast<UGameSetting>(Item);
 
-	FillSettingDetails(Cast<UGameSetting>(Item));
+	FillSettingDetails(LastHoveredOrSelectedSetting);
 }
 
 void UGameSettingPanel::FillSettingDetails(UGameSetting* InSetting)
@@ -254,10 +277,24 @@ void UGameSettingPanel::HandleSettingNamedAction(UGameSetting* Setting, FGamepla
 	BP_OnExecuteNamedAction.Broadcast(Setting, GameSettings_Action_Tag);
 }
 
+void UGameSettingPanel::HandleSettingValueChanged(UGameSetting* Setting, EGameSettingChangeReason Reason)
+{
+	if (Setting == LastHoveredOrSelectedSetting && Details_Settings)
+	{
+		Details_Settings->RefreshValue();
+	}
+}
+
 void UGameSettingPanel::HandleSettingEditConditionsChanged(UGameSetting* Setting)
 {
 	const bool bWasSettingVisible = VisibleSettings.Contains(Setting);
-	const bool bIsSettingVisible = Setting->GetEditState().IsVisible();
+	// Asynchronous updates on another page must not reset the current selection.
+	const bool bIsSettingVisible = FilterState.DoesSettingPassFilter(*Setting);
+
+	if (Setting == LastHoveredOrSelectedSetting && Details_Settings)
+	{
+		Details_Settings->FillSettingDetails(Setting, true);
+	}
 
 	if (bIsSettingVisible != bWasSettingVisible)
 	{

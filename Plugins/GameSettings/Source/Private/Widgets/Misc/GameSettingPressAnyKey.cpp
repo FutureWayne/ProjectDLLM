@@ -2,6 +2,7 @@
 
 #include "Widgets/Misc/GameSettingPressAnyKey.h"
 
+#include "Containers/Set.h"
 #include "Framework/Application/IInputProcessor.h"
 #include "Framework/Application/SlateApplication.h"
 
@@ -21,11 +22,24 @@ public:
 
 	virtual bool HandleKeyUpEvent(FSlateApplication& SlateApp, const FKeyEvent& InKeyEvent) override
 	{
-		HandleKey(InKeyEvent.GetKey());
+		// Opening the panel with Enter or a controller button also produces a release.
+		if (PressedKeys.Remove(InKeyEvent.GetKey()) > 0)
+		{
+			HandleKey(InKeyEvent.GetKey());
+		}
 		return true;
 	}
 
 	virtual bool HandleKeyDownEvent(FSlateApplication& SlateApp, const FKeyEvent& InKeyEvent) override
+	{
+		if (!InKeyEvent.IsRepeat())
+		{
+			PressedKeys.Add(InKeyEvent.GetKey());
+		}
+		return true;
+	}
+
+	virtual bool HandleAnalogInputEvent(FSlateApplication& SlateApp, const FAnalogInputEvent& InAnalogInputEvent) override
 	{
 		return true;
 	}
@@ -64,6 +78,8 @@ public:
 	FSettingsPressAnyKeyInputPreProcessorKeySelected OnKeySelected;
 
 private:
+	TSet<FKey> PressedKeys;
+
 	void HandleKey(const FKey& Key)
 	{
 		// Cancel this process if it's Escape, Touch, or a gamepad key.
@@ -101,12 +117,16 @@ void UGameSettingPressAnyKey::NativeOnActivated()
 
 void UGameSettingPressAnyKey::NativeOnDeactivated()
 {
-	Super::NativeOnDeactivated();
-
-	if (FSlateApplication::IsInitialized())
+	if (InputProcessor && FSlateApplication::IsInitialized())
 	{
 		FSlateApplication::Get().UnregisterInputPreProcessor(InputProcessor);
 	}
+	InputProcessor.Reset();
+	if (!bKeySelected)
+	{
+		OnKeySelectionCanceled.Broadcast();
+	}
+	Super::NativeOnDeactivated();
 }
 
 void UGameSettingPressAnyKey::HandleKeySelected(FKey InKey)
@@ -138,11 +158,11 @@ void UGameSettingPressAnyKey::Dismiss(TFunction<void()> PostDismissCallback)
 	{
 		QUICK_SCOPE_CYCLE_COUNTER(STAT_UGameSettingPressAnyKey_Dismiss);
 
-		FSlateApplication::Get().UnregisterInputPreProcessor(InputProcessor);
-
-		DeactivateWidget();
-
-		PostDismissCallback();
+		if (IsActivated() && bKeySelected)
+		{
+			DeactivateWidget();
+			PostDismissCallback();
+		}
 
 		return false;
 	}));
