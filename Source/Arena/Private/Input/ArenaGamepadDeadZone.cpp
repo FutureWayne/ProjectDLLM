@@ -18,7 +18,13 @@ FInputActionValue UArenaGamepadDeadZone::ModifyRaw_Implementation(const UEnhance
 
 	const APlayerController* Controller = PlayerInput ? PlayerInput->GetTypedOuter<APlayerController>() : nullptr;
 	const UArenaLocalPlayer* Player = Controller ? Cast<UArenaLocalPlayer>(Controller->GetLocalPlayer()) : nullptr;
-	const UArenaSettingsShared* Settings = Player ? Player->GetSharedSettings() : GetDefault<UArenaSettingsShared>();
+	if (!Player)
+	{
+		// A preview or non-local input has no player's dead zone to apply.
+		return CurrentValue;
+	}
+
+	const UArenaSettingsShared* Settings = Player->GetSharedSettings();
 	const float Threshold = bLookStick ? Settings->GetGamepadLookStickDeadZone() : Settings->GetGamepadMoveStickDeadZone();
 	const FVector2D Input = CurrentValue.Get<FVector2D>();
 	const double Magnitude = Input.Size();

@@ -39,22 +39,26 @@ void AArenaGameState::UpdateServerTimeSeconds()
 		return;
 	}
 
+	SampleServerFrameRate(GFrameCounter, GetWorld()->GetRealTimeSeconds());
+}
+
+void AArenaGameState::SampleServerFrameRate(uint64 FrameNumber, double RealTimeSeconds)
+{
 	// Count actual frames against real time, even when the final phase changes time dilation.
-	const double Now = GetWorld()->GetRealTimeSeconds();
 	if (RateSampleStartSeconds >= 0.0)
 	{
-		const double Seconds = Now - RateSampleStartSeconds;
+		const double Seconds = RealTimeSeconds - RateSampleStartSeconds;
 		if (Seconds < 1.0)
 		{
 			return;
 		}
 
-		const double Rate = static_cast<double>(GFrameCounter - RateSampleStartFrame) / Seconds;
-		ServerFrameRate = static_cast<uint16>(FMath::Clamp(FMath::RoundToInt(Rate), 1, static_cast<int32>(MAX_uint16)));
+		const double Rate = static_cast<double>(FrameNumber - RateSampleStartFrame) / Seconds;
+		ServerFrameRate = static_cast<uint16>(FMath::RoundToInt(FMath::Clamp(Rate, 1.0, static_cast<double>(MAX_uint16))));
 	}
 
-	RateSampleStartSeconds = Now;
-	RateSampleStartFrame = GFrameCounter;
+	RateSampleStartSeconds = RealTimeSeconds;
+	RateSampleStartFrame = FrameNumber;
 }
 
 void AArenaGameState::PreInitializeComponents()

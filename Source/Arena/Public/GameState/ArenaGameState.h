@@ -105,6 +105,9 @@ protected:
 
 private:
 	friend class FArenaMatchFinaleInitialSyncTest;
+	friend class FArenaSettingsServerFrameRateTest;
+
+	void SampleServerFrameRate(uint64 FrameNumber, double RealTimeSeconds);
 
 	UFUNCTION()
 	void OnRep_MatchFinaleData(const FArenaMatchFinaleData& OldData);

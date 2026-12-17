@@ -60,27 +60,34 @@ void UArenaSettingScreen::HandleBackAction()
 		return;
 	}
 
-	if (UCommonMessagingSubsystem* Messaging = GetOwningLocalPlayer()->GetSubsystem<UCommonMessagingSubsystem>())
+	const FCommonMessagingResultDelegate OnDecision = FCommonMessagingResultDelegate::CreateWeakLambda(this, [this](ECommonMessagingResult Result)
 	{
-		UCommonGameDialogDescriptor* Dialog = UCommonGameDialogDescriptor::CreateConfirmationYesNo(
-			LOCTEXT("DiscardTitle", "UNSAVED CHANGES"),
-			LOCTEXT("DiscardBody", "Discard your changes across all tabs and leave settings?"));
-		for (FConfirmationDialogAction& Action : Dialog->ButtonActions)
+		// Unknown means the dialog could not be presented. Never commit an unconfirmed draft.
+		if (IsActivated() && (Result == ECommonMessagingResult::Confirmed || Result == ECommonMessagingResult::Unknown))
 		{
-			Action.OptionalDisplayText = Action.Result == ECommonMessagingResult::Confirmed
-				? LOCTEXT("Discard", "DISCARD")
-				: LOCTEXT("KeepEditing", "KEEP EDITING");
+			CancelChanges();
+			DeactivateWidget();
 		}
+	});
 
-		Messaging->ShowConfirmation(Dialog, FCommonMessagingResultDelegate::CreateWeakLambda(this, [this](ECommonMessagingResult Result)
-		{
-			if (Result == ECommonMessagingResult::Confirmed && IsActivated())
-			{
-				CancelChanges();
-				DeactivateWidget();
-			}
-		}));
+	UCommonMessagingSubsystem* Messaging = ULocalPlayer::GetSubsystem<UCommonMessagingSubsystem>(GetOwningLocalPlayer());
+	if (!Messaging)
+	{
+		OnDecision.ExecuteIfBound(ECommonMessagingResult::Unknown);
+		return;
 	}
+
+	UCommonGameDialogDescriptor* Dialog = UCommonGameDialogDescriptor::CreateConfirmationYesNo(
+		LOCTEXT("DiscardTitle", "UNSAVED CHANGES"),
+		LOCTEXT("DiscardBody", "Discard your changes across all tabs and leave settings?"));
+	for (FConfirmationDialogAction& Action : Dialog->ButtonActions)
+	{
+		Action.OptionalDisplayText = Action.Result == ECommonMessagingResult::Confirmed
+			? LOCTEXT("Discard", "DISCARD")
+			: LOCTEXT("KeepEditing", "KEEP EDITING");
+	}
+
+	Messaging->ShowConfirmation(Dialog, OnDecision);
 }
 
 void UArenaSettingScreen::HandleResetAction()

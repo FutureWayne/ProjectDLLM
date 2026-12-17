@@ -18,6 +18,7 @@ public class ArenaEditor : ModuleRules
 			"CommonGame",
 			"GameSettings",
 			"AudioModulation",
+			"AudioMixer",
 			"CommonInput",
 			"CommonUser",
 			"OnlineSubsystem",

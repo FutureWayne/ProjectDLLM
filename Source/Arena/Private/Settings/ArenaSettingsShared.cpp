@@ -41,8 +41,6 @@ namespace ArenaSettingsSharedCVars
 
 UArenaSettingsShared::UArenaSettingsShared()
 {
-	FInternationalization::Get().OnCultureChanged().AddUObject(this, &ThisClass::OnCultureChanged);
-
 	GamepadMoveStickDeadZone = ArenaSettingsSharedCVars::DefaultGamepadLeftStickInnerDeadZone;
 	GamepadLookStickDeadZone = ArenaSettingsSharedCVars::DefaultGamepadRightStickInnerDeadZone;
 }
@@ -258,12 +256,6 @@ void UArenaSettingsShared::SetPendingCulture(const FString& NewCulture)
 	PendingCulture = NewCulture;
 	bResetToDefaultCulture = false;
 	bIsDirty = true;
-}
-
-void UArenaSettingsShared::OnCultureChanged()
-{
-	ClearPendingCulture();
-	bResetToDefaultCulture = false;
 }
 
 void UArenaSettingsShared::ClearPendingCulture()

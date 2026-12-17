@@ -59,7 +59,7 @@ class UArenaLocalPlayer;
  * are stored in the local settings all users would get them.
  *
  */
-UCLASS()
+UCLASS(MinimalAPI)
 class UArenaSettingsShared : public ULocalPlayerSaveGame
 {
 	GENERATED_BODY()
@@ -231,20 +231,17 @@ public:
 	const FString& GetPendingCulture() const;
 
 	/** Sets the pending culture to apply */
-	void SetPendingCulture(const FString& NewCulture);
-
-	// Called when the culture changes.
-	void OnCultureChanged();
+	ARENA_API void SetPendingCulture(const FString& NewCulture);
 
 	/** Clears the pending culture to apply */
 	void ClearPendingCulture();
 
 	const FString& GetPreferredLanguage() const { return PreferredLanguage; }
 
-	void ResetToDefaultCulture();
+	ARENA_API void ResetToDefaultCulture();
 	bool ShouldResetToDefaultCulture() const { return bResetToDefaultCulture; }
 	
-	void ApplyCultureSettings();
+	ARENA_API void ApplyCultureSettings();
 	void ResetCultureToCurrentSettings();
 
 private:
@@ -254,7 +251,7 @@ private:
 
 	bool bAppliedInitialLanguage = false;
 
-	/** The pending culture to apply */
+	/** Only a player edit, Apply or Undo may replace this draft. Process language changes are independent. */
 	UPROPERTY(Transient)
 	FString PendingCulture;
 

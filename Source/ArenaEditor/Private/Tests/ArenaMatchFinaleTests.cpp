@@ -45,7 +45,6 @@ UArenaMatchFinaleTestAbility::UArenaMatchFinaleTestAbility()
 #include "Misc/AutomationTest.h"
 #include "Misc/OutputDeviceNull.h"
 #include "MovieScene.h"
-#include "Messaging/CommonMessagingSubsystem.h"
 #include "PlayInEditorDataTypes.h"
 #include "Player/ArenaPlayerState.h"
 #include "PrimaryGameLayout.h"
@@ -535,11 +534,46 @@ bool FArenaMatchFinaleWidgetSnapshotTest::RunTest(const FString& Parameters)
 	using namespace ArenaMatchFinaleTests;
 
 	FStandaloneFixture Fixture;
-	if (!Fixture.Create(*this))
+	if (!Fixture.Create(*this, true))
 	{
 		Fixture.Destroy();
 		return false;
 	}
+
+	// Confirmations require a CommonGame player and a constructed modal layer.
+	UPrimaryGameLayout* Root = UPrimaryGameLayout::GetPrimaryGameLayout(Fixture.Controller);
+	if (!TestNotNull(TEXT("Finale root layout"), Root))
+	{
+		Fixture.Destroy();
+		return false;
+	}
+
+	TSharedPtr<SWidget> RootSlate = Root->TakeWidget();
+	UCommonActivatableWidgetContainerBase* Modal = Root->GetLayerWidget(FGameplayTag::RequestGameplayTag(TEXT("UI.Layer.Modal")));
+	if (!TestNotNull(TEXT("Finale confirmation layer"), Modal))
+	{
+		Fixture.Destroy();
+		return false;
+	}
+
+	Modal->SetTransitionDuration(0.0f);
+	auto DeclineExit = [this, Modal]()
+	{
+		UCommonActivatableWidget* Dialog = Modal->GetActiveWidget();
+		if (!TestTrue(TEXT("One exit confirmation is open"), Modal->GetNumWidgets() == 1 && Dialog && Dialog->IsA<UArenaConfirmationScreen>()))
+		{
+			return;
+		}
+
+		UDynamicEntryBox* Buttons = Cast<UDynamicEntryBox>(Dialog->GetWidgetFromName(TEXT("EntryBox_Buttons")));
+		if (TestTrue(TEXT("Exit confirmation offers a safe decline"), Buttons && Buttons->GetAllEntries().Num() == 2))
+		{
+			UUserWidget* Decline = Buttons->GetAllEntries()[1];
+			Decline->ProcessEvent(Decline->FindFunctionChecked(TEXT("HandleButtonClicked")), nullptr);
+			TestFalse(TEXT("Decline dismisses the confirmation"), Dialog->IsActivated());
+		}
+	};
+
 	UWorld* World = Fixture.World;
 	AArenaGameState* GameState = Fixture.GameState;
 	UClass* WidgetClass = LoadClass<UArenaMatchFinaleWidget>(nullptr, FinaleWidgetPath);
@@ -587,7 +621,7 @@ bool FArenaMatchFinaleWidgetSnapshotTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Screen follows the stage cue into Result"), Widget->GetCurrentStage() == EArenaMatchFinaleStage::Result);
 	Widget->HandleEscapeAction();
 	TestTrue(TEXT("ESC is available during Result"), Widget->bExitConfirmationOpen);
-	Widget->HandleExitConfirmationResult(ECommonMessagingResult::Declined);
+	DeclineExit();
 	TestEqual(TEXT("Blue frozen score"), TextOf(Widget->BlueScoreText), FString(TEXT("30")));
 	TestEqual(TEXT("Red frozen score"), TextOf(Widget->RedScoreText), FString(TEXT("18")));
 	AdvanceRealTime(World, Widget->ResultRevealDelaySeconds * 0.5);
@@ -601,7 +635,7 @@ bool FArenaMatchFinaleWidgetSnapshotTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Screen follows FinalScore"), Widget->GetCurrentStage() == EArenaMatchFinaleStage::FinalScore);
 	Widget->HandleEscapeAction();
 	TestTrue(TEXT("ESC is available during FinalScore"), Widget->bExitConfirmationOpen);
-	Widget->HandleExitConfirmationResult(ECommonMessagingResult::Declined);
+	DeclineExit();
 	Ability->EnterForTest(EArenaMatchFinaleStage::PlayerStats);
 	AdvanceRealTime(World, 1.2);
 	Tick(Widget);
@@ -630,7 +664,7 @@ bool FArenaMatchFinaleWidgetSnapshotTest::RunTest(const FString& Parameters)
 	}
 	Widget->HandleEscapeAction();
 	TestTrue(TEXT("A second ESC does not stack confirmations"), Widget->bExitConfirmationOpen);
-	Widget->HandleExitConfirmationResult(ECommonMessagingResult::Declined);
+	DeclineExit();
 	TestFalse(TEXT("Declining closes the confirmation state"), Widget->bExitConfirmationOpen);
 	if (bEscapeRouted)
 	{
@@ -645,7 +679,7 @@ bool FArenaMatchFinaleWidgetSnapshotTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Stats countdown hides after PlayerStats"), TextOf(Widget->StatsCountdownText), FString(TEXT("--")));
 	Widget->HandleEscapeAction();
 	TestTrue(TEXT("ESC remains available during NextMatch"), Widget->bExitConfirmationOpen);
-	Widget->HandleExitConfirmationResult(ECommonMessagingResult::Declined);
+	DeclineExit();
 	AdvanceRealTime(World, 3.0);
 	Tick(Widget);
 	TestEqual(TEXT("An overrun NextMatch countdown stops at zero"), TextOf(Widget->NextMatchCountdownText), FString(TEXT("00")));
@@ -658,13 +692,15 @@ bool FArenaMatchFinaleWidgetSnapshotTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Players without a team see the neutral variant"), Widget->GetOutcome() == EArenaMatchOutcome::Draw);
 	PlayerState->SetGenericTeamId(FGenericTeamId(BlueTeamId));
 
+	// Deliver a real decline after the phase has released its input bindings.
+	Widget->HandleEscapeAction();
 	Ability->EndForTest();
 	TestTrue(TEXT("Screen returns to None when the phase ends"), Widget->GetCurrentStage() == EArenaMatchFinaleStage::None);
 	Tick(Widget);
 	TestEqual(TEXT("Scores return to placeholders when the phase ends"), TextOf(Widget->BlueScoreText), FString(TEXT("--")));
 	TestTrue(TEXT("Ending the phase releases the screen even while Slate is retained"), FArenaMatchFinaleWidgetTestAccess::IsReleased(Widget));
 	TestTrue(TEXT("Ending the phase releases late screens too"), FArenaMatchFinaleWidgetTestAccess::IsReleased(LateWidget));
-	Widget->HandleExitConfirmationResult(ECommonMessagingResult::Declined);
+	DeclineExit();
 	TestFalse(TEXT("A late declined dialog cannot rebind ESC after the finale ends"), Widget->EscapeBindingHandle.IsValid());
 
 	Widget = CreateWidget<UArenaMatchFinaleWidget>(Fixture.Controller, WidgetClass);
@@ -689,6 +725,7 @@ bool FArenaMatchFinaleWidgetSnapshotTest::RunTest(const FString& Parameters)
 	LateWidget->NativeDestruct();
 	TestFalse(TEXT("Destruct releases the GameState"), Widget->FinaleGameState.IsValid());
 	TestFalse(TEXT("Destruct releases the ESC binding"), Widget->EscapeBindingHandle.IsValid());
+	RootSlate.Reset();
 	Fixture.Destroy();
 	return true;
 }

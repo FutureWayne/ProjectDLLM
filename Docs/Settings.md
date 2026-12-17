@@ -16,7 +16,9 @@
 | 返回 | Esc | B / 圆圈 | 先返回上一级，最外层仍有改动时询问是否放弃 |
 
 动作定义在 `/Game/UI/Settings/DT_SaveActions`，返回沿用 CommonUI 的默认动作。
-放弃确认通过 `UCommonMessagingSubsystem` 显示，取消确认后继续编辑。
+放弃确认通过 `UCommonMessagingSubsystem` 显示，默认聚焦“继续编辑”，取消后保留所有草稿。
+如果本地玩家的消息子系统不可用，或弹窗因缺少布局、模态层或类而无法创建，
+设置界面撤销未应用的预览并返回。项目消息子系统用 `ECommonMessagingResult::Unknown` 表示创建失败。
 调整值、调整后手动恢复原值和刷新依赖项都走同一份变更跟踪。
 可比较的设置用 `StoreInitial` 保存快照，`HasChangedFromInitial` 判断是否仍有改动。
 涉及多个底层属性时需保存完整值，例如画质预设还会影响没有独立列表行的画质通道。
@@ -60,7 +62,8 @@
   PIE 使用引擎的游戏本地化预览，退出时由编辑器还原。
 - 第 2 版玩家存档用 `PreferredLanguage` 记录选择，空字符串跟随系统。
   旧存档兼容 `GameUserSettings.ini` 中的 `Internationalization.Culture`。
-  启动命令行指定的语言优先于已保存偏好。
+  启动时 `-LANGUAGE=` 或 `-CULTURE=` 指定的语言优先于已保存偏好。
+  编辑期间的外部语言或区域格式变化不会清除待应用的语言选择，包括切回系统默认的请求。
 - 本地化目标 `ArenaSettings` 收集设置源码、控件、输入动作、公共操作表和性能读数的文本。
   运行 `UnrealEditor-Cmd.exe Arena.uproject -run=GatherText -config=Config/Localization/ArenaSettings.ini -unattended`
   更新清单和翻译档。在 `Content/Localization/ArenaSettings/zh-Hans/ArenaSettings.archive` 中补充译文，
@@ -76,7 +79,13 @@
 固定操作的提示名称来自输入资产的 `ActionDescription`。
 
 手柄图标按当前玩家的 CommonInput 配置更新。摇杆视角走独立的 `IA_LookGamepad`，
-左右摇杆在映射层分别应用径向死区。瞄准条件和鼠标输入详见[鼠标灵敏度](MouseSensitivity.md)。
+左右摇杆在映射层分别应用所属本地玩家的径向死区。没有本地玩家时原样传递输入。
+瞄准条件和鼠标输入详见[鼠标灵敏度](MouseSensitivity.md)。
 
-编辑器回归组为 `Arena.UI.Settings` 和 `Arena.Input.MouseSensitivity`。
-修改输入映射时，同时检查前端尚未生成 Pawn 时的键位列表，以及实际控制器的模拟轴输入。
+## 回归入口
+
+- 在编辑器运行 `Arena.UI.Settings` 和 `Arena.Input.MouseSensitivity`，检查注册表、撤销、
+  弹窗不可用时的返回、显示选项联动、输入映射及服务器帧率采样。
+- 在默认启动地图用独立游戏运行同名设置测试组。使用 `-game -NoSteam -MuteAudio` 和
+  `-ExecCmds="Module Load ArenaEditor,Automation RunTests Arena.UI.Settings;Quit"`，
+  保留渲染和音频设备，检查改键与放弃确认弹窗、语言迁移、音频应用和设备切换失败回退。

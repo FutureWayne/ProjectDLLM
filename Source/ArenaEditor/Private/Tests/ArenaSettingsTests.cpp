@@ -10,11 +10,11 @@
 #include "Engine/World.h"
 #include "EnhancedInputSubsystems.h"
 #include "EnhancedPlayerInput.h"
-#include "EnhancedPlayerInput.h"
 #include "GameFramework/Pawn.h"
 #include "GameSettingRegistry.h"
 #include "GameSettingValueDiscrete.h"
 #include "GameSettingValueScalar.h"
+#include "GameState/ArenaGameState.h"
 #include "HAL/IConsoleManager.h"
 #include "Input/ArenaGamepadDeadZone.h"
 #include "Input/ArenaInputConfig.h"
@@ -22,13 +22,16 @@
 #include "Input/UIActionBinding.h"
 #include "InputAction.h"
 #include "InputMappingContext.h"
+#include "Internationalization/Internationalization.h"
 #include "Internationalization/TextLocalizationManager.h"
 #include "Kismet/GameplayStatics.h"
+#include "Messaging/CommonMessagingSubsystem.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ConfigCacheIni.h"
 #include "Misc/ScopeExit.h"
 #include "Player/ArenaLocalPlayer.h"
 #include "Player/ArenaPlayerController.h"
+#include "PrimaryGameLayout.h"
 #include "Settings/ArenaSettingsLocal.h"
 #include "Settings/ArenaSettingsShared.h"
 #include "Settings/CustomSettings/ArenaSettingKeyboardInput.h"
@@ -236,6 +239,64 @@ bool FArenaSettingsScreenTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaSettingsBackFallbackTest, "Arena.UI.Settings.BackWithoutDialog",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FArenaSettingsBackFallbackTest::RunTest(const FString& Parameters)
+{
+	using namespace ArenaSettingsTests;
+	FSettingsContext Context;
+	ON_SCOPE_EXIT
+	{
+		Context.Shutdown();
+	};
+
+	if (!TestTrue(TEXT("Settings activate without a root layout"), Context.Initialize() && Context.OpenSettings()))
+	{
+		return false;
+	}
+
+	TestNotNull(TEXT("Messaging subsystem exists"), Context.Player->GetSubsystem<UCommonMessagingSubsystem>());
+	TestNull(TEXT("The modal layer cannot be reached"), UPrimaryGameLayout::GetPrimaryGameLayout(Context.Player));
+	UGameSettingValueScalar* Volume = Context.Find<UGameSettingValueScalar>(TEXT("MusicVolume"));
+	if (!TestNotNull(TEXT("Music volume"), Volume))
+	{
+		return false;
+	}
+
+	const double InitialVolume = Volume->GetValue();
+	ON_SCOPE_EXIT
+	{
+		Volume->SetValue(InitialVolume);
+	};
+	for (const bool bDetached : { false, true })
+	{
+		Context.Screen->ActivateWidget();
+		Volume->SetValue(InitialVolume > 0.5 ? 0.2 : 0.8);
+		TSharedPtr<FUIActionBinding> Back = Context.FindAction(EKeys::Escape);
+		if (!TestTrue(TEXT("Back is bound on a dirty screen"), Back && Context.FindAction(EKeys::F)))
+		{
+			return false;
+		}
+
+		if (bDetached)
+		{
+			// A local player that hasn't joined the game instance has no messaging subsystem.
+			Context.Screen->SetOwningLocalPlayer(NewObject<UArenaLocalPlayer>(GEngine));
+			TestNull(TEXT("No dialog service"), ULocalPlayer::GetSubsystem<UCommonMessagingSubsystem>(Context.Screen->GetOwningLocalPlayer()));
+		}
+		Back->OnExecuteAction.ExecuteIfBound();
+		TestFalse(TEXT("Back can leave settings without a confirmation dialog"), Context.Screen->IsActivated());
+		TestEqual(TEXT("Unconfirmed preview is rolled back"), Volume->GetValue(), InitialVolume);
+		TestFalse(TEXT("No draft is left on the pooled screen"), Context.FindAction(EKeys::F).IsValid());
+		if (bDetached)
+		{
+			Context.Screen->SetOwningLocalPlayer(Context.Player);
+		}
+	}
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaSettingsResolutionTest, "Arena.UI.Settings.ResolutionPreview",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
@@ -344,8 +405,16 @@ bool FArenaSettingsDependencyTest::RunTest(const FString& Parameters)
 	const TArray<FString> Cultures = FTextLocalizationManager::Get().GetLocalizedCultureNames(ELocalizationLoadFlags::Game);
 	TestTrue(TEXT("English and Simplified Chinese are bundled"), Cultures.Contains(TEXT("en")) && Cultures.Contains(TEXT("zh-Hans")));
 	TestTrue(TEXT("System and both bundled options are available"), Language->GetDiscreteOptions().Num() >= 3);
-	Language->SetDiscreteOptionByIndex(InitialLanguage == 1 ? 2 : 1);
-	TestNotEqual(TEXT("Language selection stages a change"), Language->GetDiscreteOptionIndex(), InitialLanguage);
+	const int32 DraftLanguage = InitialLanguage == 1 ? 2 : 1;
+	Language->SetDiscreteOptionByIndex(DraftLanguage);
+	FInternationalization& Internationalization = FInternationalization::Get();
+	FInternationalization::FCultureStateSnapshot Culture;
+	Internationalization.BackupCultureState(Culture);
+	TestTrue(TEXT("Changing the locale triggers a real process culture change"),
+		Internationalization.SetCurrentLocale(Culture.Locale == TEXT("en-US") ? TEXT("zh-CN") : TEXT("en-US")));
+	TestEqual(TEXT("External culture changes preserve the draft language"), Language->GetDiscreteOptionIndex(), DraftLanguage);
+	Internationalization.RestoreCultureState(Culture);
+	TestTrue(TEXT("Language remains dirty after restoring the locale"), Language->HasChangedFromInitial());
 
 	Mode->SetDiscreteOptionByIndex(0);
 	TestFalse(TEXT("Correction strength requires an active mode"), Strength->GetEditState().IsEnabled());
@@ -540,6 +609,8 @@ bool FArenaSettingsGamepadTest::RunTest(const FString& Parameters)
 	Shared->SetGamepadLookStickDeadZone(0.6f);
 	UEnhancedPlayerInput* PlayerInput = NewObject<UEnhancedPlayerInput>(Context.Controller);
 	const FInputActionValue SmallInput(FVector2D(0.4, 0.3));
+	TestTrue(TEXT("Input without a local player has no player-specific dead zone"),
+		Right->ModifyRaw(nullptr, SmallInput, 0.016f).Get<FVector2D>().Equals(SmallInput.Get<FVector2D>()));
 	const FVector2D Movement = Left->ModifyRaw(PlayerInput, SmallInput, 0.016f).Get<FVector2D>();
 	TestTrue(TEXT("Movement is scaled radially"), Movement.Equals(FVector2D(0.3, 0.225), 0.0001));
 	TestTrue(TEXT("Same deflection is inside the look dead zone"), Right->ModifyRaw(PlayerInput, SmallInput, 0.016f).Get<FVector2D>().IsNearlyZero());
@@ -566,6 +637,45 @@ bool FArenaSettingsGamepadTest::RunTest(const FString& Parameters)
 	const FRotator Fast = Turn(1.0f / 60.0f);
 	TestTrue(TEXT("Faster stick and horizontal inversion"), FMath::IsNearlyEqual(Fast.Yaw, -2.0 * Baseline.Yaw));
 	TestTrue(TEXT("Vertical axis scales independently"), FMath::IsNearlyEqual(Fast.Pitch, 2.0 * Baseline.Pitch));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaSettingsServerFrameRateTest, "Arena.UI.Settings.ServerFrameRate",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FArenaSettingsServerFrameRateTest::RunTest(const FString& Parameters)
+{
+	ArenaSettingsTests::FSettingsContext Context;
+	ON_SCOPE_EXIT
+	{
+		Context.Shutdown();
+	};
+	if (!TestTrue(TEXT("Standalone world"), Context.Initialize()))
+	{
+		return false;
+	}
+
+	AArenaGameState* State = Context.World->SpawnActor<AArenaGameState>();
+	if (!TestNotNull(TEXT("Game state"), State))
+	{
+		return false;
+	}
+
+	State->UpdateServerTimeSeconds();
+	TestEqual(TEXT("Standalone clock leaves the server rate unavailable"), State->GetServerFrameRate(), uint16(0));
+	State->SampleServerFrameRate(100, 5.0);
+	State->SampleServerFrameRate(112, 5.75);
+	TestEqual(TEXT("No partial sample before one real second"), State->GetServerFrameRate(), uint16(0));
+	State->SampleServerFrameRate(124, 6.0);
+	TestEqual(TEXT("Exactly one second counts the whole interval"), State->GetServerFrameRate(), uint16(24));
+	State->SampleServerFrameRate(130, 6.5);
+	TestEqual(TEXT("Partial sample preserves the last reading"), State->GetServerFrameRate(), uint16(24));
+	State->SampleServerFrameRate(245, 8.0);
+	TestEqual(TEXT("Longer interval averages and rounds to nearest"), State->GetServerFrameRate(), uint16(61));
+	State->SampleServerFrameRate(245, 9.0);
+	TestEqual(TEXT("A valid sample never uses the unavailable sentinel"), State->GetServerFrameRate(), uint16(1));
+	State->SampleServerFrameRate(1ull << 34, 10.0);
+	TestEqual(TEXT("Clamp before narrowing a large frame count"), State->GetServerFrameRate(), uint16(MAX_uint16));
 	return true;
 }
 
