@@ -86,7 +86,10 @@ Content/Assets/
 !/Content/Characters/CyberNinja/Materials/M_Body.uasset
 !/Content/Characters/CyberNinja/Materials/M_Head.uasset
 !/Content/Characters/CyberNinja/Materials/M_Legs.uasset
-Content/Audio/
+/Content/Audio/*
+!/Content/Audio/Music/
+/Content/Audio/Music/*
+!/Content/Audio/Music/MUS_Ignition_Loop.uasset
 /Windows/
 *.zip
 

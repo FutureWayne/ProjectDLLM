@@ -3,6 +3,7 @@
 
 #include "Audio/ArenaAudioMixEffectsSubsystem.h"
 
+#include "Audio/ArenaMenuMusicSubsystem.h"
 #include "AudioMixerBlueprintLibrary.h"
 #include "AudioModulationStatics.h"
 #include "Engine/GameInstance.h"
@@ -232,7 +233,7 @@ void UArenaAudioMixEffectsSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 		}
 
 		// Retrieve the user settings
-		if (const UArenaSettingsLocal* ArenaSettingsLocal = GetDefault<UArenaSettingsLocal>())
+		if (const UArenaSettingsLocal* ArenaSettingsLocal = UArenaSettingsLocal::Get())
 		{
 			// Activate the User Mix
 			if (UserMix)
@@ -259,6 +260,11 @@ void UArenaAudioMixEffectsSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 			}
 		
 			ApplyDynamicRangeEffectsChains(ArenaSettingsLocal->IsHDRAudioModeEnabled());
+		}
+
+		if (UArenaMenuMusicSubsystem* MenuMusic = UGameInstance::GetSubsystem<UArenaMenuMusicSubsystem>(World->GetGameInstance()))
+		{
+			MenuMusic->OnWorldBeginPlay(InWorld);
 		}
 	}
 }
