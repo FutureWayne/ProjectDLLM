@@ -11,6 +11,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Camera/ArenaCameraComponent.h"
+#include "Camera/CameraLensEffectInterface.h"
 #include "Camera/ArenaUICameraManagerComponent.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(ArenaPlayerCameraManager)
@@ -66,7 +67,6 @@ void AArenaPlayerCameraManager::UpdateViewTarget(FTViewTarget& OutVT, float Delt
 			LastVictimCameraView = VictimViewTarget.POV;
 		}
 		OutVT.POV = LastVictimCameraView;
-		OutVT.POV.Location = KillCameraAnchorLocation;
 		UpdateKillCamera(OutVT, DeltaTime);
 		return;
 	}
@@ -108,8 +108,7 @@ void AArenaPlayerCameraManager::StartKillCamera(APawn* Victim, APawn* Killer)
 	KillCameraKiller = Killer;
 	LastVictimCameraView = GetCameraCacheView();
 	KillCameraAnchorLocation = LastVictimCameraView.Location + KillCameraAnchorOffset;
-	KillCameraBlendStartRotation = LastVictimCameraView.Rotation;
-	LastKillCameraRotation = KillCameraBlendStartRotation;
+	LastKillCameraRotation = LastVictimCameraView.Rotation;
 	KillCameraBlendElapsed = 0.0f;
 	bKillCameraActive = true;
 	UpdateKillCameraHighlight(Killer, true);
@@ -134,6 +133,8 @@ void AArenaPlayerCameraManager::EndPlay(const EEndPlayReason::Type EndPlayReason
 
 void AArenaPlayerCameraManager::UpdateKillCamera(FTViewTarget& OutVT, float DeltaTime)
 {
+	OutVT.POV.Location = KillCameraAnchorLocation;
+
 	if (APawn* Killer = KillCameraKiller.Get())
 	{
 		FVector AimLocation = Killer->GetActorLocation();
@@ -149,13 +150,17 @@ void AArenaPlayerCameraManager::UpdateKillCamera(FTViewTarget& OutVT, float Delt
 		{
 			FRotator DesiredRotation = LookDirection.Rotation();
 			DesiredRotation.Roll = LastVictimCameraView.Rotation.Roll;
-			KillCameraBlendElapsed += FMath::Max(DeltaTime, 0.0f);
-			const float BlendFraction = FMath::Clamp(KillCameraBlendElapsed / FMath::Max(KillCameraBlendDuration, 0.01f), 0.0f, 1.0f);
-			if (BlendFraction < 1.0f)
+			const float Duration = FMath::Max(KillCameraBlendDuration, 0.01f);
+			if (KillCameraBlendElapsed < Duration)
 			{
-				const float BlendWeight = FMath::SmoothStep(0.0f, 1.0f, BlendFraction);
-				LastKillCameraRotation = FQuat::Slerp(KillCameraBlendStartRotation.Quaternion(),
-					DesiredRotation.Quaternion(), BlendWeight).Rotator();
+				// Spend the remaining turn from the current view so a target crossing behind us
+				// cannot switch the initial shortest arc halfway through the blend.
+				const float PreviousWeight = FMath::SmoothStep(0.0f, Duration, KillCameraBlendElapsed);
+				KillCameraBlendElapsed = FMath::Min(KillCameraBlendElapsed + FMath::Max(DeltaTime, 0.0f), Duration);
+				const float Weight = FMath::SmoothStep(0.0f, Duration, KillCameraBlendElapsed);
+				const float Step = PreviousWeight < 1.0f ? (Weight - PreviousWeight) / (1.0f - PreviousWeight) : 1.0f;
+				LastKillCameraRotation = FQuat::Slerp(LastKillCameraRotation.Quaternion(),
+					DesiredRotation.Quaternion(), Step).Rotator();
 			}
 			else
 			{
@@ -166,9 +171,20 @@ void AArenaPlayerCameraManager::UpdateKillCamera(FTViewTarget& OutVT, float Delt
 		// Camera updates run after pawn ticks, so the normal team stencil cannot erase this highlight.
 		UpdateKillCameraHighlight(Killer, true);
 	}
+	else if (IsValid(OutVT.Target))
+	{
+		// The engine assigns lens ownership at spawn. Keep the same instances on the fallback view target.
+		for (const TScriptInterface<ICameraLensEffectInterface>& Effect : CameraLensEffects)
+		{
+			AActor* LensActor = Cast<AActor>(Effect.GetObject());
+			if (IsValid(LensActor) && LensActor->GetOwner() != OutVT.Target)
+			{
+				LensActor->SetOwner(OutVT.Target);
+			}
+		}
+	}
 
 	// Never feed the look-at rotation back into the victim's control rotation or orbit position.
-	// Once the corpse expires, keep its last camera position and FOV until the owner respawns.
 	OutVT.POV.Rotation = LastKillCameraRotation;
 	OutVT.POV.PostProcessSettings = KillCameraPostProcessSettings;
 	OutVT.POV.PostProcessBlendWeight = 1.0f;
