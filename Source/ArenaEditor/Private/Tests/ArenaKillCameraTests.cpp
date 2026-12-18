@@ -5,6 +5,7 @@
 #include "AbilitySystem/ArenaAbilitySystemComponent.h"
 #include "AbilitySystem/ArenaHealthSet.h"
 #include "Camera/ArenaPlayerCameraManager.h"
+#include "Camera/CameraLensEffectInterface.h"
 #include "Character/ArenaHealthComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
@@ -14,7 +15,6 @@
 #include "Player/ArenaPlayerState.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
-#include "Tests/ArenaHitFeedbackTestController.h"
 #include "UObject/ConstructorHelpers.h"
 #include "UObject/UnrealType.h"
 
@@ -93,14 +93,14 @@ bool FArenaKillCameraLifecycleTest::RunTest(const FString& Parameters)
 	FActorSpawnParameters Spawn;
 	Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 	AArenaKillCameraTestPawn* Victim = World->SpawnActor<AArenaKillCameraTestPawn>(FVector::ZeroVector, FRotator::ZeroRotator, Spawn);
-	AArenaKillCameraTestPawn* Killer = World->SpawnActor<AArenaKillCameraTestPawn>(FVector(1500.0, 0.0, 0.0), FRotator::ZeroRotator, Spawn);
+	AArenaKillCameraTestPawn* Killer = World->SpawnActor<AArenaKillCameraTestPawn>(FVector(750.0, 1600.0, 330.0), FRotator::ZeroRotator, Spawn);
 	for (AArenaKillCameraTestPawn* Pawn : {Victim, Killer})
 	{
 		Pawn->AbilitySystem->InitAbilityActorInfo(Pawn, Pawn);
 		Pawn->AbilitySystem->AddAttributeSetSubobject(Pawn->Health.Get());
 		Pawn->HealthComponent->InitializeWithAbilitySystem(Pawn->AbilitySystem);
 	}
-	AArenaHitFeedbackTestController* Controller = World->SpawnActor<AArenaHitFeedbackTestController>();
+	AArenaKillCameraTestController* Controller = World->SpawnActor<AArenaKillCameraTestController>();
 	ULocalPlayer* LocalPlayer = NewObject<ULocalPlayer>(GEngine);
 	Instance->AddLocalPlayer(LocalPlayer, FPlatformUserId::CreateFromInternalId(0));
 	Controller->SetPlayer(LocalPlayer);
@@ -110,16 +110,16 @@ bool FArenaKillCameraLifecycleTest::RunTest(const FString& Parameters)
 	{
 		return false;
 	}
-	FStructProperty* OffsetProperty = FindFProperty<FStructProperty>(Camera->GetClass(), TEXT("KillCameraAnchorOffset"));
-	if (!TestNotNull(TEXT("Camera anchor offset is configurable in the camera Blueprint"), OffsetProperty))
+	const FFloatProperty* BlendDurationProperty = FindFProperty<FFloatProperty>(Camera->GetClass(), TEXT("KillCameraBlendDuration"));
+	if (!TestNotNull(TEXT("Camera blend duration is configurable"), BlendDurationProperty))
 	{
 		return false;
 	}
-	const FVector AnchorOffset(0.0, 0.0, 120.0);
-	*OffsetProperty->ContainerPtrToValuePtr<FVector>(Camera) = AnchorOffset;
+	const float BlendDuration = BlendDurationProperty->GetPropertyValue_InContainer(Camera);
 	Camera->UpdateCamera(0.016f);
 	const FVector NormalCameraLocation = Camera->GetCameraLocation();
-	const FVector ObservationLocation = NormalCameraLocation + AnchorOffset;
+	const FRotator BlendStart = Camera->GetCameraRotation();
+	const FRotator TargetRotation = (Killer->GetActorLocation() - NormalCameraLocation).Rotation();
 	UGameplayEffect* Effect = NewObject<UGameplayEffect>();
 	Effect->DurationPolicy = EGameplayEffectDurationType::Instant;
 	FGameplayModifierInfo& Modifier = Effect->Modifiers.AddDefaulted_GetRef();
@@ -132,15 +132,27 @@ bool FArenaKillCameraLifecycleTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Lethal GAS damage starts the owner camera through the production health path"), Camera->IsKillCameraActive());
 	TestEqual(TEXT("Authority view target retains the original killer for relevancy"), Controller->GetViewTarget(), static_cast<AActor*>(Killer));
 	const FRotator OriginalControlRotation = Controller->GetControlRotation();
-	const FRotator BlendStart = Camera->GetCameraRotation();
 	Victim->TestCameraFOV = 95.0f;
 	Killer->TestCameraFOV = 45.0f;
-	Camera->UpdateCamera(0.016f);
-	TestTrue(TEXT("Initial transition changes rotation smoothly"),
-		FMath::Abs((Camera->GetCameraRotation() - BlendStart).GetNormalized().Pitch) < 5.0f);
-	TestTrue(TEXT("Camera applies the configured height offset to the original observation point"),
-		Camera->GetCameraLocation().Equals(ObservationLocation, 0.01));
+	// Exercise the same camera Blueprint as the networked game, without overriding its defaults.
+	const float FirstStep = BlendDuration / 60.0f;
+	Camera->UpdateCamera(FirstStep);
+	TestTrue(TEXT("The first death frame keeps the last rendered camera position"),
+		Camera->GetCameraLocation().Equals(NormalCameraLocation, 0.01));
+	const double FirstTurn = FMath::Abs((Camera->GetCameraRotation() - BlendStart).GetNormalized().Yaw);
+	TestTrue(TEXT("The turn starts gently"), FirstTurn > 0.0 && FirstTurn < 1.0);
 	TestEqual(TEXT("Victim FOV is preserved rather than blending to the killer FOV"), Camera->GetFOVAngle(), 95.0f);
+
+	Victim->TestCameraOffset = FVector(-360.0, 50.0, 180.0);
+	Camera->UpdateCamera(BlendDuration * 0.5f - FirstStep);
+	TestTrue(TEXT("Corpse motion cannot translate the camera during the turn"),
+		Camera->GetCameraLocation().Equals(NormalCameraLocation, 0.01));
+	const FQuat HalfTurn = FQuat::Slerp(BlendStart.Quaternion(), TargetRotation.Quaternion(), 0.5);
+	TestTrue(TEXT("The camera turns halfway toward the killer at half duration"),
+		Camera->GetCameraRotation().Equals(HalfTurn.Rotator(), 0.1));
+	Camera->UpdateCamera(BlendDuration * 0.5f);
+	TestTrue(TEXT("The turn ends at the original position facing the killer"),
+		Camera->GetCameraLocation().Equals(NormalCameraLocation, 0.01) && Camera->GetCameraRotation().Equals(TargetRotation, 0.1));
 	for (int32 Frame = 0; Frame < 90; ++Frame)
 	{
 		Camera->UpdateCamera(0.016f);
@@ -161,7 +173,7 @@ bool FArenaKillCameraLifecycleTest::RunTest(const FString& Parameters)
 	Victim->TestCameraFOV = 117.0f;
 	Camera->UpdateCamera(0.016f);
 	TestTrue(TEXT("Death-camera offset changes never move the original observation point"),
-		Camera->GetCameraLocation().Equals(ObservationLocation, 0.01));
+		Camera->GetCameraLocation().Equals(NormalCameraLocation, 0.01));
 	TestEqual(TEXT("Original death-camera FOV changes remain intact"), Camera->GetFOVAngle(), 117.0f);
 	TestTrue(TEXT("Look-at never rotates the controller and moves the original camera orbit"),
 		Controller->GetControlRotation().Equals(OriginalControlRotation));
@@ -180,6 +192,44 @@ bool FArenaKillCameraLifecycleTest::RunTest(const FString& Parameters)
 	Controller->Possess(Respawn);
 	Camera->UpdateCamera(0.016f);
 	TestFalse(TEXT("A new living pawn exits the kill camera"), Camera->IsKillCameraActive());
+
+	// Cross the initial rear direction midway through a turn, then lose the target.
+	const FVector RespawnView = Camera->GetCameraLocation();
+	const FVector Forward = Camera->GetCameraRotation().Vector();
+	const FVector BehindCamera = RespawnView - Forward * 1500.0;
+	const FVector SideStep = FVector::CrossProduct(FVector::UpVector, Forward) * 15.0;
+	AArenaKillCameraTestPawn* NextKiller = World->SpawnActor<AArenaKillCameraTestPawn>(BehindCamera + SideStep, FRotator::ZeroRotator, Spawn);
+	if (!TestNotNull(TEXT("A second killer is available"), NextKiller))
+	{
+		return false;
+	}
+	Controller->BeginKillCamera(Respawn, NextKiller);
+	UClass* LensClass = LoadClass<AActor>(nullptr, TEXT("/Game/Effects/Camera/Damage/NCLE_DeathGlitch.NCLE_DeathGlitch_C"));
+	AActor* DeathLens = Cast<AActor>(Camera->AddGenericCameraLensEffect(LensClass).GetObject());
+	if (!TestNotNull(TEXT("The original death lens is registered with the camera"), DeathLens))
+	{
+		return false;
+	}
+	Camera->UpdateCamera(BlendDuration * 0.5f);
+	TestEqual(TEXT("The death lens starts on the killer view target"), DeathLens->GetOwner(), static_cast<AActor*>(NextKiller));
+	const FVector BeforeCrossing = Camera->GetCameraRotation().Vector();
+	NextKiller->SetActorLocation(BehindCamera - SideStep);
+	Camera->UpdateCamera(FirstStep);
+	const FRotator InterruptedRotation = Camera->GetCameraRotation();
+	TestTrue(TEXT("Crossing behind the victim continues the turn without switching sides"),
+		FVector::DotProduct(BeforeCrossing, InterruptedRotation.Vector()) > 0.99
+		&& FVector::DotProduct(Forward, InterruptedRotation.Vector()) < FVector::DotProduct(Forward, BeforeCrossing));
+	TestTrue(TEXT("The camera stays in place while the killer crosses behind it"),
+		Camera->GetCameraLocation().Equals(RespawnView, 0.01));
+	NextKiller->Destroy();
+	Camera->UpdateCamera(BlendDuration * 0.25f);
+	TestTrue(TEXT("The same lens follows the fallback view target without restarting"),
+		IsValid(DeathLens) && DeathLens->GetOwner() == Controller->GetViewTarget()
+		&& Camera->FindGenericCameraLensEffect(LensClass).GetObject() == DeathLens);
+	Camera->UpdateCamera(BlendDuration * 0.25f);
+	TestTrue(TEXT("Target loss preserves the last direction and the original position"),
+		Camera->GetCameraRotation().Equals(InterruptedRotation) && Camera->GetCameraLocation().Equals(RespawnView, 0.01));
+	Camera->ClearCameraLensEffects();
 	Camera->StartKillCamera(Respawn, Respawn);
 	Camera->UpdateCamera(0.016f);
 	TestFalse(TEXT("Suicide retains the existing death camera"), Camera->IsKillCameraActive());
