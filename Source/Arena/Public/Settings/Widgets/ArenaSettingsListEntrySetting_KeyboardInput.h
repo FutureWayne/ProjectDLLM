@@ -1,4 +1,4 @@
-// Copyright Epic Games, Inc. All Rights Reserved.
+// Copyright Ludens Studio. All Rights Reserved.
 
 #pragma once
 
@@ -31,27 +31,20 @@ protected:
 	virtual void NativeOnEntryReleased() override;
 	virtual void OnSettingChanged() override;
 
-	void HandlePrimaryKeyClicked();
-	void HandleSecondaryKeyClicked();
-	void HandleClearClicked();
-	void HandleResetToDefaultClicked();
-
-	void HandlePrimaryKeySelected(FKey InKey, UGameSettingPressAnyKey* PressAnyKeyPanel);
-	void HandleSecondaryKeySelected(FKey InKey, UGameSettingPressAnyKey* PressAnyKeyPanel);
-	void HandlePrimaryDuplicateKeySelected(FKey InKey, UKeyAlreadyBoundWarning* DuplicateKeyPressAnyKeyPanel) const;
-	void HandleSecondaryDuplicateKeySelected(FKey InKey, UKeyAlreadyBoundWarning* DuplicateKeyPressAnyKeyPanel) const;
-	void ChangeBinding(int32 BindSlot, FKey InKey);
-	void HandleKeySelectionCanceled(UGameSettingPressAnyKey* PressAnyKeyPanel);
-	void HandleKeySelectionCanceled(UKeyAlreadyBoundWarning* PressAnyKeyPanel);
-
-	void Refresh();
+	UFUNCTION(BlueprintImplementableEvent, Category = "Settings")
+	void OnBindingUpdated(bool bCustomized);
 
 private:
-	UPROPERTY(Transient)
-	FKey OriginalKeyToBind = EKeys::Invalid;
+	void CaptureKey(int32 Index);
+	void HandleKeySelected(FKey Key, int32 Index, FKey ExpectedKey);
+	void ReleaseCapture();
+	void HandleClearClicked();
+	void HandleResetToDefaultClicked();
+	void Refresh();
 
-protected:
-	UPROPERTY()
+	TWeakObjectPtr<UGameSettingPressAnyKey> ActiveCapture;
+
+	UPROPERTY(Transient)
 	TObjectPtr<UArenaSettingKeyboardInput> KeyboardInputSetting;
 
 	UPROPERTY(EditDefaultsOnly)

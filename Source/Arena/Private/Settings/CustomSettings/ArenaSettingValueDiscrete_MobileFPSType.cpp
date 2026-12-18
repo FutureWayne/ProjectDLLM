@@ -50,6 +50,11 @@ void UArenaSettingValueDiscrete_MobileFPSType::StoreInitial()
 	InitialValue = GetValue();
 }
 
+bool UArenaSettingValueDiscrete_MobileFPSType::HasChangedFromInitial() const
+{
+	return GetValue() != InitialValue;
+}
+
 void UArenaSettingValueDiscrete_MobileFPSType::ResetToDefault()
 {
 	SetValue(GetDefaultFPS(), EGameSettingChangeReason::ResetToDefault);

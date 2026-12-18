@@ -21,10 +21,15 @@ FGameSettingRegistryChangeTracker::~FGameSettingRegistryChangeTracker()
 
 void FGameSettingRegistryChangeTracker::WatchRegistry(UGameSettingRegistry* InRegistry)
 {
+	if (Registry.Get() == InRegistry)
+	{
+		return;
+	}
+
 	ClearDirtyState();
 	StopWatchingRegistry();
 
-	if (Registry.Get() != InRegistry)
+	if (InRegistry)
 	{
 		Registry = InRegistry;
 		InRegistry->OnSettingChangedEvent.AddRaw(this, &FGameSettingRegistryChangeTracker::HandleSettingChanged);
@@ -48,7 +53,6 @@ void FGameSettingRegistryChangeTracker::ClearDirtyState()
 		return;
 	}
 
-	bSettingsChanged = false;
 	DirtySettings.Reset();
 }
 
@@ -95,8 +99,21 @@ void FGameSettingRegistryChangeTracker::HandleSettingChanged(UGameSetting* Setti
 		return;
 	}
 
-	bSettingsChanged = true;
-	DirtySettings.Add(FObjectKey(Setting), Setting);
+	const bool bWasDirty = HaveSettingsBeenChanged();
+	const UGameSettingValue* Value = Cast<UGameSettingValue>(Setting);
+	if (Value && !Value->HasChangedFromInitial())
+	{
+		DirtySettings.Remove(FObjectKey(Setting));
+	}
+	else
+	{
+		DirtySettings.Add(FObjectKey(Setting), Setting);
+	}
+
+	if (bWasDirty != HaveSettingsBeenChanged())
+	{
+		OnDirtyStateChanged.ExecuteIfBound(HaveSettingsBeenChanged());
+	}
 }
 
 #undef LOCTEXT_NAMESPACE

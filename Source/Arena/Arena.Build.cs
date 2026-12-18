@@ -45,6 +45,7 @@ public class Arena : ModuleRules
             "AudioModulation",
             "AudioMixer",
             "RHI",
+			"RenderCore",
 		});
 
 		// Uncomment if you are using Slate UI

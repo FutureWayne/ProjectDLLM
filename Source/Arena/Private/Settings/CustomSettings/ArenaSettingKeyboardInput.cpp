@@ -1,268 +1,257 @@
-// Copyright Epic Games, Inc. All Rights Reserved.
+// Copyright Ludens Studio. All Rights Reserved.
 
 #include "Settings/CustomSettings/ArenaSettingKeyboardInput.h"
 
 #include "EnhancedInputSubsystems.h"
-#include "Player/ArenaLocalPlayer.h"
-#include "PlayerMappableInputConfig.h"
-#include "EnhancedInputSubsystems.h"
-#include "UserSettings/EnhancedInputUserSettings.h"
+#include "Engine/LocalPlayer.h"
+#include "InputAction.h"
+#include "InputMappingContext.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(ArenaSettingKeyboardInput)
 
-class ULocalPlayer;
-
 #define LOCTEXT_NAMESPACE "ArenaSettings"
 
-namespace Arena::ErrorMessages
+namespace
 {
-	static const FText UnknownMappingName = LOCTEXT("ArenaErrors_UnknownMappingName", "Unknown Mapping");
-}
+	FText GetBindingName(const FPlayerKeyMapping& Mapping)
+	{
+		if (!Mapping.GetDisplayName().IsEmpty())
+		{
+			return Mapping.GetDisplayName();
+		}
 
+		return FText::FromString(FName::NameToDisplayString(Mapping.GetMappingName().ToString(), false));
+	}
+}
 
 UArenaSettingKeyboardInput::UArenaSettingKeyboardInput()
 {
 	bReportAnalytics = false;
 }
 
-FText UArenaSettingKeyboardInput::GetSettingDisplayName() const
+bool UArenaSettingKeyboardInput::InitializeInputData(const UEnhancedPlayerMappableKeyProfile& Profile, const FKeyMappingRow& Row)
 {
-	if (const FKeyMappingRow* Row = FindKeyMappingRow())
+	// Keyboard, touch and controller defaults can occupy different slots in the same action row.
+	TArray<const FPlayerKeyMapping*> KeyboardMappings;
+	for (const FPlayerKeyMapping& Mapping : Row.Mappings)
 	{
-		if (Row->HasAnyMappings())
+		const FKey Key = Mapping.GetDefaultKey().IsValid() ? Mapping.GetDefaultKey() : Mapping.GetCurrentKey();
+		if (!Key.IsGamepadKey() && !Key.IsTouch() && !Key.IsAxis3D() && !Key.IsAxis2D() && !Key.IsAxis1D())
 		{
-			return Row->Mappings.begin()->GetDisplayName();
-		}
-	}
-	
-	return Arena::ErrorMessages::UnknownMappingName;
-}
-
-FText UArenaSettingKeyboardInput::GetSettingDisplayCategory() const
-{
-	if (const FKeyMappingRow* Row = FindKeyMappingRow())
-	{
-		if (Row->HasAnyMappings())
-		{
-			return Row->Mappings.begin()->GetDisplayCategory();
+			KeyboardMappings.Add(&Mapping);
 		}
 	}
 
-	return Arena::ErrorMessages::UnknownMappingName;
-}
-
-const FKeyMappingRow* UArenaSettingKeyboardInput::FindKeyMappingRow() const
-{
-	if (const UEnhancedPlayerMappableKeyProfile* Profile = FindMappableKeyProfile())
+	if (KeyboardMappings.IsEmpty())
 	{
-		return Profile->FindKeyMappingRow(ActionMappingName);
+		return false;
 	}
 
-	ensure(false);
-	return nullptr;
-}
-
-UEnhancedPlayerMappableKeyProfile* UArenaSettingKeyboardInput::FindMappableKeyProfile() const
-{
-	if (UEnhancedInputUserSettings* Settings = GetUserSettings())
+	KeyboardMappings.Sort([](const FPlayerKeyMapping& A, const FPlayerKeyMapping& B)
 	{
-		return Settings->GetKeyProfileWithIdentifier(ProfileIdentifier);
-	}
-	
-	ensure(false);
-	return nullptr;
-}
-
-UEnhancedInputUserSettings* UArenaSettingKeyboardInput::GetUserSettings() const
-{
-	if(UArenaLocalPlayer* ArenaLocalPlayer = Cast<UArenaLocalPlayer>(LocalPlayer))
-	{
-		// Map the key to the player key profile
-		if (UEnhancedInputLocalPlayerSubsystem* System = ArenaLocalPlayer->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>())
-		{
-			return System->GetUserSettings();
-		}
-	}
-	
-	return nullptr;
-}
-
-void UArenaSettingKeyboardInput::OnInitialized()
-{
-	DynamicDetails = FGetGameSettingsDetails::CreateLambda([this](ULocalPlayer&)
-	{
-		if (const FKeyMappingRow* Row = FindKeyMappingRow())
-		{
-			if (Row->HasAnyMappings())
-			{
-				return FText::Format(LOCTEXT("DynamicDetails_KeyboardInputAction", "Bindings for {0}"), Row->Mappings.begin()->GetDisplayName());
-			}
-		}
-		return FText::GetEmpty();
+		return A.GetSlot() < B.GetSlot();
 	});
 
-	Super::OnInitialized();
-}
+	const FPlayerKeyMapping& Primary = *KeyboardMappings[0];
+	ProfileId = Profile.GetProfileIdString();
+	ActionMappingName = Primary.GetMappingName();
+	SetDevName(FName(TEXT("KBM_Input_") + ActionMappingName.ToString()));
+	SetDisplayName(GetBindingName(Primary));
+	SetDescriptionRichText(LOCTEXT("BindingDetails", "Choose either key to rebind this action. Clear removes both keys. Reset restores the original bindings."));
 
-void UArenaSettingKeyboardInput::InitializeInputData(const UEnhancedPlayerMappableKeyProfile* KeyProfile, const FKeyMappingRow& MappingData, const FPlayerMappableKeyQueryOptions& InQueryOptions)
-{
-	check(KeyProfile);
-
-	ProfileIdentifier = KeyProfile->GetProfileIdentifer();
-	QueryOptions = InQueryOptions;
-	
-	for (const FPlayerKeyMapping& Mapping : MappingData.Mappings)
+	for (const FPlayerKeyMapping* Mapping : KeyboardMappings)
 	{
-		// Only add mappings that pass the query filters that have been provided upon creation
-		if (!KeyProfile->DoesMappingPassQueryOptions(Mapping, QueryOptions))
+		Bindings.Add({Mapping->GetSlot(), Mapping->GetHardwareDeviceId().HardwareDeviceIdentifier, Mapping->GetCurrentKey()});
+		if (Bindings.Num() == 2)
 		{
-			continue;
-		}
-		
-		ActionMappingName = Mapping.GetMappingName();
-		InitialKeyMappings.Add(Mapping.GetSlot(), Mapping.GetCurrentKey());
-		const FText& MappingDisplayName =Mapping.GetDisplayName();
-		
-		if (!MappingDisplayName.IsEmpty())
-		{
-			SetDisplayName(MappingDisplayName);	
+			return true;
 		}
 	}
-	
-	const FString NameString = TEXT("KBM_Input_") + ActionMappingName.ToString();
-	SetDevName(*NameString);
-}
 
-FText UArenaSettingKeyboardInput::GetKeyTextFromSlot(const EPlayerMappableKeySlot InSlot) const
-{
-	if (const UEnhancedPlayerMappableKeyProfile* Profile = FindMappableKeyProfile())
+	for (uint8 Slot = 0; Slot < static_cast<uint8>(EPlayerMappableKeySlot::Unspecified); ++Slot)
 	{
-		FPlayerMappableKeyQueryOptions QueryOptionsForSlot = QueryOptions;
-		QueryOptionsForSlot.SlotToMatch = InSlot;
-		
-		if (const FKeyMappingRow* Row = FindKeyMappingRow())
-		{
-			for (const FPlayerKeyMapping& Mapping : Row->Mappings)
-			{
-				if (Profile->DoesMappingPassQueryOptions(Mapping, QueryOptionsForSlot))
-				{
-					return Mapping.GetCurrentKey().GetDisplayName();
-				}
-			}
-		}
-	}
-	
-	return EKeys::Invalid.GetDisplayName();
-}
-
-
-PRAGMA_DISABLE_DEPRECATION_WARNINGS
-FText UArenaSettingKeyboardInput::GetPrimaryKeyText() const
-{
-	return GetKeyTextFromSlot(EPlayerMappableKeySlot::First);
-}
-
-FText UArenaSettingKeyboardInput::GetSecondaryKeyText() const
-{
-	return GetKeyTextFromSlot(EPlayerMappableKeySlot::Second);
-}
-PRAGMA_ENABLE_DEPRECATION_WARNINGS
-
-void UArenaSettingKeyboardInput::ResetToDefault()
-{	
-	if (UEnhancedInputUserSettings* Settings = GetUserSettings())
-	{
-		FMapPlayerKeyArgs Args = {};
+		FMapPlayerKeyArgs Args;
 		Args.MappingName = ActionMappingName;
-
-		FGameplayTagContainer FailureReason;
-		Settings->ResetAllPlayerKeysInRow(Args, FailureReason);
-
-		NotifySettingChanged(EGameSettingChangeReason::Change);
-	}
-}
-
-void UArenaSettingKeyboardInput::StoreInitial()
-{
-	if (const UEnhancedPlayerMappableKeyProfile* Profile = FindMappableKeyProfile())
-	{
-		if(const FKeyMappingRow* Row = FindKeyMappingRow())
+		Args.HardwareDeviceId = Bindings[0].DeviceId;
+		Args.Slot = static_cast<EPlayerMappableKeySlot>(Slot);
+		if (!Profile.FindKeyMapping(Args))
 		{
-			for (const FPlayerKeyMapping& Mapping : Row->Mappings)
-			{
-				if (Profile->DoesMappingPassQueryOptions(Mapping, QueryOptions))
-				{
-					ActionMappingName = Mapping.GetMappingName();
-					InitialKeyMappings.Add(Mapping.GetSlot(), Mapping.GetCurrentKey());	
-				}
-			}
+			Bindings.Add({Args.Slot, Args.HardwareDeviceId, EKeys::Invalid});
+			return true;
 		}
-	}
-}
-
-void UArenaSettingKeyboardInput::RestoreToInitial()
-{
-	for (TPair<EPlayerMappableKeySlot, FKey> Pair : InitialKeyMappings)
-	{
-		ChangeBinding((int32)Pair.Key, Pair.Value);	
-	}
-}
-
-bool UArenaSettingKeyboardInput::ChangeBinding(int32 InKeyBindSlot, FKey NewKey)
-{
-	if (!NewKey.IsGamepadKey())
-	{
-		FMapPlayerKeyArgs Args = {};
-		Args.MappingName = ActionMappingName;
-		Args.Slot = (EPlayerMappableKeySlot) (static_cast<uint8>(InKeyBindSlot));
-		Args.NewKey = NewKey;
-		// If you want to, you can additionally specify this mapping to only be applied to a certain hardware device or key profile
-		//Args.ProfileId =
-		//Args.HardwareDeviceId =
-		
-		if (UEnhancedInputUserSettings* Settings = GetUserSettings())
-		{
-			FGameplayTagContainer FailureReason;
-			Settings->MapPlayerKey(Args, FailureReason);
-			NotifySettingChanged(EGameSettingChangeReason::Change);
-		}
-
-		return true;
 	}
 
 	return false;
 }
 
-void UArenaSettingKeyboardInput::GetAllMappedActionsFromKey(int32 InKeyBindSlot, FKey Key, TArray<FName>& OutActionNames) const
-{	
-	if (const UEnhancedPlayerMappableKeyProfile* Profile = FindMappableKeyProfile())
-	{		
-		Profile->GetMappingNamesForKey(Key, OutActionNames);
+UEnhancedInputUserSettings* UArenaSettingKeyboardInput::GetUserSettings() const
+{
+	const UEnhancedInputLocalPlayerSubsystem* Subsystem = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(LocalPlayer);
+	return Subsystem ? Subsystem->GetUserSettings() : nullptr;
+}
+
+const FPlayerKeyMapping* UArenaSettingKeyboardInput::FindMapping(int32 Index) const
+{
+	const UEnhancedInputUserSettings* Settings = GetUserSettings();
+	const UEnhancedPlayerMappableKeyProfile* Profile = Settings ? Settings->GetKeyProfileWithId(ProfileId) : nullptr;
+	if (!Profile || !Bindings.IsValidIndex(Index))
+	{
+		return nullptr;
+	}
+
+	FMapPlayerKeyArgs Args;
+	Args.MappingName = ActionMappingName;
+	Args.Slot = Bindings[Index].Slot;
+	Args.HardwareDeviceId = Bindings[Index].DeviceId;
+	return Profile->FindKeyMapping(Args);
+}
+
+FKey UArenaSettingKeyboardInput::GetKey(int32 Index) const
+{
+	const FPlayerKeyMapping* Mapping = FindMapping(Index);
+	return Mapping ? Mapping->GetCurrentKey() : EKeys::Invalid;
+}
+
+FText UArenaSettingKeyboardInput::GetKeyText(int32 Index) const
+{
+	const FKey Key = GetKey(Index);
+	return Key.IsValid() ? Key.GetDisplayName(true) : LOCTEXT("Unbound", "Unbound");
+}
+
+void UArenaSettingKeyboardInput::StoreInitial()
+{
+	for (int32 Index = 0; Index < Bindings.Num(); ++Index)
+	{
+		Bindings[Index].InitialKey = GetKey(Index);
 	}
 }
 
-bool UArenaSettingKeyboardInput::IsMappingCustomized() const
+bool UArenaSettingKeyboardInput::HasChangedFromInitial() const
 {
-	bool bResult = false;
-
-	if (const UEnhancedPlayerMappableKeyProfile* Profile = FindMappableKeyProfile())
+	for (int32 Index = 0; Index < Bindings.Num(); ++Index)
 	{
-		FPlayerMappableKeyQueryOptions QueryOptionsForSlot = QueryOptions;
-
-		if (const FKeyMappingRow* Row = FindKeyMappingRow())
+		if (GetKey(Index) != Bindings[Index].InitialKey)
 		{
-			for (const FPlayerKeyMapping& Mapping : Row->Mappings)
+			return true;
+		}
+	}
+	return false;
+}
+
+void UArenaSettingKeyboardInput::ResetToDefault()
+{
+	bool bChanged = false;
+	for (int32 Index = 0; Index < Bindings.Num(); ++Index)
+	{
+		if (const FPlayerKeyMapping* Mapping = FindMapping(Index))
+		{
+			bChanged |= SetKey(Index, Mapping->GetDefaultKey());
+		}
+	}
+
+	if (bChanged)
+	{
+		NotifySettingChanged(EGameSettingChangeReason::ResetToDefault);
+	}
+}
+
+void UArenaSettingKeyboardInput::RestoreToInitial()
+{
+	for (int32 Index = 0; Index < Bindings.Num(); ++Index)
+	{
+		SetKey(Index, Bindings[Index].InitialKey);
+	}
+	NotifySettingChanged(EGameSettingChangeReason::RestoreToInitial);
+}
+
+bool UArenaSettingKeyboardInput::SetKey(int32 Index, FKey Key)
+{
+	UEnhancedInputUserSettings* Settings = GetUserSettings();
+	if (!Settings || !Bindings.IsValidIndex(Index) || Key.IsGamepadKey() || Key.IsTouch() || GetKey(Index) == Key)
+	{
+		return false;
+	}
+
+	FMapPlayerKeyArgs Args;
+	Args.ProfileIdString = ProfileId;
+	Args.MappingName = ActionMappingName;
+	Args.Slot = Bindings[Index].Slot;
+	Args.HardwareDeviceId = Bindings[Index].DeviceId;
+	Args.NewKey = Key;
+
+	FGameplayTagContainer Failures;
+	Settings->MapPlayerKey(Args, Failures);
+	return Failures.IsEmpty() && GetKey(Index) == Key;
+}
+
+bool UArenaSettingKeyboardInput::ChangeBinding(int32 Index, FKey NewKey)
+{
+	if (!SetKey(Index, NewKey))
+	{
+		return false;
+	}
+
+	const int32 OtherIndex = 1 - Index;
+	if (NewKey.IsValid() && GetKey(OtherIndex) == NewKey)
+	{
+		SetKey(OtherIndex, EKeys::Invalid);
+	}
+
+	NotifySettingChanged(EGameSettingChangeReason::Change);
+	return true;
+}
+
+TArray<FText> UArenaSettingKeyboardInput::GetConflictingActions(FKey Key) const
+{
+	TArray<FText> Actions;
+	const UEnhancedInputUserSettings* Settings = GetUserSettings();
+	if (const UEnhancedPlayerMappableKeyProfile* Profile = Settings ? Settings->GetKeyProfileWithId(ProfileId) : nullptr)
+	{
+		TArray<FName> Names;
+		Profile->GetMappingNamesForKey(Key, Names);
+		Names.Sort(FNameLexicalLess());
+		for (FName Name : Names)
+		{
+			const FKeyMappingRow* Row = Profile->FindKeyMappingRow(Name);
+			if (Name != ActionMappingName && Row && Row->HasAnyMappings())
 			{
-				if (Profile->DoesMappingPassQueryOptions(Mapping, QueryOptionsForSlot))
+				Actions.Add(GetBindingName(*Row->Mappings.begin()));
+			}
+		}
+
+		// Fixed mappings such as movement are not represented in the player's remappable profile.
+		TSet<const UInputAction*> FixedActions;
+		for (const UInputMappingContext* Context : Settings->GetRegisteredInputMappingContexts())
+		{
+			if (!Context)
+			{
+				continue;
+			}
+			for (const FEnhancedActionKeyMapping& Mapping : Context->GetMappings())
+			{
+				const UInputAction* Action = Mapping.Action;
+				if (Action && Mapping.Key == Key && !Mapping.IsPlayerMappable() && !FixedActions.Contains(Action))
 				{
-					bResult |= Mapping.IsCustomized();
+					FixedActions.Add(Action);
+					Actions.Add(Action->ActionDescription.IsEmpty() ? LOCTEXT("FixedAction", "a fixed control") : Action->ActionDescription);
 				}
 			}
 		}
 	}
+	return Actions;
+}
 
-	return bResult;
+bool UArenaSettingKeyboardInput::IsMappingCustomized() const
+{
+	for (int32 Index = 0; Index < Bindings.Num(); ++Index)
+	{
+		const FPlayerKeyMapping* Mapping = FindMapping(Index);
+		if (Mapping && Mapping->IsCustomized())
+		{
+			return true;
+		}
+	}
+	return false;
 }
 
 #undef LOCTEXT_NAMESPACE
-

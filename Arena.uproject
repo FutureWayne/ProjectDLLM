@@ -102,6 +102,13 @@
 			"Enabled": true
 		},
 		{
+			"Name": "Spatialization",
+			"Enabled": true,
+			"PlatformAllowList": [
+				"Win64"
+			]
+		},
+		{
 			"Name": "AudioGameplayVolume",
 			"Enabled": true
 		},

@@ -5,21 +5,29 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "Animation/WidgetAnimation.h"
+#include "Blueprint/UserWidget.h"
 #include "Blueprint/WidgetTree.h"
-#include "CommonActivatableWidget.h"
-#include "Components/Border.h"
+#include "Components/HorizontalBox.h"
+#include "Components/Image.h"
+#include "Components/Overlay.h"
 #include "Components/RetainerBox.h"
+#include "Components/VerticalBox.h"
+#include "Components/Widget.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
+#include "Input/CommonUIInputSettings.h"
+#include "Input/UIActionBinding.h"
+#include "InputCoreTypes.h"
 #include "Misc/ScopeExit.h"
 #include "MovieScene.h"
 #include "MovieSceneTrack.h"
 #include "Player/ArenaLocalPlayer.h"
 #include "UI/ArenaMainMenuWidget.h"
 #include "UI/ArenaPauseMenuWidget.h"
+#include "UI/ArenaSettingScreen.h"
 #include "WidgetBlueprint.h"
 #include "Widgets/SWidget.h"
 
@@ -58,26 +66,20 @@ namespace ArenaSettingScreenTests
 		return nullptr;
 	}
 
-	bool CallBoolNoArg(UObject* Object, FName FunctionName)
+	TSharedPtr<FUIActionBinding> FindAction(const UArenaSettingScreen* Screen, FKey Key)
 	{
-		if (!Object)
+		for (const FUIActionBindingHandle& Handle : Screen->GetActionBindings())
 		{
-			return false;
-		}
-
-		if (UFunction* Function = Object->FindFunction(FunctionName))
-		{
-			struct FBoolReturnParams
+			const TSharedPtr<FUIActionBinding> Action = FUIActionBinding::FindBinding(Handle);
+			if (Action && Action->NormalMappings.ContainsByPredicate([Key](const FUIActionKeyMapping& Mapping)
 			{
-				bool ReturnValue = false;
-			};
-
-			FBoolReturnParams Params;
-			Object->ProcessEvent(Function, &Params);
-			return Params.ReturnValue;
+				return Mapping.Key == Key;
+			}))
+			{
+				return Action;
+			}
 		}
-
-		return false;
+		return nullptr;
 	}
 
 	void CallVoidNoArg(UObject* Object, FName FunctionName)
@@ -145,22 +147,51 @@ bool FArenaSettingScreenLifecycleTest::RunTest(const FString& Parameters)
 		}
 	};
 
-	VerifyAnimationTracks(PanelBP, TEXT("OnParentScreenActivated"), 0.220f, { TEXT("ListBorder"), TEXT("DetailsSZ") });
-	VerifyAnimationTracks(PanelBP, TEXT("OnParentScreenDeactivated"), 0.150f, { TEXT("DetailsSZ"), TEXT("ListBorder") });
-	VerifyAnimationTracks(ScreenBP, TEXT("OnActivated"), 0.220f, { TEXT("HeaderBorder"), TEXT("Border_0") });
-	VerifyAnimationTracks(ScreenBP, TEXT("OnDeactivated"), 0.150f, { TEXT("Border_0"), TEXT("HeaderBorder") });
+	VerifyAnimationTracks(PanelBP, TEXT("OnParentScreenActivated"), 0.220f, { TEXT("ListGroup"), TEXT("DetailsGroup") });
+	VerifyAnimationTracks(PanelBP, TEXT("OnParentScreenDeactivated"), 0.150f, { TEXT("DetailsGroup"), TEXT("ListGroup") });
+	VerifyAnimationTracks(ScreenBP, TEXT("OnActivated"), 0.220f, { TEXT("HeaderGroup"), TEXT("FooterGroup") });
+	VerifyAnimationTracks(ScreenBP, TEXT("OnDeactivated"), 0.150f, { TEXT("FooterGroup"), TEXT("HeaderGroup") });
 
-	URetainerBox* ListRetainer = PanelBP->WidgetTree ? Cast<URetainerBox>(PanelBP->WidgetTree->FindWidget(TEXT("ListRetainerBox"))) : nullptr;
+	UWidgetTree* PanelTree = PanelBP->WidgetTree;
+	UWidgetTree* ScreenTree = ScreenBP->WidgetTree;
+	if (!TestNotNull(TEXT("Panel widget tree exists"), PanelTree) || !TestNotNull(TEXT("Screen widget tree exists"), ScreenTree))
+	{
+		return false;
+	}
+
+	auto VerifyGroup = [this](UWidgetTree* Tree, FName GroupName, const TArray<FName>& Children, UClass* GroupClass = UWidget::StaticClass())
+	{
+		UWidget* Group = Tree->FindWidget(GroupName);
+		if (!TestTrue(FString::Printf(TEXT("%s exists as a %s"), *GroupName.ToString(), *GroupClass->GetName()), Group && Group->IsA(GroupClass)))
+		{
+			return;
+		}
+
+		for (const FName ChildName : Children)
+		{
+			UWidget* Child = Tree->FindWidget(ChildName);
+			TestTrue(FString::Printf(TEXT("%s contains %s"), *GroupName.ToString(), *ChildName.ToString()), Child && Child->IsChildOf(Group));
+		}
+	};
+
+	VerifyGroup(PanelTree, TEXT("ListGroup"), { TEXT("ListRetainerBox") }, UOverlay::StaticClass());
+	VerifyGroup(PanelTree, TEXT("DetailsGroup"), { TEXT("RuleSize"), TEXT("InfoSize") }, UHorizontalBox::StaticClass());
+	VerifyGroup(PanelTree, TEXT("InfoSize"), { TEXT("InfoScroll") });
+	VerifyGroup(PanelTree, TEXT("InfoScroll"), { TEXT("Details_Settings") });
+	URetainerBox* ListRetainer = Cast<URetainerBox>(PanelTree->FindWidget(TEXT("ListRetainerBox")));
 	if (TestNotNull(TEXT("Settings list has a retainer for the focus outline"), ListRetainer))
 	{
-		UWidget* ListBorder = PanelBP->WidgetTree->FindWidget(TEXT("ListBorder"));
-		UWidget* SettingsList = PanelBP->WidgetTree->FindWidget(TEXT("ListView_Settings"));
-		TestTrue(TEXT("The animated list border contains the retainer"), ListBorder && ListRetainer->IsChildOf(ListBorder));
+		UWidget* SettingsList = PanelTree->FindWidget(TEXT("ListView_Settings"));
 		TestTrue(TEXT("The settings list and focus outline render inside the retainer"), SettingsList && SettingsList->IsChildOf(ListRetainer));
 		TestTrue(TEXT("The retainer composites the list and refreshes on invalidation"), ListRetainer->IsRetainRendering() && ListRetainer->IsRenderOnInvalidation());
 	}
-	TestNotNull(TEXT("W_ArenaSettingScreen includes palette-driven BackdropFallbackBorder"),
-		ScreenBP->WidgetTree ? Cast<UBorder>(ScreenBP->WidgetTree->FindWidget(TEXT("BackdropFallbackBorder"))) : nullptr);
+
+	VerifyGroup(ScreenTree, TEXT("Stack"), { TEXT("HeaderGroup"), TEXT("Settings_Panel"), TEXT("FooterGroup") }, UVerticalBox::StaticClass());
+	VerifyGroup(ScreenTree, TEXT("HeaderGroup"), { TEXT("TopSettingsTabs") }, UVerticalBox::StaticClass());
+	VerifyGroup(ScreenTree, TEXT("FooterGroup"), { TEXT("FooterHeight") }, UVerticalBox::StaticClass());
+	VerifyGroup(ScreenTree, TEXT("FooterHeight"), { TEXT("Footer") });
+	VerifyGroup(ScreenTree, TEXT("Footer"), { TEXT("BottomActionBar"), TEXT("PendingChanges") });
+	TestNotNull(TEXT("W_ArenaSettingScreen retains the Backdrop image"), Cast<UImage>(ScreenTree->FindWidget(TEXT("Backdrop"))));
 
 	UClass* ScreenClass = ScreenBP->GeneratedClass;
 	if (!TestNotNull(TEXT("W_ArenaSettingScreen generated class valid"), ScreenClass))
@@ -249,7 +280,7 @@ bool FArenaSettingScreenLifecycleTest::RunTest(const FString& Parameters)
 	GameInstance->AddLocalPlayer(LocalPlayer, FPlatformUserId::CreateFromInternalId(0));
 	PlayerController->SetPlayer(LocalPlayer);
 
-	UCommonActivatableWidget* SettingsScreen = CreateWidget<UCommonActivatableWidget>(PlayerController, ScreenClass);
+	UArenaSettingScreen* SettingsScreen = CreateWidget<UArenaSettingScreen>(PlayerController, ScreenClass);
 	if (!TestNotNull(TEXT("W_ArenaSettingScreen instance created"), SettingsScreen))
 	{
 		return false;
@@ -269,7 +300,7 @@ bool FArenaSettingScreenLifecycleTest::RunTest(const FString& Parameters)
 	SettingsScreen->ActivateWidget();
 
 	TestTrue(TEXT("SettingsScreen activates cleanly"), SettingsScreen->IsActivated());
-	TestFalse(TEXT("IsClosing is false on activation"), CallBoolNoArg(SettingsScreen, TEXT("IsClosing")));
+	TestFalse(TEXT("IsClosing is false on activation"), SettingsScreen->IsClosing());
 	TestTrue(TEXT("Screen entrance animation starts on ActivateWidget"), SettingsScreen->IsAnimationPlaying(ScreenEnterAnim));
 	TestTrue(TEXT("Panel entrance animation starts on ActivateWidget"), SettingsPanel->IsAnimationPlaying(PanelEnterAnim));
 
@@ -277,10 +308,23 @@ bool FArenaSettingScreenLifecycleTest::RunTest(const FString& Parameters)
 	CallVoidNoArg(SettingsScreen, TEXT("CompleteCloseRequest"));
 	TestTrue(TEXT("CompleteCloseRequest is no-op while not closing"), SettingsScreen->IsActivated());
 
+	// Exercise the bound action without advancing time between requests. The Blueprint owns the pending close.
+	TestFalse(TEXT("Clean settings have no Apply action"), FindAction(SettingsScreen, EKeys::F).IsValid());
+	const TSharedPtr<FUIActionBinding> Back = FindAction(SettingsScreen, EKeys::Escape);
+	if (TestTrue(TEXT("Back is bound on the top-level screen"), Back && Back->OnExecuteAction.IsBound()))
+	{
+		Back->OnExecuteAction.ExecuteIfBound();
+		TestTrue(TEXT("Back starts the Blueprint close transition"), SettingsScreen->IsClosing());
+		TestTrue(TEXT("Settings stay active until the Blueprint completes the close"), SettingsScreen->IsActivated());
+
+		Back->OnExecuteAction.ExecuteIfBound();
+		TestTrue(TEXT("Repeated Back leaves the close pending"), SettingsScreen->IsClosing() && SettingsScreen->IsActivated());
+	}
+
 	// Programmatic deactivation must immediately clear state and stop all screen and panel animations.
 	SettingsScreen->DeactivateWidget();
 	TestFalse(TEXT("Direct DeactivateWidget deactivates immediately"), SettingsScreen->IsActivated());
-	TestFalse(TEXT("Direct DeactivateWidget clears IsClosing"), CallBoolNoArg(SettingsScreen, TEXT("IsClosing")));
+	TestFalse(TEXT("Direct DeactivateWidget clears IsClosing"), SettingsScreen->IsClosing());
 	TestFalse(TEXT("Direct DeactivateWidget stops screen OnActivated"), SettingsScreen->IsAnimationPlaying(ScreenEnterAnim));
 	TestFalse(TEXT("Direct DeactivateWidget stops all screen animations"), SettingsScreen->IsAnyAnimationPlaying());
 	TestFalse(TEXT("Direct DeactivateWidget stops panel OnParentScreenActivated"), SettingsPanel->IsAnimationPlaying(PanelEnterAnim));
@@ -289,7 +333,10 @@ bool FArenaSettingScreenLifecycleTest::RunTest(const FString& Parameters)
 	// Re-activation must cleanly restart animations without stale closing state.
 	SettingsScreen->ActivateWidget();
 	TestTrue(TEXT("SettingsScreen re-activates cleanly"), SettingsScreen->IsActivated());
-	TestFalse(TEXT("IsClosing remains false after re-activation"), CallBoolNoArg(SettingsScreen, TEXT("IsClosing")));
+	TestFalse(TEXT("IsClosing remains false after re-activation"), SettingsScreen->IsClosing());
+	TestFalse(TEXT("Re-activation leaves no pending changes"), FindAction(SettingsScreen, EKeys::F).IsValid());
+	CallVoidNoArg(SettingsScreen, TEXT("CompleteCloseRequest"));
+	TestTrue(TEXT("A stale close completion cannot dismiss the reopened screen"), SettingsScreen->IsActivated());
 	TestTrue(TEXT("Screen entrance animation restarts on re-activation"), SettingsScreen->IsAnimationPlaying(ScreenEnterAnim));
 	TestTrue(TEXT("Panel entrance animation restarts on re-activation"), SettingsPanel->IsAnimationPlaying(PanelEnterAnim));
 

@@ -25,15 +25,23 @@ void UArenaUIMessaging::Initialize(FSubsystemCollectionBase& Collection)
 void UArenaUIMessaging::ShowConfirmation(UCommonGameDialogDescriptor* DialogDescriptor,
 	FCommonMessagingResultDelegate ResultCallback)
 {
-	if (UCommonLocalPlayer* LocalPlayer = GetLocalPlayer<UCommonLocalPlayer>())
+	UCommonLocalPlayer* LocalPlayer = GetLocalPlayer<UCommonLocalPlayer>();
+	UPrimaryGameLayout* RootLayout = LocalPlayer ? UPrimaryGameLayout::GetPrimaryGameLayout(LocalPlayer) : nullptr;
+	if (RootLayout && ConfirmationDialogClassPtr && DialogDescriptor)
 	{
-		if (UPrimaryGameLayout* RootLayout = LocalPlayer->GetRootUILayout())
-		{
-			RootLayout->PushWidgetToLayerStack<UCommonGameDialog>(TAG_UI_LAYER_MODAL, ConfirmationDialogClassPtr, [DialogDescriptor, ResultCallback](UCommonGameDialog& Dialog) {
-				Dialog.SetupDialog(DialogDescriptor, ResultCallback);
+		UCommonGameDialog* Dialog = RootLayout->PushWidgetToLayerStack<UCommonGameDialog>(TAG_UI_LAYER_MODAL, ConfirmationDialogClassPtr,
+			[DialogDescriptor, ResultCallback](UCommonGameDialog& NewDialog)
+			{
+				NewDialog.SetupDialog(DialogDescriptor, ResultCallback);
 			});
+		if (Dialog)
+		{
+			return;
 		}
 	}
+
+	// Match CommonGame's result for a confirmation that could not be created.
+	ResultCallback.ExecuteIfBound(ECommonMessagingResult::Unknown);
 }
 
 void UArenaUIMessaging::ShowError(UCommonGameDialogDescriptor* DialogDescriptor,

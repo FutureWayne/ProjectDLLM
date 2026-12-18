@@ -23,7 +23,7 @@ UArenaGameSettingRegistry::UArenaGameSettingRegistry()
 
 UArenaGameSettingRegistry* UArenaGameSettingRegistry::Get(UArenaLocalPlayer* InLocalPlayer)
 {
-	UArenaGameSettingRegistry* Registry = FindObject<UArenaGameSettingRegistry>(InLocalPlayer, TEXT("ArenaGameSettingRegistry"), true);
+	UArenaGameSettingRegistry* Registry = FindObject<UArenaGameSettingRegistry>(InLocalPlayer, TEXT("ArenaGameSettingRegistry"), EFindObjectFlags::ExactClass);
 	if (Registry == nullptr)
 	{
 		Registry = NewObject<UArenaGameSettingRegistry>(InLocalPlayer, TEXT("ArenaGameSettingRegistry"));
@@ -72,15 +72,37 @@ void UArenaGameSettingRegistry::OnInitialize(ULocalPlayer* InLocalPlayer)
 	RegisterSetting(GamepadSettings);
 }
 
+void UArenaGameSettingRegistry::OnSettingApplied(UGameSetting* Setting)
+{
+	Super::OnSettingApplied(Setting);
+	const FName Name = Setting->GetDevName();
+	if (Name == TEXT("WindowMode") || Name == TEXT("Resolution"))
+	{
+		bApplyWindowChanges = true;
+	}
+}
+
 void UArenaGameSettingRegistry::SaveChanges()
 {
 	Super::SaveChanges();
 	
 	if (UArenaLocalPlayer* LocalPlayer = Cast<UArenaLocalPlayer>(OwningLocalPlayer))
 	{
-		// Game user settings need to be applied to handle things like resolution, this saves indirectly
-		LocalPlayer->GetLocalSettings()->ApplySettings(false);
-		
+		UArenaSettingsLocal* Settings = LocalPlayer->GetLocalSettings();
+		Settings->ConfirmVideoMode();
+		if (bApplyWindowChanges)
+		{
+			bApplyWindowChanges = false;
+			Settings->ApplySettings(false);
+		}
+		else
+		{
+			// Keep command-line overrides and externally resized windows intact on unrelated saves.
+			Settings->ApplyNonResolutionSettings();
+			Settings->RequestUIUpdate();
+			Settings->SaveSettings();
+		}
+
 		LocalPlayer->GetSharedSettings()->ApplySettings();
 		LocalPlayer->GetSharedSettings()->SaveSettings();
 	}

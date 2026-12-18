@@ -15,7 +15,6 @@ class UObject;
 class UWidget;
 struct FFrame;
 
-enum class EGameSettingChangeReason : uint8;
 
 /**
  * 
@@ -63,9 +62,9 @@ protected:
 	UFUNCTION(BlueprintCallable)
 	bool HaveSettingsBeenChanged() const { return ChangeTracker.HaveSettingsBeenChanged(); }
 
-	void ClearDirtyState();
+	UGameSettingPanel* GetSettingsPanel() const { return Settings_Panel; }
 
-	void HandleSettingChanged(UGameSetting* Setting, EGameSettingChangeReason Reason);
+	void ClearDirtyState();
 
 	FGameSettingRegistryChangeTracker ChangeTracker;
 
