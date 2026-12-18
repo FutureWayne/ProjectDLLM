@@ -55,7 +55,7 @@ Project Mayhem / Arena 采用 **Dark-Core Luminous Wireframe（暗玻核心 + �
 | **双阵营碰撞能量条** | 左橙红 ↔ 中央微菱形/光核 ↔ 右青蓝的水平分隔能流，用于品牌标题下方与菜单页眉分割 | `M_UI_TronStartupAccents`、`W_ArenaBrandTitle` |
 | **菱形锚点与锁定标 `◆`** | 按钮左右内顶点 `4 px` 微菱形；聚焦态文字两侧 `6 px` 发光菱形；分组分割线正中 `4 px` 菱形节点；页签空心/实心菱形指示 | `M_UI_Button_CyberRail`、`W_ArenaMenuNavBlade`、`W_ArenaButtonTab` |
 | **光学卡尺刻度（Caliper）** | 模态弹窗水平聚焦光带与卡尺刻度、底部按键四角卡尺键帽、HUD 25/50/75% 进度刻度 | `M_UI_ModalFocusBand`、`M_UI_ModalCaliperTick`、`M_UI_CaliperKeycap` |
-| **斜切尾块 `///` 与身份盘加载环** | 3 段递减透明度（`0.90 / 0.52 / 0.24`）斜切尾块；极坐标分段旋转环用于 Busy 异步加载态 | `M_UI_TronStartupAccents`、`M_UI_TronDiscSpinner` |
+| **斜切尾块 `///` 与加载动效** | 3 段递减透明度（`0.90 / 0.52 / 0.24`）斜切尾块；三条斜线依次从左往右缩放的统一加载动效（按钮 Busy 态、进度弹窗、启动页、主菜单、大厅与加载页全站复用） | `M_UI_TronStartupAccents`、`W_ArenaSlashLoader`（`M_UI_TronSlashLoader`） |
 | **柔和渐变暗幕（Vignette）** | 基于 `Shared.Background` 的柔和暗角与中心通透压暗，替代僵硬的纯黑不透明弹窗遮罩 | `M_UI_ModalVignette` |
 
 ### 1.5 字体与排版铁律
@@ -94,12 +94,12 @@ Project Mayhem / Arena 采用 **Dark-Core Luminous Wireframe（暗玻核心 + �
 
 | 按钮角色 | 实际 UE UMG 路径（`Content/` 对应路径） | C++ 父类 | 核心材质 | 适用场景与复用规则 |
 | --- | --- | --- | --- | --- |
-| **通用主/常规/警示按钮（首选）** | `/Game/UI/Foundation/BasicUMG/Buttons/W_ArenaMenuNavBlade`<br>(`Content/UI/Foundation/BasicUMG/Buttons/W_ArenaMenuNavBlade.uasset`) | `UArenaMenuNavButton` | `M_UI_Button_CyberRail`<br>`M_UI_TronExitIcon`<br>`M_UI_TronDiscSpinner` | **新建菜单、大厅、弹窗、表单与警示按钮的默认唯一首选**。现网已用于 `W_MainMenu`、`W_ArenaGamePauseMenu`、`W_ConfirmationDialog`（`W_ConfirmationDefault` / `W_ConfirmationError`）。 |
+| **通用主/常规/警示按钮（首选）** | `/Game/UI/Foundation/BasicUMG/Buttons/W_ArenaMenuNavBlade`<br>(`Content/UI/Foundation/BasicUMG/Buttons/W_ArenaMenuNavBlade.uasset`) | `UArenaMenuNavButton` | `M_UI_Button_CyberRail`<br>`M_UI_TronExitIcon`<br>`W_ArenaSlashLoader` | **新建菜单、大厅、弹窗、表单与警示按钮的默认唯一首选**。现网已用于 `W_MainMenu`、`W_ArenaGamePauseMenu`、`W_ConfirmationDialog`（`W_ConfirmationDefault` / `W_ConfirmationError`）。 |
 | **历史兼容标准菜单按钮** | `/Game/UI/Menu/Menu/W_ArenaMenuButton`<br>(`Content/UI/Menu/Menu/W_ArenaMenuButton.uasset`) | `UArenaMenuNavButton` | `M_UI_Button_CyberRail`<br>`M_UI_TronExitIcon` | 已升级为 Cyber Rail 视觉体系，承载设置项（`W_SettingsListEntry_*`）、房间浏览器、大厅与装备选择等既有引用链。维护既有引用页面时沿用；全新 UI 优先直接复用 `W_ArenaMenuNavBlade`。 |
 | **底部动作提示按钮** | `/Game/UI/Foundation/Widgets/BottomBar/W_BoundActionButton`<br>(`Content/UI/Foundation/Widgets/BottomBar/W_BoundActionButton.uasset`) | `UCommonBoundActionButton` | `M_UI_CaliperKeycap`<br>`M_UI_BoundActionPrompt` | 随 `/Game/UI/Foundation/Widgets/BottomBar/W_BottomActionBar` 自动生成，绑定 `/Game/UI/DT_UniversalActions`。无六角外框，展示卡尺键帽 + 悬停底部双色流光；禁止自行拼接文本/图标替代。 |
 | **页签按钮（Tab）** | `/Game/UI/Foundation/Buttons/W_ArenaButtonTab`<br>(`Content/UI/Foundation/Buttons/W_ArenaButtonTab.uasset`) | `UArenaTabButtonBase` | 待就地统一至 Cyber Rail 底轨体系 | 接入 `UArenaTabListWidgetBase`（如 `W_ArenaSettingScreen`）的正式页签控件。新增页签栏复用此资产及其接口，不另建独立 Tab 父类。 |
 | **紧凑图标按钮** | `/Game/UI/Foundation/BasicUMG/Buttons/W_ArenaIconButton`<br>(`Content/UI/Foundation/BasicUMG/Buttons/W_ArenaIconButton.uasset`) | `UArenaMenuNavButton` | 当前 `M_UI_TronOctoFrame`（待统一对齐 Cyber Rail） | `44 × 44 px` 紧凑图标节点（关闭、刷新、筛选等）。 |
-| **轻量次级按钮（Ghost）** | `/Game/UI/Foundation/BasicUMG/Buttons/W_ArenaGhostButton`<br>(`Content/UI/Foundation/BasicUMG/Buttons/W_ArenaGhostButton.uasset`) | `UArenaMenuNavButton` | `M_UI_TronActionStrip`<br>`M_UI_TronDiscSpinner` | 非破坏性低权次级/行内动作（取消、跳过、返回上一层等）。 |
+| **轻量次级按钮（Ghost）** | `/Game/UI/Foundation/BasicUMG/Buttons/W_ArenaGhostButton`<br>(`Content/UI/Foundation/BasicUMG/Buttons/W_ArenaGhostButton.uasset`) | `UArenaMenuNavButton` | `M_UI_TronActionStrip`<br>`W_ArenaSlashLoader` | 非破坏性低权次级/行内动作（取消、跳过、返回上一层等）。 |
 
 ### 2.2 标准按钮接入方式与 C++ / 蓝图接口
 
@@ -110,7 +110,7 @@ Project Mayhem / Arena 采用 **Dark-Core Luminous Wireframe（暗玻核心 + �
    - **常规 / 主操作按钮**：调用 `SetNavMetadata(IndexLabel, TitleText, SubtitleText, /*bInIsDestructive=*/false)`（无需序号或副标题时传 `FText::GetEmpty()`），按钮自动呈现中性暗玻 + 悬停/聚焦/按压 1:1 橙青双色流光。
    - **警示 / 退出 / 破坏性按钮**：调用 `SetNavMetadata(..., /*bInIsDestructive=*/true)`，按钮自动切换为 `Shared.Critical`（`#FF4D4D`）双轨红框、退出图标与双段警示红流光。**禁止把 Team 1 橙红（`#FF5A1F`）用作警示色**。
    - **仅更新标题文本**：调用 `SetButtonText(InText)`。
-   - **异步 Busy 加载态**：发起匹配、刷新房间、加入会话等异步请求时调用 `SetBusy(true, BusyText)`，按钮自动禁用交互、保持原宽度不抖动并展示 `M_UI_TronDiscSpinner` 旋转环；请求结束调用 `SetBusy(false, FText::GetEmpty())` 恢复。
+   - **异步 Busy 加载态**：发起匹配、刷新房间、加入会话等异步请求时调用 `SetBusy(true, BusyText)`，按钮自动禁用交互、保持原宽度不抖动并展示 `W_ArenaSlashLoader` 三斜线依次缩放动效；请求结束调用 `SetBusy(false, FText::GetEmpty())` 恢复。
    - **禁用态（Disabled）**：禁用交互后按钮基础 RGB 保持不变、整体 Alpha 降至 `0.42–0.45`，调用方须同时提供锁定图标或不可用原因文案，不能只靠变暗表达。
 3. **输入设备与焦点行为（基类已内置，接入时不要破坏）**：
    - `UArenaButtonBase`（`Source/Arena/Public/UI/ArenaButtonBase.h`）会在 PC 键鼠模式下自动隐藏前置 `InputActionWidget`，切换到手柄时自动显示。
@@ -152,7 +152,7 @@ Project Mayhem / Arena 采用 **Dark-Core Luminous Wireframe（暗玻核心 + �
 
 ### 3.3 异步加载指示器与品牌标题块
 
-- **加载环材质**：`/Game/UI/Foundation/Materials/M_UI_TronDiscSpinner`（按钮 Busy 态与页面异步加载统一复用，替代历史 `W_NonInteractiveSpinner`）。
+- **统一加载控件（首选）**：`/Game/UI/Foundation/Widgets/W_ArenaSlashLoader`（基于 `/Game/UI/Foundation/Materials/M_UI_TronSlashLoader`，承接品牌标题 `///` 三条斜线形态，以纯 SDF 驱动三条斜线依次从左往右光学充能缩放；已统一替换进度弹窗、启动页、主菜单、大厅、加载屏与各通用按钮 Busy 态中的加载环；支持实例配置 `IndicatorSize`、`TeamId`、`bUseCriticalColor`、`AnimationSpeed`、`MinScale`、`OverallAlpha` 及运行时 `SetTeamId` / `SetUseCriticalColor` / `SetIndicatorSize` / `SetAnimationSpeed` 接口）。
 - **品牌标题块**：`/Game/UI/Foundation/Widgets/W_ArenaBrandTitle`（启动页与主菜单复用，内置 `///` 尾块与双阵营 `ClashBar`）。
 
 ### 3.4 页签、列表行与表单控件通用约定
@@ -179,7 +179,8 @@ Project Mayhem / Arena 采用 **Dark-Core Luminous Wireframe（暗玻核心 + �
 | --- | --- |
 | `/Game/UI/Foundation/Materials/M_UI_Button_CyberRail` | 通用按钮核心 SDF 材质（暗玻核心、双轨六角框、180° 对向流光、顶点微菱形、按压过载）。主要参数：`CoreBaseColor`、`OuterRailColor`、`InnerTrackColor`、`LeftFilamentColor`、`RightFilamentColor`、`CenterCoreColor`、`WidthPx`、`HeightPx`、`CornerCutPx`、`OuterStrokePx`、`InnerStrokePx`、`CoreOpacity`、`OuterRailOpacity`、`InnerTrackOpacity`、`FilamentReveal`、`GlowIntensity`、`VertexDiamondAlpha`、`PressedAmount`、`OverallAlpha`、`TimeOffset`。 |
 | `/Game/UI/Foundation/Materials/M_UI_TronExitIcon` | 警示/退出按钮内置线性图标（`IconColor` 注入 `Shared.Critical`，`IconOpacity` 控制显隐）。 |
-| `/Game/UI/Foundation/Materials/M_UI_TronDiscSpinner` | Identity-Disc 分段旋转加载环（按钮 Busy 态与页面异步加载复用）。 |
+| `/Game/UI/Foundation/Materials/M_UI_TronDiscSpinner` | 仅保留用于装饰性同心圆背景水印（`WatermarkMode = 1`）；加载指示器统一改用 `W_ArenaSlashLoader` / `M_UI_TronSlashLoader`。 |
+| `/Game/UI/Foundation/Materials/M_UI_TronSlashLoader` | 标题同源 `///` 三斜线依次从左往右缩放加载 SDF 材质（由 `W_ArenaSlashLoader` 封装并在全站加载位统一复用；主要参数：`AccentColor`、`MutedColor`、`GlowColor`、`WidthPx`、`HeightPx`、`Speed`、`TimeOffset`、`MinScale`、`OverallAlpha`）。 |
 | `/Game/UI/Foundation/Materials/M_UI_TronFocusBrackets` | 独立瞄准焦点括号辅助层（按需用于图标/特殊控件外扩焦点标识）。 |
 | `/Game/UI/Foundation/Materials/M_UI_BoundActionPrompt` | 底部动作按钮悬停底部橙青双色流动光轨（`Team1Color`、`Team2Color`、`FlowSpeed`、`TimeOffset`）。 |
 | `/Game/UI/Foundation/Materials/M_UI_CaliperKeycap` | 底部动作按钮 `KeycapRetainer` 卡尺键帽后处理材质。 |

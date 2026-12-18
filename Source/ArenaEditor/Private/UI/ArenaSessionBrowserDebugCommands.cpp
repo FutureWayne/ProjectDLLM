@@ -312,6 +312,16 @@ namespace ArenaSessionBrowserDebug
 			NoGamesBorder->SetVisibility(ESlateVisibility::Collapsed);
 		}
 
+		if (UWidget* ListRefreshLoader = BrowserWidget->GetWidgetFromName(TEXT("ListRefreshLoader")))
+		{
+			InvokeBlueprintEvent(ListRefreshLoader, TEXT("ApplyAppearance"));
+		}
+
+		if (UWidget* ListRefreshStateBox = BrowserWidget->GetWidgetFromName(TEXT("ListRefreshStateBox")))
+		{
+			ListRefreshStateBox->SetVisibility(ESlateVisibility::HitTestInvisible);
+		}
+
 		InvokeBlueprintEvent(BrowserWidget, TEXT("UpdateRoomBriefing"));
 	}
 

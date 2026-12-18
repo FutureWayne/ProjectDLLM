@@ -20,6 +20,7 @@
 #include "Components/Overlay.h"
 #include "Components/OverlaySlot.h"
 #include "Components/RetainerBox.h"
+#include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
@@ -28,8 +29,10 @@
 #include "Engine/TextureRenderTarget2D.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
+#include "HAL/FileManager.h"
 #include "HAL/IConsoleManager.h"
 #include "ImageUtils.h"
+#include "TextureResource.h"
 #include "Input/CommonBoundActionButton.h"
 #include "Input/Events.h"
 #include "Layout/ArrangedChildren.h"
@@ -1590,10 +1593,31 @@ bool FArenaSessionBrowserDebugCommandsTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("searching preset marks RefreshListAction busy"), RefreshButton->GetIsBusy());
 	TestFalse(TEXT("searching preset disables QuickJoinAction"), QuickJoinButton->GetIsEnabled());
 	TestFalse(TEXT("searching preset disables HostRoomAction"), HostButton->GetIsEnabled());
+	UWidget* ListRefreshStateBox = Browser->GetWidgetFromName(TEXT("ListRefreshStateBox"));
+	UWidget* ListRefreshLoader = Browser->GetWidgetFromName(TEXT("ListRefreshLoader"));
+	UClass* SlashLoaderClass = LoadClass<UUserWidget>(nullptr, TEXT("/Game/UI/Foundation/Widgets/W_ArenaSlashLoader.W_ArenaSlashLoader_C"));
+	if (TestNotNull(TEXT("searching preset exposes ListRefreshStateBox"), ListRefreshStateBox)
+		&& TestNotNull(TEXT("searching preset exposes ListRefreshLoader"), ListRefreshLoader)
+		&& TestNotNull(TEXT("W_ArenaSlashLoader class loaded"), SlashLoaderClass))
+	{
+		TestEqual(TEXT("searching preset shows centered ListRefreshStateBox"), ListRefreshStateBox->GetVisibility(), ESlateVisibility::HitTestInvisible);
+		TestTrue(TEXT("ListRefreshLoader uses W_ArenaSlashLoader"), ListRefreshLoader->IsA(SlashLoaderClass));
+	}
+	TestNull(TEXT("DeploySlash0 decorative mark removed"), Browser->GetWidgetFromName(TEXT("DeploySlash0")));
+	TestNull(TEXT("FooterSlash0 decorative mark removed"), Browser->GetWidgetFromName(TEXT("FooterSlash0")));
+	TestNotNull(TEXT("HeaderSlash0 title eyebrow mark retained"), Browser->GetWidgetFromName(TEXT("HeaderSlash0")));
+	if (FApp::CanEverRender())
+	{
+		ArenaFrontEndMenuTests::CapturePreviewIfRendering(Browser, TEXT("browser-searching.png"), 0.0f, true);
+	}
 
 	TestTrue(TEXT("empty preset succeeds after searching"), FArenaSessionBrowserDebugCommands::ApplyPreset(Browser, TEXT("empty")));
 	TestEqual(TEXT("empty preset leaves 0 rooms"), List->GetNumItems(), 0);
 	TestFalse(TEXT("empty preset unlocks RefreshListAction busy state"), RefreshButton->GetIsBusy());
+	if (ListRefreshStateBox)
+	{
+		TestEqual(TEXT("empty preset collapses centered ListRefreshStateBox"), ListRefreshStateBox->GetVisibility(), ESlateVisibility::Collapsed);
+	}
 	TestTrue(TEXT("empty preset re-enables QuickJoinAction"), QuickJoinButton->GetIsEnabled());
 	TestTrue(TEXT("empty preset re-enables HostRoomAction"), HostButton->GetIsEnabled());
 	TestFalse(TEXT("empty preset keeps JoinSelectedAction disabled"), JoinButton->IsInteractionEnabled());
@@ -1603,5 +1627,323 @@ bool FArenaSessionBrowserDebugCommandsTest::RunTest(const FString& Parameters)
 	return !HasAnyErrors();
 }
 #endif
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaFrontEndSlashLoaderVisualsTest, "Arena.UI.FrontEnd.SlashLoaderVisuals",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FArenaFrontEndSlashLoaderVisualsTest::RunTest(const FString& Parameters)
+{
+	ArenaFrontEndMenuTests::FMenuTestContext Context;
+	if (!TestTrue(TEXT("Test context initialized"), Context.Initialize(/*bNeedsViewport=*/true)))
+	{
+		return false;
+	}
+
+	ON_SCOPE_EXIT
+	{
+		Context.Shutdown();
+	};
+
+	UClass* LoaderClass = LoadClass<UUserWidget>(nullptr, TEXT("/Game/UI/Foundation/Widgets/W_ArenaSlashLoader.W_ArenaSlashLoader_C"));
+	if (!TestNotNull(TEXT("W_ArenaSlashLoader class loads"), LoaderClass))
+	{
+		return false;
+	}
+
+	UUserWidget* LoaderWidget = CreateWidget<UUserWidget>(Context.PlayerController, LoaderClass);
+	if (!TestNotNull(TEXT("W_ArenaSlashLoader instance created"), LoaderWidget))
+	{
+		return false;
+	}
+
+	TSharedRef<SWidget> LoaderSlate = LoaderWidget->TakeWidget();
+
+	USizeBox* LoaderSizeBox = Cast<USizeBox>(LoaderWidget->GetWidgetFromName(TEXT("LoaderSizeBox")));
+	UImage* SlashesImage = Cast<UImage>(LoaderWidget->GetWidgetFromName(TEXT("SlashesImage")));
+	if (!TestNotNull(TEXT("LoaderSizeBox exists"), LoaderSizeBox)
+		|| !TestNotNull(TEXT("SlashesImage exists"), SlashesImage))
+	{
+		return false;
+	}
+
+	UMaterialInstanceDynamic* Mid = SlashesImage->GetDynamicMaterial();
+	if (!TestNotNull(TEXT("SlashesImage dynamic material exists"), Mid))
+	{
+		return false;
+	}
+
+	TestEqual(TEXT("Base material is M_UI_TronSlashLoader"),
+		Mid->GetBaseMaterial() ? Mid->GetBaseMaterial()->GetName() : FString(),
+		FString(TEXT("M_UI_TronSlashLoader")));
+
+	const FArenaSharedPalette SharedPalette = UArenaUIColorLibrary::GetSharedPalette();
+	const FArenaFactionPalette Team1Palette = UArenaUIColorLibrary::GetTeamPalette(1);
+	const FArenaFactionPalette Team2Palette = UArenaUIColorLibrary::GetTeamPalette(2);
+
+	auto CheckPaletteColors = [this, Mid](const FString& ContextLabel, const FLinearColor& ExpectedAccent, const FLinearColor& ExpectedMuted, const FLinearColor& ExpectedGlow)
+	{
+		FLinearColor Accent = FLinearColor::Transparent;
+		FLinearColor Muted = FLinearColor::Transparent;
+		FLinearColor Glow = FLinearColor::Transparent;
+		TestTrue(ContextLabel + TEXT(" AccentColor matches palette"),
+			Mid->GetVectorParameterValue(FMaterialParameterInfo(TEXT("AccentColor")), Accent)
+			&& ArenaFrontEndMenuTests::CheckColorClose(Accent, ExpectedAccent));
+		TestTrue(ContextLabel + TEXT(" MutedColor matches palette"),
+			Mid->GetVectorParameterValue(FMaterialParameterInfo(TEXT("MutedColor")), Muted)
+			&& ArenaFrontEndMenuTests::CheckColorClose(Muted, ExpectedMuted));
+		TestTrue(ContextLabel + TEXT(" GlowColor matches palette"),
+			Mid->GetVectorParameterValue(FMaterialParameterInfo(TEXT("GlowColor")), Glow)
+			&& ArenaFrontEndMenuTests::CheckColorClose(Glow, ExpectedGlow));
+	};
+
+	// Default neutral palette (TeamId = 0)
+	CheckPaletteColors(TEXT("Default neutral"), SharedPalette.Text, SharedPalette.TextMuted, SharedPalette.Text);
+
+	float WidthPx = 0.0f;
+	float HeightPx = 0.0f;
+	float Speed = 0.0f;
+	float MinScale = 0.0f;
+	TestTrue(TEXT("Default WidthPx is 80"), Mid->GetScalarParameterValue(FMaterialParameterInfo(TEXT("WidthPx")), WidthPx) && FMath::IsNearlyEqual(WidthPx, 80.0f, 0.01f));
+	TestTrue(TEXT("Default HeightPx is 25"), Mid->GetScalarParameterValue(FMaterialParameterInfo(TEXT("HeightPx")), HeightPx) && FMath::IsNearlyEqual(HeightPx, 25.0f, 0.01f));
+	TestTrue(TEXT("Default Speed is 0.85"), Mid->GetScalarParameterValue(FMaterialParameterInfo(TEXT("Speed")), Speed) && FMath::IsNearlyEqual(Speed, 0.85f, 0.01f));
+	TestTrue(TEXT("Default MinScale is 0.48"), Mid->GetScalarParameterValue(FMaterialParameterInfo(TEXT("MinScale")), MinScale) && FMath::IsNearlyEqual(MinScale, 0.48f, 0.01f));
+
+	// Exercise Blueprint setter functions via UFunction reflection
+	auto CallSetTeamId = [this, LoaderWidget](int32 InTeamId)
+	{
+		UFunction* Fn = LoaderWidget->FindFunction(TEXT("SetTeamId"));
+		if (TestNotNull(TEXT("SetTeamId Blueprint function exists"), Fn))
+		{
+			struct FSetTeamIdParams
+			{
+				int32 NewTeamId;
+			};
+			FSetTeamIdParams Params{ InTeamId };
+			LoaderWidget->ProcessEvent(Fn, &Params);
+		}
+	};
+
+	auto CallSetIndicatorSize = [this, LoaderWidget](const FVector2D& InSize)
+	{
+		UFunction* Fn = LoaderWidget->FindFunction(TEXT("SetIndicatorSize"));
+		if (TestNotNull(TEXT("SetIndicatorSize Blueprint function exists"), Fn))
+		{
+			struct FSetIndicatorSizeParams
+			{
+				FVector2D NewSize;
+			};
+			FSetIndicatorSizeParams Params{ InSize };
+			LoaderWidget->ProcessEvent(Fn, &Params);
+		}
+	};
+
+	auto CallSetAnimationSpeed = [this, LoaderWidget](double InSpeed)
+	{
+		UFunction* Fn = LoaderWidget->FindFunction(TEXT("SetAnimationSpeed"));
+		if (TestNotNull(TEXT("SetAnimationSpeed Blueprint function exists"), Fn))
+		{
+			struct FSetAnimationSpeedParams
+			{
+				double NewSpeed;
+			};
+			FSetAnimationSpeedParams Params{ InSpeed };
+			LoaderWidget->ProcessEvent(Fn, &Params);
+		}
+	};
+
+	auto CallSetUseCriticalColor = [this, LoaderWidget](bool bInUseCritical)
+	{
+		UFunction* Fn = LoaderWidget->FindFunction(TEXT("SetUseCriticalColor"));
+		if (TestNotNull(TEXT("SetUseCriticalColor Blueprint function exists"), Fn))
+		{
+			struct FSetUseCriticalParams
+			{
+				bool bNewUseCriticalColor;
+			};
+			FSetUseCriticalParams Params{ bInUseCritical };
+			LoaderWidget->ProcessEvent(Fn, &Params);
+		}
+	};
+
+	CallSetTeamId(1);
+	CheckPaletteColors(TEXT("Team 1 Orange"), Team1Palette.Primary, Team1Palette.Muted, Team1Palette.Highlight);
+
+	CallSetTeamId(2);
+	CheckPaletteColors(TEXT("Team 2 Cyan"), Team2Palette.Primary, Team2Palette.Muted, Team2Palette.Highlight);
+
+	CallSetTeamId(0);
+	CheckPaletteColors(TEXT("Restored neutral"), SharedPalette.Text, SharedPalette.TextMuted, SharedPalette.Text);
+
+	CallSetUseCriticalColor(true);
+	CheckPaletteColors(TEXT("Critical destructive state"), SharedPalette.Critical, SharedPalette.TextMuted, SharedPalette.Critical);
+
+	CallSetUseCriticalColor(false);
+	CheckPaletteColors(TEXT("Restored from critical"), SharedPalette.Text, SharedPalette.TextMuted, SharedPalette.Text);
+
+	// Verify replaced pages and foundation widgets instantiate W_ArenaSlashLoader in their loading slots.
+	auto VerifyReplacedSlot = [this, &Context, LoaderClass](const TCHAR* WidgetAssetPath, const TCHAR* SlotWidgetName, bool bCapturePreview = false, const TCHAR* PreviewFileName = nullptr)
+	{
+		UClass* HostClass = LoadClass<UUserWidget>(nullptr, WidgetAssetPath);
+		if (!TestNotNull(FString::Printf(TEXT("Loaded host widget %s"), WidgetAssetPath), HostClass))
+		{
+			return;
+		}
+
+		UUserWidget* HostWidget = CreateWidget<UUserWidget>(Context.PlayerController, HostClass);
+		if (!TestNotNull(FString::Printf(TEXT("Created host widget %s"), WidgetAssetPath), HostWidget))
+		{
+			return;
+		}
+
+		TSharedRef<SWidget> HostSlate = HostWidget->TakeWidget();
+		UWidget* SlotWidget = HostWidget->GetWidgetFromName(SlotWidgetName);
+		if (TestNotNull(FString::Printf(TEXT("%s contains %s"), WidgetAssetPath, SlotWidgetName), SlotWidget))
+		{
+			TestTrue(FString::Printf(TEXT("%s::%s is W_ArenaSlashLoader"), WidgetAssetPath, SlotWidgetName),
+				SlotWidget->IsA(LoaderClass));
+		}
+
+		if (bCapturePreview && PreviewFileName && FApp::CanEverRender())
+		{
+			ArenaFrontEndMenuTests::CapturePreviewIfRendering(HostWidget, PreviewFileName);
+		}
+	};
+
+	VerifyReplacedSlot(TEXT("/Game/UI/Foundation/Dialogs/W_ProgressDialog.W_ProgressDialog_C"), TEXT("ProgressSpinner"), true, TEXT("progress-dialog-slash-loader.png"));
+	VerifyReplacedSlot(TEXT("/Game/UI/Menu/W_ArenaStartup.W_ArenaStartup_C"), TEXT("LoadingSpinnerImage"));
+	VerifyReplacedSlot(TEXT("/Game/UI/Menu/W_MainMenu.W_MainMenu_C"), TEXT("LinkBusySpinner"));
+	VerifyReplacedSlot(TEXT("/Game/UI/Menu/Lobby/W_LobbyPlayerList.W_LobbyPlayerList_C"), TEXT("GuestWaitSpinner"), true, TEXT("lobby-slash-loader.png"));
+	VerifyReplacedSlot(TEXT("/Game/UI/Foundation/BasicUMG/Buttons/W_ArenaMenuNavBlade.W_ArenaMenuNavBlade_C"), TEXT("BusySpinnerImage"));
+	VerifyReplacedSlot(TEXT("/Game/UI/Foundation/BasicUMG/Buttons/W_ArenaGhostButton.W_ArenaGhostButton_C"), TEXT("BusySpinnerImage"));
+	VerifyReplacedSlot(TEXT("/Game/UI/Foundation/BasicUMG/Buttons/W_ArenaIconButton.W_ArenaIconButton_C"), TEXT("BusySpinnerImage"));
+	VerifyReplacedSlot(TEXT("/Game/UI/Foundation/BasicUMG/Buttons/W_ArenaTronButton.W_ArenaTronButton_C"), TEXT("BusySpinnerImage"));
+	VerifyReplacedSlot(TEXT("/Game/UI/Foundation/Widgets/W_ProgressSpinner.W_ProgressSpinner_C"), TEXT("Spinner"));
+	VerifyReplacedSlot(TEXT("/Game/UI/Foundation/LoadingScreen/W_LoadingScreenReasonDebugText.W_LoadingScreenReasonDebugText_C"), TEXT("LoadingImage"));
+
+	CallSetIndicatorSize(FVector2D(160.0, 50.0));
+	TestTrue(TEXT("SetIndicatorSize updates WidthPx to 160"),
+		Mid->GetScalarParameterValue(FMaterialParameterInfo(TEXT("WidthPx")), WidthPx) && FMath::IsNearlyEqual(WidthPx, 160.0f, 0.01f));
+	TestTrue(TEXT("SetIndicatorSize updates HeightPx to 50"),
+		Mid->GetScalarParameterValue(FMaterialParameterInfo(TEXT("HeightPx")), HeightPx) && FMath::IsNearlyEqual(HeightPx, 50.0f, 0.01f));
+
+	CallSetAnimationSpeed(0.0);
+	TestTrue(TEXT("SetAnimationSpeed updates Speed to 0"),
+		Mid->GetScalarParameterValue(FMaterialParameterInfo(TEXT("Speed")), Speed) && FMath::IsNearlyEqual(Speed, 0.0f, 0.001f));
+
+	if (FApp::CanEverRender())
+	{
+		// Wrap W_ArenaSlashLoader inside an opaque Shared.Background border so Slate composites it with real GPU blending.
+		UBorder* Backdrop = NewObject<UBorder>(LoaderWidget);
+		Backdrop->SetBrushColor(SharedPalette.Background);
+		Backdrop->SetPadding(FMargin(20.0f));
+		Backdrop->SetHorizontalAlignment(HAlign_Center);
+		Backdrop->SetVerticalAlignment(VAlign_Center);
+		Backdrop->SetContent(LoaderWidget);
+		TSharedRef<SWidget> PreviewSlate = Backdrop->TakeWidget();
+
+		const int32 TargetW = 200;
+		const int32 TargetH = 90;
+		const FVector2D DrawSize(static_cast<float>(TargetW), static_cast<float>(TargetH));
+		UTextureRenderTarget2D* RenderTarget = FWidgetRenderer::CreateTargetFor(DrawSize, TF_Bilinear, false);
+		if (TestNotNull(TEXT("RenderTarget created for slash loader"), RenderTarget))
+		{
+			FWidgetRenderer Renderer(false, true);
+
+			auto CapturePhase = [&](float PhaseOffset, const FString& OutFileName, double& OutLeftSum, double& OutMidSum, double& OutRightSum)
+			{
+				Mid->SetScalarParameterValue(TEXT("TimeOffset"), PhaseOffset);
+				for (int32 Warmup = 0; Warmup < 3; ++Warmup)
+				{
+					Renderer.DrawWidget(RenderTarget, PreviewSlate, DrawSize, 0.0f);
+					FlushRenderingCommands();
+					FAssetCompilingManager::Get().FinishAllCompilation();
+					if (GShaderCompilingManager)
+					{
+						GShaderCompilingManager->FinishAllCompilation();
+					}
+				}
+
+				Renderer.DrawWidget(RenderTarget, PreviewSlate, DrawSize, 0.0f);
+				FlushRenderingCommands();
+
+				FTextureRenderTargetResource* RtResource = RenderTarget->GameThread_GetRenderTargetResource();
+				TArray<FColor> Pixels;
+				if (RtResource && RtResource->ReadPixels(Pixels) && Pixels.Num() == TargetW * TargetH)
+				{
+					OutLeftSum = 0.0;
+					OutMidSum = 0.0;
+					OutRightSum = 0.0;
+
+					// Sample baseline background color from corner (0, 0)
+					const FColor BgPx = Pixels[0];
+
+					// Loader occupies [20..180] in X (width 160); partition into 3 vertical bands around the 3 slashes.
+					const int32 LoaderLeft = 20;
+					const int32 LoaderWidth = 160;
+					const int32 LeftEnd = LoaderLeft + FMath::RoundToInt(LoaderWidth * 0.38f);
+					const int32 MidEnd = LoaderLeft + FMath::RoundToInt(LoaderWidth * 0.62f);
+
+					for (int32 Y = 16; Y < TargetH - 16; ++Y)
+					{
+						for (int32 X = LoaderLeft; X < LoaderLeft + LoaderWidth; ++X)
+						{
+							const FColor& Px = Pixels[Y * TargetW + X];
+							const double DeltaR = FMath::Max(0, static_cast<int32>(Px.R) - static_cast<int32>(BgPx.R));
+							const double DeltaG = FMath::Max(0, static_cast<int32>(Px.G) - static_cast<int32>(BgPx.G));
+							const double DeltaB = FMath::Max(0, static_cast<int32>(Px.B) - static_cast<int32>(BgPx.B));
+							const double Energy = DeltaR + DeltaG + DeltaB;
+							if (X < LeftEnd)
+							{
+								OutLeftSum += Energy;
+							}
+							else if (X < MidEnd)
+							{
+								OutMidSum += Energy;
+							}
+							else
+							{
+								OutRightSum += Energy;
+							}
+						}
+					}
+				}
+
+				FBufferArchive PngBytes;
+				if (FImageUtils::ExportRenderTarget2DAsPNG(RenderTarget, PngBytes))
+				{
+					const FString OutPath = FPaths::ProjectSavedDir() / TEXT("FrontEndPreview") / OutFileName;
+					IFileManager::Get().MakeDirectory(*FPaths::GetPath(OutPath), true);
+					FFileHelper::SaveArrayToFile(PngBytes, *OutPath);
+				}
+			};
+
+			double L0 = 0.0, M0 = 0.0, R0 = 0.0;
+			CapturePhase(0.00f, TEXT("slash-loader-phase0-left.png"), L0, M0, R0);
+			TestTrue(FString::Printf(TEXT("Phase 0.00 peaks on left slash (L=%.0f M=%.0f R=%.0f)"), L0, M0, R0), L0 > M0 && L0 > R0 && L0 > 0.0);
+
+			double L1 = 0.0, M1 = 0.0, R1 = 0.0;
+			CapturePhase(0.18f, TEXT("slash-loader-phase1-mid.png"), L1, M1, R1);
+			TestTrue(FString::Printf(TEXT("Phase 0.18 peaks on middle slash (L=%.0f M=%.0f R=%.0f)"), L1, M1, R1), M1 > L1 && M1 > R1);
+
+			double L2 = 0.0, M2 = 0.0, R2 = 0.0;
+			CapturePhase(0.36f, TEXT("slash-loader-phase2-right.png"), L2, M2, R2);
+			TestTrue(FString::Printf(TEXT("Phase 0.36 peaks on right slash (L=%.0f M=%.0f R=%.0f)"), L2, M2, R2), R2 > L2 && R2 > M2);
+
+			double L3 = 0.0, M3 = 0.0, R3 = 0.0;
+			CapturePhase(0.74f, TEXT("slash-loader-phase3-rest.png"), L3, M3, R3);
+			TestTrue(FString::Printf(TEXT("Phase 0.74 settles lower than peak (L=%.0f M=%.0f R=%.0f)"), L3, M3, R3), L3 < L0 && M3 < M1 && R3 < R2 && L3 > 0.0);
+
+			// Also export Team 1 and Team 2 previews for visual check
+			CallSetTeamId(1);
+			double DummyL = 0.0, DummyM = 0.0, DummyR = 0.0;
+			CapturePhase(0.18f, TEXT("slash-loader-team1-orange.png"), DummyL, DummyM, DummyR);
+
+			CallSetTeamId(2);
+			CapturePhase(0.36f, TEXT("slash-loader-team2-cyan.png"), DummyL, DummyM, DummyR);
+		}
+	}
+
+	return !HasAnyErrors();
+}
 
 #endif
