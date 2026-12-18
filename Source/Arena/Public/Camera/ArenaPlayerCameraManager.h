@@ -45,14 +45,14 @@ protected:
 	UFUNCTION(BlueprintImplementableEvent, Category = "Arena|KillCamera")
 	void UpdateKillCameraHighlight(APawn* Killer, bool bEnabled);
 
-	/** Duration of the initial look-at rotation, in game seconds. */
+	/** Duration of the initial look-at turn, in game seconds. */
 	UPROPERTY(EditDefaultsOnly, Category = "Arena|KillCamera", meta = (ClampMin = "0.01"))
 	float KillCameraBlendDuration = 0.75f;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Arena|KillCamera", meta = (ClampMin = "0.0"))
 	float KillCameraFollowSmoothingSpeed = 10.0f;
 
-	/** World-space offset applied once to the victim's normal camera position. */
+	/** Leave at zero to turn in place at the last rendered camera position. */
 	UPROPERTY(EditDefaultsOnly, Category = "Arena|KillCamera")
 	FVector KillCameraAnchorOffset = FVector::ZeroVector;
 
@@ -71,7 +71,6 @@ private:
 	TWeakObjectPtr<APawn> KillCameraKiller;
 	FMinimalViewInfo LastVictimCameraView;
 	FVector KillCameraAnchorLocation = FVector::ZeroVector;
-	FRotator KillCameraBlendStartRotation = FRotator::ZeroRotator;
 	FRotator LastKillCameraRotation = FRotator::ZeroRotator;
 	float KillCameraBlendElapsed = 0.0f;
 	bool bKillCameraActive = false;
