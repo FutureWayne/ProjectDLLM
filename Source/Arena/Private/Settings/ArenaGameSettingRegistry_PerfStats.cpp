@@ -49,7 +49,7 @@ void UArenaGameSettingRegistry::AddPerformanceStatPage(UGameSettingCollection* P
 				UArenaSettingValueDiscrete_PerfStat* Setting = NewObject<UArenaSettingValueDiscrete_PerfStat>();
 				Setting->SetStat(EArenaDisplayablePerformanceStat::ServerFPS);
 				Setting->SetDisplayName(LOCTEXT("PerfStat_ServerFPS", "Server FPS"));
-				Setting->SetDescriptionRichText(LOCTEXT("PerfStatDescription_ServerFPS", "Server frame rate"));
+				Setting->SetDescriptionRichText(LOCTEXT("PerfStatDescription_ServerFPS", "Average server frame rate over the last second. Available in network matches after the first sample."));
 				StatCategory_Performance->AddSetting(Setting);
 			}
 			//----------------------------------------------------------------------------------

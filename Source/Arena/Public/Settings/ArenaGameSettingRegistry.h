@@ -50,6 +50,7 @@ public:
 protected:
 	virtual void OnInitialize(ULocalPlayer* InLocalPlayer) override;
 	virtual bool IsFinishedInitializing() const override;
+	virtual void OnSettingApplied(UGameSetting* Setting) override;
 
 	UGameSettingCollection* InitializeVideoSettings(UArenaLocalPlayer* InLocalPlayer);
 	void InitializeVideoSettings_FrameRates(UGameSettingCollection* Screen, UArenaLocalPlayer* InLocalPlayer);
@@ -75,4 +76,7 @@ protected:
 
 	UPROPERTY()
 	TObjectPtr<UGameSettingCollection> GamepadSettings;
+
+private:
+	bool bApplyWindowChanges = false;
 };

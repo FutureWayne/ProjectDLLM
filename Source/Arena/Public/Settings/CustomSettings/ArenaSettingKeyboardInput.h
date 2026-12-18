@@ -1,68 +1,45 @@
-// Copyright Epic Games, Inc. All Rights Reserved.
+// Copyright Ludens Studio. All Rights Reserved.
 
 #pragma once
 
-#include "EnhancedActionKeyMapping.h"
 #include "GameSettingValue.h"
 #include "UserSettings/EnhancedInputUserSettings.h"
 
 #include "ArenaSettingKeyboardInput.generated.h"
 
-class UObject;
-
-//--------------------------------------
-// UArenaSettingKeyboardInput
-//--------------------------------------
-
 UCLASS()
-class UArenaSettingKeyboardInput : public UGameSettingValue
+class ARENA_API UArenaSettingKeyboardInput : public UGameSettingValue
 {
 	GENERATED_BODY()
 
 public:
 	UArenaSettingKeyboardInput();
 
-	void InitializeInputData(const UEnhancedPlayerMappableKeyProfile* KeyProfile, const FKeyMappingRow& MappingData, const FPlayerMappableKeyQueryOptions& QueryOptions);
-
-	FText GetKeyTextFromSlot(const EPlayerMappableKeySlot InSlot) const;
-
-	UE_DEPRECATED(5.3, "GetPrimaryKeyText has been deprecated, please use GetKeyTextFromSlot instead")
-	FText GetPrimaryKeyText() const;
-	UE_DEPRECATED(5.3, "GetSecondaryKeyText has been deprecated, please use GetKeyTextFromSlot instead")
-	FText GetSecondaryKeyText() const;
-	
+	bool InitializeInputData(const UEnhancedPlayerMappableKeyProfile& Profile, const FKeyMappingRow& Row);
 	virtual void StoreInitial() override;
+	virtual bool HasChangedFromInitial() const override;
 	virtual void ResetToDefault() override;
 	virtual void RestoreToInitial() override;
 
-	bool ChangeBinding(int32 InKeyBindSlot, FKey NewKey);
-	void GetAllMappedActionsFromKey(int32 InKeyBindSlot, FKey Key, TArray<FName>& OutActionNames) const;
-
-	/** Returns true if mappings on this setting have been customized */
+	FKey GetKey(int32 Index) const;
+	FText GetKeyText(int32 Index) const;
+	bool ChangeBinding(int32 Index, FKey NewKey);
+	TArray<FText> GetConflictingActions(FKey Key) const;
 	bool IsMappingCustomized() const;
-	
-	FText GetSettingDisplayName() const;
-	FText GetSettingDisplayCategory() const;
 
-	const FKeyMappingRow* FindKeyMappingRow() const;
-	UEnhancedPlayerMappableKeyProfile* FindMappableKeyProfile() const;
+private:
+	struct FBinding
+	{
+		EPlayerMappableKeySlot Slot = EPlayerMappableKeySlot::Unspecified;
+		FName DeviceId;
+		FKey InitialKey;
+	};
+
 	UEnhancedInputUserSettings* GetUserSettings() const;
-	
-protected:
-	/** UArenaSetting */
-	virtual void OnInitialized() override;
+	const FPlayerKeyMapping* FindMapping(int32 Index) const;
+	bool SetKey(int32 Index, FKey Key);
 
-protected:
-
-	/** The name of this action's mappings */
+	FString ProfileId;
 	FName ActionMappingName;
-
-	/** The query options to filter down keys on this setting for */
-	FPlayerMappableKeyQueryOptions QueryOptions;
-
-	/** The profile identifier that this key setting is from */
-	FGameplayTag ProfileIdentifier;
-
-	/** Store the initial key mappings that are set on this for each slot */
-	TMap<EPlayerMappableKeySlot, FKey> InitialKeyMappings;
+	TArray<FBinding> Bindings;
 };

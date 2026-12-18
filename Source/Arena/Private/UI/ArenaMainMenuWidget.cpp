@@ -6,15 +6,18 @@
 #include "CommonSessionSubsystem.h"
 #include "CommonUIExtensions.h"
 #include "CommonUserSubsystem.h"
+#include "Components/Image.h"
 #include "Components/Widget.h"
 #include "Engine/GameInstance.h"
 #include "Engine/LocalPlayer.h"
 #include "Input/CommonUIInputTypes.h"
 #include "Kismet/KismetSystemLibrary.h"
+#include "Materials/MaterialInterface.h"
 #include "Messaging/CommonGameDialog.h"
 #include "Messaging/CommonMessagingSubsystem.h"
 #include "Misc/App.h"
 #include "NativeGameplayTags.h"
+#include "Settings/ArenaSettingsLocal.h"
 #include "UI/ArenaMenuNavButton.h"
 
 #define LOCTEXT_NAMESPACE "ArenaMainMenuWidget"
@@ -74,6 +77,18 @@ UArenaMainMenuWidget::UArenaMainMenuWidget(const FObjectInitializer& ObjectIniti
 void UArenaMainMenuWidget::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
+
+#if WITH_EDITOR
+	// Uncooked Slate materials can still be compiling when the menu is first painted.
+	const UImage* BackgroundImage = Cast<UImage>(GetWidgetFromName(TEXT("BackgroundImage")));
+	if (BackgroundImage && FApp::CanEverRender())
+	{
+		if (UMaterialInterface* BackgroundMaterial = Cast<UMaterialInterface>(BackgroundImage->GetBrush().GetResourceObject()))
+		{
+			BackgroundMaterial->EnsureIsComplete();
+		}
+	}
+#endif
 
 	SetIsFocusable(true);
 
@@ -138,12 +153,22 @@ void UArenaMainMenuWidget::NativeDestruct()
 {
 	UnbindSubsystems();
 
+	if (UArenaSettingsLocal* Settings = UArenaSettingsLocal::Get())
+	{
+		Settings->SetShouldUseFrontendPerformanceSettings(false);
+	}
 	Super::NativeDestruct();
 }
 
 void UArenaMainMenuWidget::NativeOnActivated()
 {
 	Super::NativeOnActivated();
+
+	// Pushing a settings page deactivates the menu but keeps the frontend in memory.
+	if (UArenaSettingsLocal* Settings = UArenaSettingsLocal::Get())
+	{
+		Settings->SetShouldUseFrontendPerformanceSettings(true);
+	}
 
 	BindSubsystems();
 

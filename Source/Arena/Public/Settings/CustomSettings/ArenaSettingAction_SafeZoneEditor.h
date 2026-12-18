@@ -28,6 +28,7 @@ class UArenaSettingAction_SafeZoneEditor : public UGameSettingAction
 	
 public:
 	UArenaSettingAction_SafeZoneEditor();
+	void ResetSafeZone();
 	virtual TArray<UGameSetting*> GetChildSettings() override;
 
 private:

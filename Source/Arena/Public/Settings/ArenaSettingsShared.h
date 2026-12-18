@@ -59,7 +59,7 @@ class UArenaLocalPlayer;
  * are stored in the local settings all users would get them.
  *
  */
-UCLASS()
+UCLASS(MinimalAPI)
 class UArenaSettingsShared : public ULocalPlayerSaveGame
 {
 	GENERATED_BODY()
@@ -95,10 +95,20 @@ public:
 
 	/** Applies the current settings to the player */
 	void ApplySettings();
-	
+
+private:
+	void ApplySubtitleSettings() const;
+	void ApplyColorVisionSettings() const;
+	void ApplyForceFeedback() const;
+
 public:
 	////////////////////////////////////////////////////////
-	// Color Blind Options
+	// Accessibility
+	UFUNCTION()
+	bool GetSubtitlesEnabled() const { return bSubtitlesEnabled; }
+
+	UFUNCTION()
+	void SetSubtitlesEnabled(bool bEnabled);
 
 	UFUNCTION()
 	EColorBlindMode GetColorBlindMode() const;
@@ -112,6 +122,9 @@ public:
 
 private:
 	UPROPERTY()
+	bool bSubtitlesEnabled = true;
+
+	UPROPERTY()
 	EColorBlindMode ColorBlindMode = EColorBlindMode::Off;
 
 	UPROPERTY()
@@ -124,7 +137,7 @@ public:
 	bool GetForceFeedbackEnabled() const { return bForceFeedbackEnabled; }
 
 	UFUNCTION()
-	void SetForceFeedbackEnabled(const bool NewValue) { ChangeValueAndDirty(bForceFeedbackEnabled, NewValue); }
+	void SetForceFeedbackEnabled(bool bEnabled);
 	
 private:
 	/** Is force feedback enabled when a controller is being used? */
@@ -218,24 +231,27 @@ public:
 	const FString& GetPendingCulture() const;
 
 	/** Sets the pending culture to apply */
-	void SetPendingCulture(const FString& NewCulture);
-
-	// Called when the culture changes.
-	void OnCultureChanged();
+	ARENA_API void SetPendingCulture(const FString& NewCulture);
 
 	/** Clears the pending culture to apply */
 	void ClearPendingCulture();
 
-	bool IsUsingDefaultCulture() const;
+	const FString& GetPreferredLanguage() const { return PreferredLanguage; }
 
-	void ResetToDefaultCulture();
+	ARENA_API void ResetToDefaultCulture();
 	bool ShouldResetToDefaultCulture() const { return bResetToDefaultCulture; }
 	
-	void ApplyCultureSettings();
+	ARENA_API void ApplyCultureSettings();
 	void ResetCultureToCurrentSettings();
 
 private:
-	/** The pending culture to apply */
+	/** Empty follows the operating system language. This belongs to the primary player. */
+	UPROPERTY()
+	FString PreferredLanguage;
+
+	bool bAppliedInitialLanguage = false;
+
+	/** Only a player edit, Apply or Undo may replace this draft. Process language changes are independent. */
 	UPROPERTY(Transient)
 	FString PendingCulture;
 
@@ -243,32 +259,32 @@ private:
 	bool bResetToDefaultCulture = false;
 
 	////////////////////////////////////////////////////////
-	// Gamepad Sensitivity
+	// Mouse Sensitivity
 public:
 	UFUNCTION()
 	double GetMouseSensitivityX() const { return MouseSensitivityX; }
 	UFUNCTION()
-	void SetMouseSensitivityX(double NewValue) { ChangeValueAndDirty(MouseSensitivityX, NewValue); ApplyInputSensitivity(); }
+	void SetMouseSensitivityX(double NewValue) { ChangeValueAndDirty(MouseSensitivityX, NewValue); }
 
 	UFUNCTION()
 	double GetMouseSensitivityY() const { return MouseSensitivityY; }
 	UFUNCTION()
-	void SetMouseSensitivityY(double NewValue) { ChangeValueAndDirty(MouseSensitivityY, NewValue); ApplyInputSensitivity(); }
+	void SetMouseSensitivityY(double NewValue) { ChangeValueAndDirty(MouseSensitivityY, NewValue); }
 
 	UFUNCTION()
 	double GetTargetingMultiplier() const { return TargetingMultiplier; }
 	UFUNCTION()
-	void SetTargetingMultiplier(double NewValue) { ChangeValueAndDirty(TargetingMultiplier, NewValue); ApplyInputSensitivity(); }
+	void SetTargetingMultiplier(double NewValue) { ChangeValueAndDirty(TargetingMultiplier, NewValue); }
 
 	UFUNCTION()
 	bool GetInvertVerticalAxis() const { return bInvertVerticalAxis; }
 	UFUNCTION()
-	void SetInvertVerticalAxis(bool NewValue) { ChangeValueAndDirty(bInvertVerticalAxis, NewValue); ApplyInputSensitivity(); }
+	void SetInvertVerticalAxis(bool NewValue) { ChangeValueAndDirty(bInvertVerticalAxis, NewValue); }
 
 	UFUNCTION()
 	bool GetInvertHorizontalAxis() const { return bInvertHorizontalAxis; }
 	UFUNCTION()
-	void SetInvertHorizontalAxis(bool NewValue) { ChangeValueAndDirty(bInvertHorizontalAxis, NewValue); ApplyInputSensitivity(); }
+	void SetInvertHorizontalAxis(bool NewValue) { ChangeValueAndDirty(bInvertHorizontalAxis, NewValue); }
 	
 private:
 	/** Holds the mouse horizontal sensitivity */
@@ -297,20 +313,38 @@ public:
 	UFUNCTION()
 	EArenaGamepadSensitivity GetGamepadLookSensitivityPreset() const { return GamepadLookSensitivityPreset; }
 	UFUNCTION()
-	void SetLookSensitivityPreset(EArenaGamepadSensitivity NewValue) { ChangeValueAndDirty(GamepadLookSensitivityPreset, NewValue); ApplyInputSensitivity(); }
+	void SetLookSensitivityPreset(EArenaGamepadSensitivity NewValue) { ChangeValueAndDirty(GamepadLookSensitivityPreset, NewValue); }
 
 	UFUNCTION()
 	EArenaGamepadSensitivity GetGamepadTargetingSensitivityPreset() const { return GamepadTargetingSensitivityPreset; }
 	UFUNCTION()
-	void SetGamepadTargetingSensitivityPreset(EArenaGamepadSensitivity NewValue) { ChangeValueAndDirty(GamepadTargetingSensitivityPreset, NewValue); ApplyInputSensitivity(); }
+	void SetGamepadTargetingSensitivityPreset(EArenaGamepadSensitivity NewValue) { ChangeValueAndDirty(GamepadTargetingSensitivityPreset, NewValue); }
 
-	void ApplyInputSensitivity();
+	UFUNCTION()
+	bool GetGamepadInvertVerticalAxis() const { return bGamepadInvertVerticalAxis; }
+
+	UFUNCTION()
+	void SetGamepadInvertVerticalAxis(bool bEnabled) { ChangeValueAndDirty(bGamepadInvertVerticalAxis, bEnabled); }
+
+	UFUNCTION()
+	bool GetGamepadInvertHorizontalAxis() const { return bGamepadInvertHorizontalAxis; }
+
+	UFUNCTION()
+	void SetGamepadInvertHorizontalAxis(bool bEnabled) { ChangeValueAndDirty(bGamepadInvertHorizontalAxis, bEnabled); }
+
+	FVector2D GetGamepadLookDelta(FVector2D Stick, bool bTargeting, float DeltaSeconds) const;
 	
 private:
 	UPROPERTY()
 	EArenaGamepadSensitivity GamepadLookSensitivityPreset = EArenaGamepadSensitivity::Normal;
 	UPROPERTY()
 	EArenaGamepadSensitivity GamepadTargetingSensitivityPreset = EArenaGamepadSensitivity::Normal;
+
+	UPROPERTY()
+	bool bGamepadInvertVerticalAxis = false;
+
+	UPROPERTY()
+	bool bGamepadInvertHorizontalAxis = false;
 	
 	////////////////////////////////////////////////////////
 	/// Dirty and Change Reporting

@@ -81,9 +81,11 @@ public:
 
 	virtual void SettingChanged(const ULocalPlayer* LocalPlayer, UGameSetting* Setting, EGameSettingChangeReason Reason) const override
 	{
-		// TODO for now this applies the setting immediately
-		const UArenaLocalPlayer* ArenaLocalPlayer = CastChecked<UArenaLocalPlayer>(LocalPlayer);
-		ArenaLocalPlayer->GetLocalSettings()->ApplyScalabilitySettings();
+		// A preset already applies the full set once before refreshing the individual rows.
+		if (Reason != EGameSettingChangeReason::DependencyChanged)
+		{
+			CastChecked<UArenaLocalPlayer>(LocalPlayer)->GetLocalSettings()->ApplyScalabilitySettings();
+		}
 	}
 
 private:
@@ -115,10 +117,11 @@ UGameSettingCollection* UArenaGameSettingRegistry::InitializeVideoSettings(UAren
 			UGameSettingValueDiscreteDynamic_Enum* Setting = NewObject<UGameSettingValueDiscreteDynamic_Enum>();
 			Setting->SetDevName(TEXT("WindowMode"));
 			Setting->SetDisplayName(LOCTEXT("WindowMode_Name", "Window Mode"));
-			Setting->SetDescriptionRichText(LOCTEXT("WindowMode_Description", "In Windowed mode you can interact with other windows more easily, and drag the edges of the window to set the size. In Windowed Fullscreen mode you can easily switch between applications. In Fullscreen mode you cannot interact with other windows as easily, but the game will run slightly faster."));
+			Setting->SetDescriptionRichText(LOCTEXT("WindowMode_Description", "Fullscreen uses the selected resolution. Windowed Fullscreen matches your desktop and lets you switch apps quickly. Choose Windowed for a resizable window."));
 
 			Setting->SetDynamicGetter(GET_LOCAL_SETTINGS_FUNCTION_PATH(GetFullscreenMode));
 			Setting->SetDynamicSetter(GET_LOCAL_SETTINGS_FUNCTION_PATH(SetFullscreenMode));
+			Setting->SetDefaultValue(UGameUserSettings::GetDefaultWindowMode());
 			Setting->AddEnumOption(EWindowMode::Fullscreen, LOCTEXT("WindowModeFullscreen", "Fullscreen"));
 			Setting->AddEnumOption(EWindowMode::WindowedFullscreen, LOCTEXT("WindowModeWindowedFullscreen", "Windowed Fullscreen"));
 			Setting->AddEnumOption(EWindowMode::Windowed, LOCTEXT("WindowModeWindowed", "Windowed"));
@@ -134,7 +137,7 @@ UGameSettingCollection* UArenaGameSettingRegistry::InitializeVideoSettings(UAren
 			UArenaSettingValueDiscrete_Resolution* Setting = NewObject<UArenaSettingValueDiscrete_Resolution>();
 			Setting->SetDevName(TEXT("Resolution"));
 			Setting->SetDisplayName(LOCTEXT("Resolution_Name", "Resolution"));
-			Setting->SetDescriptionRichText(LOCTEXT("Resolution_Description", "Display Resolution determines the size of the window in Windowed mode. In Fullscreen mode, Display Resolution determines the graphics card output resolution, which can result in black bars depending on monitor and graphics card. Display Resolution is inactive in Windowed Fullscreen mode."));
+			Setting->SetDescriptionRichText(LOCTEXT("Resolution_Description", "Choose the game window size or fullscreen output resolution."));
 
 			Setting->AddEditDependency(WindowModeSetting);
 			Setting->AddEditCondition(FWhenPlatformHasTrait::KillIfMissing(TAG_Platform_Trait_SupportsWindowedMode, TEXT("Platform does not support window mode")));
@@ -142,7 +145,7 @@ UGameSettingCollection* UArenaGameSettingRegistry::InitializeVideoSettings(UAren
 			{
 				if (WindowModeSetting->GetValue<EWindowMode::Type>() == EWindowMode::WindowedFullscreen)
 				{
-					InOutEditState.Disable(LOCTEXT("ResolutionWindowedFullscreen_Disabled", "When the Window Mode is set to <strong>Windowed Fullscreen</>, the resolution must match the native desktop resolution."));
+					InOutEditState.Disable(LOCTEXT("ResolutionWindowedFullscreen_Disabled", "Windowed Fullscreen uses the desktop resolution. Choose Windowed or Fullscreen to change it."));
 				}
 			}));
 
@@ -165,54 +168,16 @@ UGameSettingCollection* UArenaGameSettingRegistry::InitializeVideoSettings(UAren
 
 		//----------------------------------------------------------------------------------
 		{
-			UGameSettingValueDiscreteDynamic_Enum* Setting = NewObject<UGameSettingValueDiscreteDynamic_Enum>();
-			Setting->SetDevName(TEXT("ColorBlindMode"));
-			Setting->SetDisplayName(LOCTEXT("ColorBlindMode_Name", "Color Blind Mode"));
-			Setting->SetDescriptionRichText(LOCTEXT("ColorBlindMode_Description", "Using the provided images, test out the different color blind modes to find a color correction that works best for you."));
-			
-			Setting->SetDynamicGetter(GET_SHARED_SETTINGS_FUNCTION_PATH(GetColorBlindMode));
-			Setting->SetDynamicSetter(GET_SHARED_SETTINGS_FUNCTION_PATH(SetColorBlindMode));
-			Setting->SetDefaultValue(GetDefault<UArenaSettingsShared>()->GetColorBlindMode());
-			Setting->AddEnumOption(EColorBlindMode::Off, LOCTEXT("ColorBlindRotatorSettingOff", "Off"));
-			Setting->AddEnumOption(EColorBlindMode::Deuteranope, LOCTEXT("ColorBlindRotatorSettingDeuteranope", "Deuteranope"));
-			Setting->AddEnumOption(EColorBlindMode::Protanope, LOCTEXT("ColorBlindRotatorSettingProtanope", "Protanope"));
-			Setting->AddEnumOption(EColorBlindMode::Tritanope, LOCTEXT("ColorBlindRotatorSettingTritanope", "Tritanope"));
-
-			Setting->AddEditCondition(FWhenPlayingAsPrimaryPlayer::Get());
-
-			Graphics->AddSetting(Setting);
-		}
-		//----------------------------------------------------------------------------------
-		{
-			UGameSettingValueDiscreteDynamic_Number* Setting = NewObject<UGameSettingValueDiscreteDynamic_Number>();
-			Setting->SetDevName(TEXT("ColorBlindStrength"));
-			Setting->SetDisplayName(LOCTEXT("ColorBlindStrength_Name", "Color Blind Strength"));
-			Setting->SetDescriptionRichText(LOCTEXT("ColorBlindStrength_Description", "Using the provided images, test out the different strengths to find a color correction that works best for you."));
-
-			Setting->SetDynamicGetter(GET_SHARED_SETTINGS_FUNCTION_PATH(GetColorBlindStrength));
-			Setting->SetDynamicSetter(GET_SHARED_SETTINGS_FUNCTION_PATH(SetColorBlindStrength));
-			Setting->SetDefaultValue(GetDefault<UArenaSettingsShared>()->GetColorBlindStrength());
-			for (int32 Index = 0; Index <= 10; Index++)
-			{
-				Setting->AddOption(Index, FText::AsNumber(Index));
-			}
-
-			Setting->AddEditCondition(FWhenPlayingAsPrimaryPlayer::Get());
-
-			Graphics->AddSetting(Setting);
-		}
-		//----------------------------------------------------------------------------------
-		{
 			UGameSettingValueScalarDynamic* Setting = NewObject<UGameSettingValueScalarDynamic>();
 			Setting->SetDevName(TEXT("Brightness"));
 			Setting->SetDisplayName(LOCTEXT("Brightness_Name", "Brightness"));
-			Setting->SetDescriptionRichText(LOCTEXT("Brightness_Description", "Adjusts the brightness."));
+			Setting->SetDescriptionRichText(LOCTEXT("Brightness_Description", "Adjust the brightness until you can see detail in dark areas without washing out bright surfaces."));
 
 			Setting->SetDynamicGetter(GET_LOCAL_SETTINGS_FUNCTION_PATH(GetDisplayGamma));
 			Setting->SetDynamicSetter(GET_LOCAL_SETTINGS_FUNCTION_PATH(SetDisplayGamma));
-			Setting->SetDefaultValue(2.2);
+			Setting->SetDefaultValue(UArenaSettingsLocal::DefaultDisplayGamma);
 			Setting->SetDisplayFormat([](double SourceValue, double NormalizedValue) {
-				return FText::Format(LOCTEXT("BrightnessFormat", "{0}%"), (int32)FMath::GetMappedRangeValueClamped(FVector2D(0, 1), FVector2D(50, 150), NormalizedValue));
+				return FText::Format(LOCTEXT("BrightnessFormat", "{0}%"), FMath::RoundToInt(FMath::Lerp(50.0, 150.0, NormalizedValue)));
 			});
 			Setting->SetSourceRangeAndStep(TRange<double>(1.7, 2.7), 0.01);
 
@@ -254,8 +219,7 @@ UGameSettingCollection* UArenaGameSettingRegistry::InitializeVideoSettings(UAren
 		GraphicsQuality->SetDisplayName(LOCTEXT("GraphicsQuality_Name", "Graphics Quality"));
 		Screen->AddSetting(GraphicsQuality);
 
-		UGameSetting* AutoSetQuality = nullptr;
-		UGameSetting* GraphicsQualityPresets = nullptr;
+		UArenaSettingValueDiscrete_OverallQuality* GraphicsQualityPresets = NewObject<UArenaSettingValueDiscrete_OverallQuality>();
 
 		//----------------------------------------------------------------------------------
 		{
@@ -306,23 +270,8 @@ UGameSettingCollection* UArenaGameSettingRegistry::InitializeVideoSettings(UAren
 			Setting->SetDisplayName(LOCTEXT("AutoSetQuality_Name", "Auto-Set Quality"));
 			Setting->SetDescriptionRichText(LOCTEXT("AutoSetQuality_Description", "Automatically configure the graphics quality options based on a benchmark of the hardware."));
 
-			Setting->SetDoesActionDirtySettings(true);
 			Setting->SetActionText(LOCTEXT("AutoSetQuality_Action", "Auto-Set"));
-			Setting->SetCustomAction([](ULocalPlayer* LocalPlayer)
-			{
-				const UArenaPlatformSpecificRenderingSettings* PlatformSettings = UArenaPlatformSpecificRenderingSettings::Get();
-				if (PlatformSettings->FramePacingMode == EArenaFramePacingMode::MobileStyle)
-				{
-					UArenaSettingsLocal::Get()->ResetToMobileDeviceDefaults();
-				}
-				else
-				{
-					const UArenaLocalPlayer* ArenaLocalPlayer = CastChecked<UArenaLocalPlayer>(LocalPlayer);
-					// We don't save state until users apply the settings.
-					constexpr bool bImmediatelySaveState = false;
-					ArenaLocalPlayer->GetLocalSettings()->RunAutoBenchmark(bImmediatelySaveState);
-				}
-			});
+			Setting->SetCustomAction(UGameSettingCustomAction::CreateUObject(GraphicsQualityPresets, &UArenaSettingValueDiscrete_OverallQuality::RecommendQuality));
 
 			Setting->AddEditCondition(MakeShared<FWhenCondition>([](const ULocalPlayer* LocalPlayer, FGameSettingEditableState& InOutEditState)
 			{
@@ -338,23 +287,14 @@ UGameSettingCollection* UArenaGameSettingRegistry::InitializeVideoSettings(UAren
 				}
 			}));
 
-			if (MobileFPSType != nullptr)
-			{
-				MobileFPSType->AddEditDependency(Setting);
-			}
-
 			GraphicsQuality->AddSetting(Setting);
-
-			AutoSetQuality = Setting;
 		}
 		//----------------------------------------------------------------------------------
 		{
-			UArenaSettingValueDiscrete_OverallQuality* Setting = NewObject<UArenaSettingValueDiscrete_OverallQuality>();
+			UArenaSettingValueDiscrete_OverallQuality* Setting = GraphicsQualityPresets;
 			Setting->SetDevName(TEXT("GraphicsQualityPresets"));
 			Setting->SetDisplayName(LOCTEXT("GraphicsQualityPresets_Name", "Quality Presets"));
-			Setting->SetDescriptionRichText(LOCTEXT("GraphicsQualityPresets_Description", "Quality Preset allows you to adjust multiple video options at once. Try a few options to see what fits your preference and device's performance."));
-
-			Setting->AddEditDependency(AutoSetQuality);
+			Setting->SetDescriptionRichText(LOCTEXT("GraphicsQualityPresets_Description", "Set all graphics quality options at once. Editing an individual option can switch the preset to Custom."));
 
 			Setting->AddEditCondition(MakeShared<FGameSettingEditCondition_FramePacingMode>(EArenaFramePacingMode::ConsoleStyle, EFramePacingEditCondition::DisableIf));
 
@@ -365,21 +305,23 @@ UGameSettingCollection* UArenaGameSettingRegistry::InitializeVideoSettings(UAren
 			}
 
 			GraphicsQuality->AddSetting(Setting);
-
-			GraphicsQualityPresets = Setting;
 		}
 		//----------------------------------------------------------------------------------
 		{
 			UGameSettingValueScalarDynamic* Setting = NewObject<UGameSettingValueScalarDynamic>();
 			Setting->SetDevName(TEXT("ResolutionScale"));
 			Setting->SetDisplayName(LOCTEXT("ResolutionScale_Name", "3D Resolution"));
-			Setting->SetDescriptionRichText(LOCTEXT("ResolutionScale_Description", "3D resolution determines the resolution that objects are rendered in game, but does not affect the main menu.  Lower resolutions can significantly increase frame rate."));
+			Setting->SetDescriptionRichText(LOCTEXT("ResolutionScale_Description", "Adjust the resolution of the 3D scene without changing the interface. Lower values improve performance. Auto uses the project default."));
 
 			Setting->SetDynamicGetter(GET_LOCAL_SETTINGS_FUNCTION_PATH(GetResolutionScaleNormalized));
 			Setting->SetDynamicSetter(GET_LOCAL_SETTINGS_FUNCTION_PATH(SetResolutionScaleNormalized));
-			Setting->SetDisplayFormat(UGameSettingValueScalarDynamic::ZeroToOnePercent);
+			Setting->SetDefaultValue(0.0);
+			Setting->SetSourceRangeAndStep(TRange<double>(0.0, 1.0), 0.01);
+			Setting->SetDisplayFormat([](double Source, double Normalized)
+			{
+				return FMath::IsNearlyZero(Source) ? LOCTEXT("AutoScale", "Auto") : UGameSettingValueScalarDynamic::SourceAsPercent1(Source, Normalized);
+			});
 
-			Setting->AddEditDependency(AutoSetQuality);
 			Setting->AddEditDependency(GraphicsQualityPresets);
 			Setting->AddEditCondition(MakeShared<FGameSettingEditCondition_VideoQuality>(TEXT("Platform does not support 3D Resolution")));
 			//@TODO: Add support for 3d res on mobile
@@ -402,7 +344,6 @@ UGameSettingCollection* UArenaGameSettingRegistry::InitializeVideoSettings(UAren
 			Setting->AddOption(2, LOCTEXT("VisualEffectQualityHigh", "High"));
 			Setting->AddOption(3, LOCTEXT("VisualEffectQualityEpic", "Epic"));
 
-			Setting->AddEditDependency(AutoSetQuality);
 			Setting->AddEditDependency(GraphicsQualityPresets);
 			Setting->AddEditCondition(MakeShared<FGameSettingEditCondition_VideoQuality>(TEXT("Platform does not support GlobalIlluminationQuality")));
 
@@ -425,7 +366,6 @@ UGameSettingCollection* UArenaGameSettingRegistry::InitializeVideoSettings(UAren
 			Setting->AddOption(2, LOCTEXT("ShadowHigh", "High"));
 			Setting->AddOption(3, LOCTEXT("ShadowEpic", "Epic"));
 
-			Setting->AddEditDependency(AutoSetQuality);
 			Setting->AddEditDependency(GraphicsQualityPresets);
 			Setting->AddEditCondition(MakeShared<FGameSettingEditCondition_VideoQuality>(TEXT("Platform does not support Shadows")));
 
@@ -448,7 +388,6 @@ UGameSettingCollection* UArenaGameSettingRegistry::InitializeVideoSettings(UAren
 			Setting->AddOption(2, LOCTEXT("AntiAliasingHigh", "High"));
 			Setting->AddOption(3, LOCTEXT("AntiAliasingEpic", "Epic"));
 
-			Setting->AddEditDependency(AutoSetQuality);
 			Setting->AddEditDependency(GraphicsQualityPresets);
 			Setting->AddEditCondition(MakeShared<FGameSettingEditCondition_VideoQuality>(TEXT("Platform does not support Anti-Aliasing")));
 
@@ -471,7 +410,6 @@ UGameSettingCollection* UArenaGameSettingRegistry::InitializeVideoSettings(UAren
 			Setting->AddOption(2, LOCTEXT("ViewDistanceFar", "Far"));
 			Setting->AddOption(3, LOCTEXT("ViewDistanceEpic", "Epic"));
 
-			Setting->AddEditDependency(AutoSetQuality);
 			Setting->AddEditDependency(GraphicsQualityPresets);
 			Setting->AddEditCondition(MakeShared<FGameSettingEditCondition_VideoQuality>(TEXT("Platform does not support View Distance")));
 
@@ -495,7 +433,6 @@ UGameSettingCollection* UArenaGameSettingRegistry::InitializeVideoSettings(UAren
 			Setting->AddOption(2, LOCTEXT("TextureQualityHigh", "High"));
 			Setting->AddOption(3, LOCTEXT("TextureQualityEpic", "Epic"));
 
-			Setting->AddEditDependency(AutoSetQuality);
 			Setting->AddEditDependency(GraphicsQualityPresets);
 			Setting->AddEditCondition(MakeShared<FGameSettingEditCondition_VideoQuality>(TEXT("Platform does not support Texture quality")));
 
@@ -518,7 +455,6 @@ UGameSettingCollection* UArenaGameSettingRegistry::InitializeVideoSettings(UAren
 			Setting->AddOption(2, LOCTEXT("VisualEffectQualityHigh", "High"));
 			Setting->AddOption(3, LOCTEXT("VisualEffectQualityEpic", "Epic"));
 
-			Setting->AddEditDependency(AutoSetQuality);
 			Setting->AddEditDependency(GraphicsQualityPresets);
 			Setting->AddEditCondition(MakeShared<FGameSettingEditCondition_VideoQuality>(TEXT("Platform does not support VisualEffectQuality")));
 
@@ -541,7 +477,6 @@ UGameSettingCollection* UArenaGameSettingRegistry::InitializeVideoSettings(UAren
 			Setting->AddOption(2, LOCTEXT("VisualEffectQualityHigh", "High"));
 			Setting->AddOption(3, LOCTEXT("VisualEffectQualityEpic", "Epic"));
 
-			Setting->AddEditDependency(AutoSetQuality);
 			Setting->AddEditDependency(GraphicsQualityPresets);
 			Setting->AddEditCondition(MakeShared<FGameSettingEditCondition_VideoQuality>(TEXT("Platform does not support ReflectionQuality")));
 
@@ -564,7 +499,6 @@ UGameSettingCollection* UArenaGameSettingRegistry::InitializeVideoSettings(UAren
 			Setting->AddOption(2, LOCTEXT("PostProcessingQualityHigh", "High"));
 			Setting->AddOption(3, LOCTEXT("PostProcessingQualityEpic", "Epic"));
 
-			Setting->AddEditDependency(AutoSetQuality);
 			Setting->AddEditDependency(GraphicsQualityPresets);
 			Setting->AddEditCondition(MakeShared<FGameSettingEditCondition_VideoQuality>(TEXT("Platform does not support PostProcessingQuality")));
 
@@ -633,7 +567,7 @@ void UArenaGameSettingRegistry::InitializeVideoSettings_FrameRates(UGameSettingC
 
 		Setting->SetDynamicGetter(GET_LOCAL_SETTINGS_FUNCTION_PATH(GetFrameRateLimit_OnBattery));
 		Setting->SetDynamicSetter(GET_LOCAL_SETTINGS_FUNCTION_PATH(SetFrameRateLimit_OnBattery));
-		Setting->SetDefaultValue(GetDefault<UArenaSettingsLocal>()->GetFrameRateLimit_OnBattery());
+		Setting->SetDefaultValue(UArenaSettingsLocal::DefaultFrameRateOnBattery);
 
 		Setting->AddEditCondition(MakeShared<FGameSettingEditCondition_FramePacingMode>(EArenaFramePacingMode::DesktopStyle));
 		//@TODO: Hide if this device doesn't have a battery (no API for this right now)
@@ -651,7 +585,7 @@ void UArenaGameSettingRegistry::InitializeVideoSettings_FrameRates(UGameSettingC
 
 		Setting->SetDynamicGetter(GET_LOCAL_SETTINGS_FUNCTION_PATH(GetFrameRateLimit_InMenu));
 		Setting->SetDynamicSetter(GET_LOCAL_SETTINGS_FUNCTION_PATH(SetFrameRateLimit_InMenu));
-		Setting->SetDefaultValue(GetDefault<UArenaSettingsLocal>()->GetFrameRateLimit_InMenu());
+		Setting->SetDefaultValue(UArenaSettingsLocal::DefaultFrameRateInMenu);
 		Setting->AddEditCondition(MakeShared<FGameSettingEditCondition_FramePacingMode>(EArenaFramePacingMode::DesktopStyle));
 
 		AddFrameRateOptions(Setting);
@@ -667,7 +601,7 @@ void UArenaGameSettingRegistry::InitializeVideoSettings_FrameRates(UGameSettingC
 
 		Setting->SetDynamicGetter(GET_LOCAL_SETTINGS_FUNCTION_PATH(GetFrameRateLimit_WhenBackgrounded));
 		Setting->SetDynamicSetter(GET_LOCAL_SETTINGS_FUNCTION_PATH(SetFrameRateLimit_WhenBackgrounded));
-		Setting->SetDefaultValue(GetDefault<UArenaSettingsLocal>()->GetFrameRateLimit_WhenBackgrounded());
+		Setting->SetDefaultValue(UArenaSettingsLocal::DefaultFrameRateWhenBackgrounded);
 		Setting->AddEditCondition(MakeShared<FGameSettingEditCondition_FramePacingMode>(EArenaFramePacingMode::DesktopStyle));
 
 		AddFrameRateOptions(Setting);
@@ -683,7 +617,7 @@ void UArenaGameSettingRegistry::InitializeVideoSettings_FrameRates(UGameSettingC
 
 		Setting->SetDynamicGetter(GET_LOCAL_SETTINGS_FUNCTION_PATH(GetFrameRateLimit_Always));
 		Setting->SetDynamicSetter(GET_LOCAL_SETTINGS_FUNCTION_PATH(SetFrameRateLimit_Always));
-		Setting->SetDefaultValue(GetDefault<UArenaSettingsLocal>()->GetFrameRateLimit_Always());
+		Setting->SetDefaultValue(UArenaSettingsLocal::DefaultFrameRateAlways);
 		Setting->AddEditCondition(MakeShared<FGameSettingEditCondition_FramePacingMode>(EArenaFramePacingMode::DesktopStyle));
 
 		AddFrameRateOptions(Setting);

@@ -24,12 +24,14 @@ public:
 
 	/** UGameSettingValue */
 	virtual void StoreInitial() override;
+	virtual bool HasChangedFromInitial() const override;
 	virtual void ResetToDefault() override;
 	virtual void RestoreToInitial() override;
 
 	/** UGameSettingValueDiscrete */
 	virtual void SetDiscreteOptionByIndex(int32 Index) override;
 	virtual int32 GetDiscreteOptionIndex() const override;
+	virtual int32 GetDiscreteOptionDefaultIndex() const override;
 	virtual TArray<FText> GetDiscreteOptions() const override;
 
 protected:

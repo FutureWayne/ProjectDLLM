@@ -42,12 +42,19 @@ public:
 
 protected:
 	virtual void NativeOnEntryReleased() override;
+	virtual void NativeOnItemSelectionChanged(bool bIsSelected) override;
+
+	/** Also sent on assignment, so a recycled row never inherits the last item's state. */
+	UFUNCTION(BlueprintImplementableEvent, Category = "Settings")
+	void OnEntryStateChanged(bool bSelected, bool bEditable);
+
 	virtual void OnSettingChanged();
 	virtual void HandleEditConditionChanged(UGameSetting* InSetting);
 	virtual void RefreshEditableState(const FGameSettingEditableState& InEditableState);
 	
 protected:
 	// Focus transitioning to subwidgets for the gamepad
+	virtual FReply NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent) override;
 	virtual FReply NativeOnFocusReceived(const FGeometry& InGeometry, const FFocusEvent& InFocusEvent) override;
 
 	UFUNCTION(BlueprintImplementableEvent)

@@ -27,6 +27,9 @@ public:
 	/** Stores an initial value for the setting.  This will be called on initialize, but should also be called if you 'apply' the setting. */
 	virtual void StoreInitial() PURE_VIRTUAL(, );
 
+	/** Values with a comparable snapshot can clear the pending change when edited back to the original value. */
+	virtual bool HasChangedFromInitial() const { return true; }
+
 	/** Resets the property to the default. */
 	virtual void ResetToDefault() PURE_VIRTUAL(, );
 

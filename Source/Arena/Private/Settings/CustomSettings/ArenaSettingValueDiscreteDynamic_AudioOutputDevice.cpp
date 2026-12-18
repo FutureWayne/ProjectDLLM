@@ -3,6 +3,9 @@
 #include "Settings/CustomSettings/ArenaSettingValueDiscreteDynamic_AudioOutputDevice.h"
 
 #include "AudioDeviceNotificationSubsystem.h"
+#include "Engine/Engine.h"
+#include "Engine/LocalPlayer.h"
+#include "Settings/ArenaSettingsLocal.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(ArenaSettingValueDiscreteDynamic_AudioOutputDevice)
 
@@ -10,127 +13,89 @@
 
 void UArenaSettingValueDiscreteDynamic_AudioOutputDevice::OnInitialized()
 {
+	SetDefaultValueFromString(TEXT(""));
+	AddDynamicOption(TEXT(""), LOCTEXT("DefaultAudioDevice", "System Default"));
 	Super::OnInitialized();
 
-	DevicesObtainedCallback.BindUFunction(this, FName("OnAudioOutputDevicesObtained"));
-	DevicesSwappedCallback.BindUFunction(this, FName("OnCompletedDeviceSwap"));
-
-	if (UAudioDeviceNotificationSubsystem* AudioDeviceNotifSubsystem = UAudioDeviceNotificationSubsystem::Get())
+	UArenaSettingsLocal::Get()->OnAudioOutputDeviceChanged.AddUObject(this, &ThisClass::HandleDeviceSwap);
+	if (UAudioDeviceNotificationSubsystem* Devices = UAudioDeviceNotificationSubsystem::Get())
 	{
-		AudioDeviceNotifSubsystem->DeviceAddedNative.AddUObject(this, &UArenaSettingValueDiscreteDynamic_AudioOutputDevice::DeviceAddedOrRemoved);
-		AudioDeviceNotifSubsystem->DeviceRemovedNative.AddUObject(this, &UArenaSettingValueDiscreteDynamic_AudioOutputDevice::DeviceAddedOrRemoved);
-		//AudioDeviceNotifSubsystem->DeviceSwitchedNative.AddUObject(this, &UArenaSettingValueDiscreteDynamic_AudioOutputDevice::DeviceSwitched);
-		AudioDeviceNotifSubsystem->DefaultRenderDeviceChangedNative.AddUObject(this, &UArenaSettingValueDiscreteDynamic_AudioOutputDevice::DefaultDeviceChanged);
+		Devices->DeviceAddedNative.AddUObject(this, &ThisClass::HandleDeviceListChanged);
+		Devices->DeviceRemovedNative.AddUObject(this, &ThisClass::HandleDeviceListChanged);
+		Devices->DefaultRenderDeviceChangedNative.AddUObject(this, &ThisClass::HandleDefaultDeviceChanged);
 	}
 
-	UAudioMixerBlueprintLibrary::GetAvailableAudioOutputDevices(this, DevicesObtainedCallback);
+	RefreshDevices();
+}
+
+void UArenaSettingValueDiscreteDynamic_AudioOutputDevice::OnGatherEditState(FGameSettingEditableState& InOutEditState) const
+{
+	Super::OnGatherEditState(InOutEditState);
+	if (UArenaSettingsLocal::Get()->IsChangingAudioOutput())
+	{
+		InOutEditState.Disable(LOCTEXT("ChangingAudioOutput", "Switching audio output…"));
+	}
+	else if (OptionValues.Num() < 2)
+	{
+		InOutEditState.Disable(LOCTEXT("NoAudioDevices", "No selectable audio outputs are available."));
+	}
+}
+
+void UArenaSettingValueDiscreteDynamic_AudioOutputDevice::RefreshDevices()
+{
+	if (LocalPlayer && GEngine && GEngine->UseSound())
+	{
+		FOnAudioOutputDevicesObtained Callback;
+		Callback.BindDynamic(this, &ThisClass::OnAudioOutputDevicesObtained);
+		UAudioMixerBlueprintLibrary::GetAvailableAudioOutputDevices(LocalPlayer, Callback);
+	}
 }
 
 void UArenaSettingValueDiscreteDynamic_AudioOutputDevice::OnAudioOutputDevicesObtained(const TArray<FAudioOutputDeviceInfo>& AvailableDevices)
 {
-	int32 NewSize = AvailableDevices.Num();
-	OutputDevices.Reset(NewSize++);
-	OutputDevices.Append(AvailableDevices);
-
-	OptionValues.Reset(NewSize);
-	OptionDisplayTexts.Reset(NewSize);
-
-	// Placeholder - needs to be first option so we can format the default device string later
-	AddDynamicOption(TEXT(""), FText::GetEmpty());
-	FString SystemDefaultDeviceName;
-
-	for (const FAudioOutputDeviceInfo& DeviceInfo : OutputDevices)
+	OptionValues.Reset(AvailableDevices.Num() + 1);
+	OptionDisplayTexts.Reset(AvailableDevices.Num() + 1);
+	AddDynamicOption(TEXT(""), LOCTEXT("DefaultAudioDevice", "System Default"));
+	for (const FAudioOutputDeviceInfo& Device : AvailableDevices)
 	{
-		if (!DeviceInfo.DeviceId.IsEmpty() && !DeviceInfo.Name.IsEmpty())
+		if (!Device.DeviceId.IsEmpty() && !Device.Name.IsEmpty() && !HasDynamicOption(Device.DeviceId))
 		{
-			// System Default 
-			if (DeviceInfo.bIsSystemDefault)
-			{
-				SystemDefaultDeviceId = DeviceInfo.DeviceId;
-				SystemDefaultDeviceName = DeviceInfo.Name;
-			}
-
-			// Current Device
-			if (DeviceInfo.bIsCurrentDevice)
-			{
-				CurrentDeviceId = DeviceInfo.DeviceId;
-			}
-
-			// Add the menu option
-			AddDynamicOption(DeviceInfo.DeviceId, FText::FromString(DeviceInfo.Name));
+			AddDynamicOption(Device.DeviceId, FText::FromString(Device.Name));
 		}
 	}
 
-	OptionDisplayTexts[0] = FText::Format(LOCTEXT("DefaultAudioOutputDevice", "Default Output - {0}"), FText::FromString(SystemDefaultDeviceName));
-	SetDefaultValueFromString(TEXT(""));
+	// A disconnected output can disappear while a draft selection is still open.
+	if (!HasDynamicOption(GetValueAsString()))
+	{
+		AddDynamicOption(GetValueAsString(), LOCTEXT("DisconnectedAudioDevice", "Disconnected"));
+	}
 	RefreshEditableState();
-
-	//LastKnownGoodIndex = GetDiscreteOptionDefaultIndex();
-	//SetDiscreteOptionByIndex(GetDiscreteOptionIndex());
 }
 
-void UArenaSettingValueDiscreteDynamic_AudioOutputDevice::OnCompletedDeviceSwap(const FSwapAudioOutputResult& SwapResult)
+void UArenaSettingValueDiscreteDynamic_AudioOutputDevice::HandleDeviceListChanged(FString DeviceId)
 {
-	//if (SwapResult.Result == ESwapAudioOutputDeviceResultState::Failure)
-	//{
-	//	UE_LOG(LogArena, VeryVerbose, TEXT("AudioOutputDevice failure! Resetting to: %s"), *(OptionDisplayTexts[LastKnownGoodIndex].ToString()));
-	//	if (OptionValues.Num() < LastKnownGoodIndex && SwapResult.RequestedDeviceId != OptionValues[LastKnownGoodIndex])
-	//	{
-	//		SetDiscreteOptionByIndex(LastKnownGoodIndex);
-	//	}
-
-	//	// Remove the invalid device
-	//	if (SwapResult.RequestedDeviceId != SystemDefaultDeviceId)
-	//	{
-	//		OutputDevices.RemoveAll([&SwapResult](FAudioOutputDeviceInfo& Device)
-	//		{
-	//			return Device.DeviceId == SwapResult.RequestedDeviceId;
-	//		});
-
-	//		RemoveDynamicOption(SwapResult.RequestedDeviceId);
-	//		RefreshEditableState();
-	//	}
-	//}
+	RefreshDevices();
 }
 
-void UArenaSettingValueDiscreteDynamic_AudioOutputDevice::DeviceAddedOrRemoved(FString DeviceId)
+void UArenaSettingValueDiscreteDynamic_AudioOutputDevice::HandleDefaultDeviceChanged(EAudioDeviceChangedRole Role, FString DeviceId)
 {
-	UAudioMixerBlueprintLibrary::GetAvailableAudioOutputDevices(this, DevicesObtainedCallback);
+	RefreshDevices();
 }
 
-void UArenaSettingValueDiscreteDynamic_AudioOutputDevice::DefaultDeviceChanged(EAudioDeviceChangedRole InRole, FString DeviceId)
+void UArenaSettingValueDiscreteDynamic_AudioOutputDevice::HandleDeviceSwap(const FString& DeviceId)
 {
-	UAudioMixerBlueprintLibrary::GetAvailableAudioOutputDevices(this, DevicesObtainedCallback);
+	const UArenaSettingsLocal* Settings = UArenaSettingsLocal::Get();
+	if (!Settings->IsChangingAudioOutput())
+	{
+		// The mixer has confirmed the device or reverted to the last working output.
+		StoreInitial();
+		RefreshDevices();
+	}
+
+	SetWarningRichText(Settings->DidAudioOutputChangeFail()
+		? LOCTEXT("DeviceSwapFailed", "The selected output is unavailable. The previous output was restored.")
+		: FText::GetEmpty());
+	RefreshEditableState();
 }
-
-void UArenaSettingValueDiscreteDynamic_AudioOutputDevice::SetDiscreteOptionByIndex(int32 Index)
-{
-	Super::SetDiscreteOptionByIndex(Index);
-	//UE_LOG(LogArena, VeryVerbose, TEXT("AudioOutputDevice set to %s - %s"), *(OptionDisplayTexts[Index].ToString()), *OptionValues[Index]);
-	//bRequestDefault = false;
-
-	//FString RequestedAudioDeviceId = GetValueAsString();
-
-	//// Grab the correct deviceId if the user has selected default
-	//const int32 DefaultOptionIndex = GetDiscreteOptionDefaultIndex();
-	//if (Index == DefaultOptionIndex)
-	//{
-	//	RequestedAudioDeviceId = SystemDefaultDeviceId;
-	//}
-
-	//// Only swap if the requested deviceId is different than our current
-	//if (RequestedAudioDeviceId == CurrentDeviceId)
-	//{
-	//	LastKnownGoodIndex = Index;
-	//	UE_LOG(LogArena, VeryVerbose, TEXT("AudioOutputDevice (Not Swapping) - LKG set to index :%d"), LastKnownGoodIndex);
-	//}
-	//else
-	//{
-	//	bRequestDefault = (Index == DefaultOptionIndex);
-	//	UAudioMixerBlueprintLibrary::SwapAudioOutputDevice(LocalPlayer, RequestedAudioDeviceId, DevicesSwappedCallback);
-	//	UE_LOG(LogArena, VeryVerbose, TEXT("AudioOutputDevice requesting %s"), *RequestedAudioDeviceId);
-	//}
-}
-
 
 #undef LOCTEXT_NAMESPACE

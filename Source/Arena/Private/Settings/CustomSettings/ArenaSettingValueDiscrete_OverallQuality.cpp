@@ -3,6 +3,7 @@
 #include "Settings/CustomSettings/ArenaSettingValueDiscrete_OverallQuality.h"
 
 #include "Engine/Engine.h"
+#include "Performance/ArenaPerformanceSettings.h"
 #include "Settings/ArenaSettingsLocal.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(ArenaSettingValueDiscrete_OverallQuality)
@@ -33,43 +34,75 @@ void UArenaSettingValueDiscrete_OverallQuality::OnInitialized()
 	const int32 LowestQualityWithFrameRateLimit = UserSettings->GetLowestQualityWithFrameRateLimit();
 	if (Options.IsValidIndex(LowestQualityWithFrameRateLimit))
 	{
-		SetWarningRichText(FText::Format(LOCTEXT("OverallQuality_Mobile_ImpactsFramerate", "<strong>Note: Changing the Quality setting to {0} or higher might limit your framerate.</>"), Options[LowestQualityWithFrameRateLimit]));
+		SetWarningRichText(FText::Format(LOCTEXT("OverallQuality_Mobile_ImpactsFramerate", "Setting quality to {0} or higher may limit your frame rate."), Options[LowestQualityWithFrameRateLimit]));
 	}
 }
 
-void UArenaSettingValueDiscrete_OverallQuality::StoreInitial()
+void UArenaSettingValueDiscrete_OverallQuality::RecommendQuality(UGameSetting* Action, ULocalPlayer* Player)
 {
-}
-
-void UArenaSettingValueDiscrete_OverallQuality::ResetToDefault()
-{
-}
-
-void UArenaSettingValueDiscrete_OverallQuality::RestoreToInitial()
-{
-}
-
-void UArenaSettingValueDiscrete_OverallQuality::SetDiscreteOptionByIndex(int32 Index)
-{
-	UGameUserSettings* UserSettings = CastChecked<UGameUserSettings>(GEngine->GetGameUserSettings());
-
-	if (Index == GetCustomOptionIndex())
+	UArenaSettingsLocal* Settings = UArenaSettingsLocal::Get();
+	if (UArenaPlatformSpecificRenderingSettings::Get()->FramePacingMode == EArenaFramePacingMode::MobileStyle)
 	{
-		// Leave everything as is we're in a custom setup.
+		Settings->ResetToMobileDeviceDefaults();
 	}
 	else
 	{
-		// Low / Medium / High / Epic
-		UserSettings->SetOverallScalabilityLevel(Index);
+		// Preview the recommended channels without writing benchmark results into the saved configuration.
+		Settings->ScalabilityQuality = Scalability::BenchmarkQualityLevels();
 	}
 
 	NotifySettingChanged(EGameSettingChangeReason::Change);
 }
 
+void UArenaSettingValueDiscrete_OverallQuality::OnSettingChanged(EGameSettingChangeReason Reason)
+{
+	Super::OnSettingChanged(Reason);
+	if (Reason != EGameSettingChangeReason::DependencyChanged)
+	{
+		UArenaSettingsLocal::Get()->ApplyScalabilitySettings();
+	}
+}
+
+void UArenaSettingValueDiscrete_OverallQuality::StoreInitial()
+{
+	// Presets and the hardware benchmark also change channels without individual rows.
+	InitialQuality = UArenaSettingsLocal::Get()->ScalabilityQuality;
+}
+
+bool UArenaSettingValueDiscrete_OverallQuality::HasChangedFromInitial() const
+{
+	return UArenaSettingsLocal::Get()->ScalabilityQuality != InitialQuality;
+}
+
+void UArenaSettingValueDiscrete_OverallQuality::ResetToDefault()
+{
+	SetDiscreteOptionByIndex(GetDiscreteOptionDefaultIndex());
+}
+
+void UArenaSettingValueDiscrete_OverallQuality::RestoreToInitial()
+{
+	UArenaSettingsLocal::Get()->ScalabilityQuality = InitialQuality;
+	NotifySettingChanged(EGameSettingChangeReason::RestoreToInitial);
+}
+
+void UArenaSettingValueDiscrete_OverallQuality::SetDiscreteOptionByIndex(int32 Index)
+{
+	if (Options.IsValidIndex(Index) && Index != GetDiscreteOptionIndex())
+	{
+		UArenaSettingsLocal::Get()->SetOverallScalabilityLevel(Index);
+		NotifySettingChanged(EGameSettingChangeReason::Change);
+	}
+}
+
+int32 UArenaSettingValueDiscrete_OverallQuality::GetDiscreteOptionDefaultIndex() const
+{
+	return FMath::Min(Scalability::DefaultQualityLevel, Options.Num() - 1);
+}
+
 int32 UArenaSettingValueDiscrete_OverallQuality::GetDiscreteOptionIndex() const
 {
 	const int32 OverallQualityLevel = GetOverallQualityLevel();
-	if (OverallQualityLevel == INDEX_NONE)
+	if (!Options.IsValidIndex(OverallQualityLevel))
 	{
 		return GetCustomOptionIndex();
 	}
@@ -80,7 +113,7 @@ int32 UArenaSettingValueDiscrete_OverallQuality::GetDiscreteOptionIndex() const
 TArray<FText> UArenaSettingValueDiscrete_OverallQuality::GetDiscreteOptions() const
 {
 	const int32 OverallQualityLevel = GetOverallQualityLevel();
-	if (OverallQualityLevel == INDEX_NONE)
+	if (!Options.IsValidIndex(OverallQualityLevel))
 	{
 		return OptionsWithCustom;
 	}
