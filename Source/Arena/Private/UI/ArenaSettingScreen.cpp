@@ -11,6 +11,7 @@
 #include "Settings/ArenaGameSettingRegistry.h"
 #include "Settings/CustomSettings/ArenaSettingAction_SafeZoneEditor.h"
 #include "Settings/CustomSettings/ArenaSettingKeyboardInput.h"
+#include "UI/ArenaTabListWidgetBase.h"
 #include "Widgets/GameSettingPanel.h"
 
 #define LOCTEXT_NAMESPACE "ArenaSettings"
@@ -25,14 +26,39 @@ void UArenaSettingScreen::NativeOnInitialized()
 	CancelChangesHandle = RegisterUIActionBinding(FBindUIActionArgs(CancelChangesInputActionData, true, FSimpleDelegate::CreateUObject(this, &ThisClass::HandleCancelChangesAction)));
 }
 
+void UArenaSettingScreen::NativeOnActivated()
+{
+	ResetClosingState();
+
+	Super::NativeOnActivated();
+}
+
+void UArenaSettingScreen::NativeOnDeactivated()
+{
+	ResetClosingState();
+
+	Super::NativeOnDeactivated();
+}
+
 void UArenaSettingScreen::NativeDestruct()
 {
+	ResetClosingState();
 	if (HaveSettingsBeenChanged())
 	{
 		CancelChanges();
 	}
 	ChangeTracker.StopWatchingRegistry();
 	Super::NativeDestruct();
+}
+
+FReply UArenaSettingScreen::NativeOnPreviewKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent)
+{
+	if (bIsClosing)
+	{
+		return FReply::Handled();
+	}
+
+	return Super::NativeOnPreviewKeyDown(InGeometry, InKeyEvent);
 }
 
 UGameSettingRegistry* UArenaSettingScreen::CreateRegistry()
@@ -47,8 +73,18 @@ UGameSettingRegistry* UArenaSettingScreen::CreateRegistry()
 	return NewRegistry;
 }
 
+bool UArenaSettingScreen::CanHandleSettingsAction() const
+{
+	return IsActivated() && !bIsClosing && !bAwaitingDiscardDecision;
+}
+
 void UArenaSettingScreen::HandleBackAction()
 {
+	if (!CanHandleSettingsAction())
+	{
+		return;
+	}
+
 	if (AttemptToPopNavigation())
 	{
 		return;
@@ -56,15 +92,27 @@ void UArenaSettingScreen::HandleBackAction()
 
 	if (!HaveSettingsBeenChanged())
 	{
-		DeactivateWidget();
+		BeginCloseRequest();
 		return;
 	}
 
+	bAwaitingDiscardDecision = true;
 	const FCommonMessagingResultDelegate OnDecision = FCommonMessagingResultDelegate::CreateWeakLambda(this, [this](ECommonMessagingResult Result)
 	{
-		// Unknown means the dialog could not be presented. Never commit an unconfirmed draft.
-		if (IsActivated() && (Result == ECommonMessagingResult::Confirmed || Result == ECommonMessagingResult::Unknown))
+		if (!bAwaitingDiscardDecision || !IsActivated())
 		{
+			return;
+		}
+
+		bAwaitingDiscardDecision = false;
+		if (Result == ECommonMessagingResult::Confirmed)
+		{
+			CancelChanges();
+			BeginCloseRequest();
+		}
+		else if (Result == ECommonMessagingResult::Unknown)
+		{
+			// No modal layer or dialog service. Roll back and leave synchronously.
 			CancelChanges();
 			DeactivateWidget();
 		}
@@ -92,6 +140,11 @@ void UArenaSettingScreen::HandleBackAction()
 
 void UArenaSettingScreen::HandleResetAction()
 {
+	if (!CanHandleSettingsAction())
+	{
+		return;
+	}
+
 	// Snapshot eligibility first. Resetting a parent option can disable a sibling, such as color correction strength.
 	const TArray<UGameSetting*> ToReset = GetSettingsPanel()->GetVisibleSettings().FilterByPredicate([](const UGameSetting* Setting)
 	{
@@ -133,18 +186,28 @@ void UArenaSettingScreen::HandleResetAction()
 
 void UArenaSettingScreen::HandleApplyAction()
 {
+	if (!CanHandleSettingsAction())
+	{
+		return;
+	}
+
 	ApplyChanges();
 }
 
 void UArenaSettingScreen::HandleCancelChangesAction()
 {
+	if (!CanHandleSettingsAction())
+	{
+		return;
+	}
+
 	CancelChanges();
 }
 
 void UArenaSettingScreen::OnSettingsDirtyStateChanged_Implementation(bool bSettingsDirty)
 {
 	OnPendingChangesChanged(bSettingsDirty);
-	if (bSettingsDirty)
+	if (bSettingsDirty && !bIsClosing)
 	{
 		if (!GetActionBindings().Contains(ApplyHandle))
 		{
@@ -159,6 +222,49 @@ void UArenaSettingScreen::OnSettingsDirtyStateChanged_Implementation(bool bSetti
 	{
 		RemoveActionBinding(ApplyHandle);
 		RemoveActionBinding(CancelChangesHandle);
+	}
+}
+
+void UArenaSettingScreen::BeginCloseRequest()
+{
+	bIsClosing = true;
+	if (TopSettingsTabs)
+	{
+		TopSettingsTabs->SetListeningForInput(false);
+		bPausedTabListInput = true;
+	}
+
+	if (!BP_OnCloseRequested())
+	{
+		CompleteCloseRequest();
+	}
+}
+
+bool UArenaSettingScreen::BP_OnCloseRequested_Implementation()
+{
+	return false;
+}
+
+void UArenaSettingScreen::CompleteCloseRequest()
+{
+	if (bIsClosing && IsActivated())
+	{
+		DeactivateWidget();
+	}
+}
+
+void UArenaSettingScreen::ResetClosingState()
+{
+	bAwaitingDiscardDecision = false;
+	bIsClosing = false;
+
+	if (bPausedTabListInput)
+	{
+		bPausedTabListInput = false;
+		if (TopSettingsTabs && IsConstructed())
+		{
+			TopSettingsTabs->SetListeningForInput(true);
+		}
 	}
 }
 

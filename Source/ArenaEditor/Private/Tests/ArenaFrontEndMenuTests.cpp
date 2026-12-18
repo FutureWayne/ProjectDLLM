@@ -34,7 +34,9 @@
 #include "Input/Events.h"
 #include "Layout/ArrangedChildren.h"
 #include "Layout/WidgetPath.h"
+#include "Materials/Material.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialInterface.h"
 #include "Messaging/CommonGameDialog.h"
 #include "Misc/App.h"
 #include "Misc/AutomationTest.h"
@@ -385,6 +387,19 @@ bool FArenaFrontEndMainMenuLifecycleTest::RunTest(const FString& Parameters)
 	TSharedRef<SWidget> MainMenuSlate = MainMenu->TakeWidget();
 	MainMenu->ActivateWidget();
 	TestTrue(TEXT("MainMenu plays entrance animation on activation"), MainMenu->IsAnyAnimationPlaying());
+
+	// CapturePreviewIfRendering waits for all shaders, which would hide a missing first-frame background.
+	UImage* BgImage = Cast<UImage>(MainMenu->GetWidgetFromName(TEXT("BackgroundImage")));
+	if (TestNotNull(TEXT("BackgroundImage widget exists in W_MainMenu"), BgImage) && FApp::CanEverRender())
+	{
+		const UMaterialInterface* BrushMaterial = Cast<UMaterialInterface>(BgImage->GetBrush().GetResourceObject());
+		const UMaterial* BaseMaterial = BrushMaterial ? BrushMaterial->GetMaterial() : nullptr;
+		if (TestNotNull(TEXT("MainMenu background has a material before first paint"), BaseMaterial))
+		{
+			TestTrue(TEXT("MainMenu background shaders are ready before first paint"), BaseMaterial->IsComplete());
+		}
+	}
+
 	ArenaFrontEndMenuTests::CapturePreviewIfRendering(MainMenu, TEXT("mainmenu-default.png"), 0.25f);
 
 	// Verify all 5 nav blades exist and carry expected semantic metadata.
@@ -440,7 +455,7 @@ bool FArenaFrontEndMainMenuLifecycleTest::RunTest(const FString& Parameters)
 	const FLinearColor Team1Primary = UArenaUIColorLibrary::GetTeamColor(1, EArenaFactionColorRole::Primary);
 	const FLinearColor Team2Primary = UArenaUIColorLibrary::GetTeamColor(2, EArenaFactionColorRole::Primary);
 
-	if (UImage* BgImage = Cast<UImage>(MainMenu->GetWidgetFromName(TEXT("BackgroundImage"))))
+	if (BgImage)
 	{
 		UMaterialInstanceDynamic* Mid = BgImage->GetDynamicMaterial();
 		if (TestNotNull(TEXT("MainMenu BackgroundImage dynamic material exists"), Mid))
@@ -460,10 +475,6 @@ bool FArenaFrontEndMainMenuLifecycleTest::RunTest(const FString& Parameters)
 			ArenaFrontEndMenuTests::CapturePreviewIfRendering(MainMenu, TEXT("mainmenu-flow.png"));
 			Mid->SetScalarParameterValue(TEXT("TimeOffset"), 0.0f);
 		}
-	}
-	else
-	{
-		AddError(TEXT("BackgroundImage widget missing from W_MainMenu"));
 	}
 
 	if (UUserWidget* BrandTitle = Cast<UUserWidget>(MainMenu->GetWidgetFromName(TEXT("BrandTitleWidget"))))

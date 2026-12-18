@@ -6,11 +6,13 @@
 #include "CommonSessionSubsystem.h"
 #include "CommonUIExtensions.h"
 #include "CommonUserSubsystem.h"
+#include "Components/Image.h"
 #include "Components/Widget.h"
 #include "Engine/GameInstance.h"
 #include "Engine/LocalPlayer.h"
 #include "Input/CommonUIInputTypes.h"
 #include "Kismet/KismetSystemLibrary.h"
+#include "Materials/MaterialInterface.h"
 #include "Messaging/CommonGameDialog.h"
 #include "Messaging/CommonMessagingSubsystem.h"
 #include "Misc/App.h"
@@ -75,6 +77,18 @@ UArenaMainMenuWidget::UArenaMainMenuWidget(const FObjectInitializer& ObjectIniti
 void UArenaMainMenuWidget::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
+
+#if WITH_EDITOR
+	// Uncooked Slate materials can still be compiling when the menu is first painted.
+	const UImage* BackgroundImage = Cast<UImage>(GetWidgetFromName(TEXT("BackgroundImage")));
+	if (BackgroundImage && FApp::CanEverRender())
+	{
+		if (UMaterialInterface* BackgroundMaterial = Cast<UMaterialInterface>(BackgroundImage->GetBrush().GetResourceObject()))
+		{
+			BackgroundMaterial->EnsureIsComplete();
+		}
+	}
+#endif
 
 	SetIsFocusable(true);
 

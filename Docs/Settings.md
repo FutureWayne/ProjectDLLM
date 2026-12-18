@@ -19,6 +19,12 @@
 放弃确认通过 `UCommonMessagingSubsystem` 显示，默认聚焦“继续编辑”，取消后保留所有草稿。
 如果本地玩家的消息子系统不可用，或弹窗因缺少布局、模态层或类而无法创建，
 设置界面撤销未应用的预览并返回。项目消息子系统用 `ECommonMessagingResult::Unknown` 表示创建失败。
+
+顶层返回且没有待提交的改动，或玩家确认放弃并完成撤销后，`UArenaSettingScreen` 才发出
+`BP_OnCloseRequested`。蓝图返回 `true` 时负责在退出完成后调用 `CompleteCloseRequest`，
+返回 `false` 时由原生界面立即停用。等待确认期间忽略重复操作，退出期间暂停页签导航。
+弹窗创建失败仍同步撤销并关闭。外部直接停用或销毁界面时会清除待处理状态。
+
 调整值、调整后手动恢复原值和刷新依赖项都走同一份变更跟踪。
 可比较的设置用 `StoreInitial` 保存快照，`HasChangedFromInitial` 判断是否仍有改动。
 涉及多个底层属性时需保存完整值，例如画质预设还会影响没有独立列表行的画质通道。
