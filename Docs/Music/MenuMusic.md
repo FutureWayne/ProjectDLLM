@@ -4,9 +4,11 @@
 
 | 进入的世界 | 播放行为 |
 | --- | --- |
-| `/Game/Maps/GameStartupMap` | 淡入 [Ignition](Ignition.md)，按原速循环完整的 172.5 秒。 |
+| `/Game/Maps/GameStartupMap` | 淡入 Mid-Bridge 循环 `/Game/Audio/Music/MUS_Ignition_MidBridge_Loop`，128 BPM，按原速循环完整的 172.5 秒。 |
 | `/Game/Maps/Lobby` | 玩家列表所在的大厅开始运行时，切换到已有的 `/Game/Audio/Lobby_Loop`。 |
 | 未配置的世界 | 淡出菜单音乐，保留对局自己的音乐逻辑。 |
+
+母带是 [MUS_Ignition_MidBridge_Loop.wav](../../Audio/Music/Ignition/MUS_Ignition_MidBridge_Loop.wav)。原先的完整 Ignition 循环仍在 `/Game/Audio/Music/MUS_Ignition_Loop`，不再用于启动地图。
 
 ## 配置与接入
 

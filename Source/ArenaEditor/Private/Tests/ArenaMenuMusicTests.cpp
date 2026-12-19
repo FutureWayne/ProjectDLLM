@@ -21,7 +21,7 @@ namespace ArenaMenuMusicTests
 	constexpr const TCHAR* FrontEnd = TEXT("/Game/Maps/GameStartupMap");
 	constexpr const TCHAR* Lobby = TEXT("/Game/Maps/Lobby");
 	constexpr const TCHAR* Transition = TEXT("/Game/Maps/TransitionMap");
-	constexpr const TCHAR* Ignition = TEXT("/Game/Audio/Music/MUS_Ignition_Loop.MUS_Ignition_Loop");
+	constexpr const TCHAR* MidBridge = TEXT("/Game/Audio/Music/MUS_Ignition_MidBridge_Loop.MUS_Ignition_MidBridge_Loop");
 	constexpr const TCHAR* LobbyLoop = TEXT("/Game/Audio/Lobby_Loop.Lobby_Loop");
 
 	struct FStage
@@ -32,12 +32,12 @@ namespace ArenaMenuMusicTests
 
 	constexpr FStage Stages[] =
 	{
-		{FrontEnd, Ignition},
-		{FrontEnd, Ignition},
+		{FrontEnd, MidBridge},
+		{FrontEnd, MidBridge},
 		{Lobby, LobbyLoop},
-		{FrontEnd, Ignition},
+		{FrontEnd, MidBridge},
 		{Transition, nullptr},
-		{FrontEnd, Ignition}
+		{FrontEnd, MidBridge}
 	};
 
 	// Standalone only. Observe the actual playing components across travel, including any duplicates.
@@ -150,7 +150,7 @@ bool FArenaMenuMusicAssetsTest::RunTest(const FString& Parameters)
 	const TSoftObjectPtr<UWorld> StartupMap(FSoftObjectPath(TEXT("/Game/Maps/GameStartupMap.GameStartupMap")));
 	const TSoftObjectPtr<UWorld> LobbyMap(FSoftObjectPath(TEXT("/Game/Maps/Lobby.Lobby")));
 	const TSoftObjectPtr<USoundBase> Startup = Music->Tracks.FindRef(StartupMap);
-	TestEqual(TEXT("Title theme"), Startup.ToString(), FString(ArenaMenuMusicTests::Ignition));
+	TestEqual(TEXT("Title theme"), Startup.ToString(), FString(ArenaMenuMusicTests::MidBridge));
 	TestEqual(TEXT("Lobby keeps its original track"), Music->Tracks.FindRef(LobbyMap).ToString(), FString(ArenaMenuMusicTests::LobbyLoop));
 
 	// PlaySound2D has no component to enumerate in the travel test. Check the widget packages directly.
@@ -168,7 +168,7 @@ bool FArenaMenuMusicAssetsTest::RunTest(const FString& Parameters)
 		Dependencies.Contains(Startup.ToSoftObjectPath().GetLongPackageFName()) && Dependencies.Contains(TEXT("/Game/Audio/Lobby_Loop")));
 
 	const USoundWave* Wave = Cast<USoundWave>(Startup.LoadSynchronous());
-	if (!TestNotNull(TEXT("Ignition loads as a SoundWave"), Wave))
+	if (!TestNotNull(TEXT("Menu loop loads as a SoundWave"), Wave))
 	{
 		return false;
 	}
@@ -176,7 +176,7 @@ bool FArenaMenuMusicAssetsTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Full-track looping"), Wave->IsLooping());
 	TestEqual(TEXT("Stereo"), Wave->NumChannels, 2);
 	TestEqual(TEXT("Master sample rate"), Wave->GetImportedSampleRate(), 48000u);
-	TestEqual(TEXT("Full 92-bar master"), Wave->Duration, 172.5f);
+	TestEqual(TEXT("Full-length 128 BPM loop"), Wave->Duration, 172.5f);
 	TestEqual(TEXT("Music volume routing"), GetPathNameSafe(Wave->GetSoundClass()), FString(TEXT("/Game/Audio/Classes/Music.Music")));
 	return true;
 }

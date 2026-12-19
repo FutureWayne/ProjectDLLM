@@ -181,7 +181,7 @@ namespace ArenaSettingsClientTests
 
 				for (TObjectIterator<UAudioComponent> It; It; ++It)
 				{
-					if (It->IsPlaying() && GetPathNameSafe(It->GetSound()) == TEXT("/Game/Audio/Music/MUS_Ignition_Loop.MUS_Ignition_Loop"))
+					if (It->IsPlaying() && GetPathNameSafe(It->GetSound()) == TEXT("/Game/Audio/Music/MUS_Ignition_MidBridge_Loop.MUS_Ignition_MidBridge_Loop"))
 					{
 						Track = *It;
 						break;
