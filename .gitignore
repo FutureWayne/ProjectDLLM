@@ -128,6 +128,7 @@ Content/Assets/
 !/Content/Audio/Music/
 /Content/Audio/Music/*
 !/Content/Audio/Music/MUS_Ignition_Loop.uasset
+!/Content/Audio/Music/MUS_Ignition_MidBridge_Loop.uasset
 !/Content/Audio/Modulation/
 /Content/Audio/Modulation/*
 !/Content/Audio/Modulation/ControlBuses/
