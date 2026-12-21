@@ -9,6 +9,7 @@
 
 class FGameSettingEditableState;
 enum class EGameSettingChangeReason : uint8;
+enum class EGameSettingEntrySound : uint8;
 
 class UAnalogSlider;
 class UCommonButtonBase;
@@ -53,9 +54,11 @@ protected:
 	virtual void RefreshEditableState(const FGameSettingEditableState& InEditableState);
 	
 protected:
-	// Focus transitioning to subwidgets for the gamepad
+	virtual void NativeOnMouseEnter(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
 	virtual FReply NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent) override;
 	virtual FReply NativeOnFocusReceived(const FGeometry& InGeometry, const FFocusEvent& InFocusEvent) override;
+
+	void PlayEntrySound(EGameSettingEntrySound Sound, int32 UserIndex = 0);
 
 	UFUNCTION(BlueprintImplementableEvent)
 	UWidget* GetPrimaryGamepadFocusWidget();
@@ -157,6 +160,8 @@ protected:
 
 	UFUNCTION()
 	void HandleSliderValueChanged(float Value);
+	UFUNCTION()
+	void HandleSliderCaptureStarted();
 	UFUNCTION()
 	void HandleSliderCaptureEnded();
 

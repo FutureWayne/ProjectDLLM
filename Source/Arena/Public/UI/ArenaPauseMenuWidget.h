@@ -30,6 +30,8 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Arena|PauseMenu")
 	void RequestOpenSettings();
 
+	const TSoftClassPtr<UCommonActivatableWidget>& GetSettingsScreenClass() const { return SettingsScreenClass; }
+
 	UFUNCTION(BlueprintCallable, Category = "Arena|PauseMenu")
 	void RequestLeaveMatch();
 

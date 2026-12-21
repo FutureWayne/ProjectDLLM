@@ -4,13 +4,17 @@
 
 #include "AnalogSlider.h"
 #include "Blueprint/WidgetTree.h"
+#include "CommonButtonBase.h"
 #include "CommonInputSubsystem.h"
 #include "CommonInputTypeEnum.h"
 #include "CommonTextBlock.h"
+#include "Components/ListView.h"
 #include "GameSettingAction.h"
 #include "GameSettingCollection.h"
 #include "GameSettingValueDiscrete.h"
 #include "GameSettingValueScalar.h"
+#include "Layout/WidgetPath.h"
+#include "Widgets/GameSettingListView.h"
 #include "Widgets/Misc/GameSettingRotator.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(GameSettingListEntry)
@@ -90,12 +94,54 @@ void UGameSettingListEntryBase::HandleEditConditionChanged(UGameSetting* InSetti
 {
 	const FGameSettingEditableState EditableState = Setting->GetEditState();
 	RefreshEditableState(EditableState);
-	OnEntryStateChanged(IsListItemSelected(), EditableState.IsEnabled());
+
+	// Slate associates the row with its item only after the entry generator returns.
+	const UListView* ListView = Cast<UListView>(GetOwningListView());
+	OnEntryStateChanged(ListView && ListView->IsItemSelected(Setting.Get()), EditableState.IsEnabled());
 }
 
 void UGameSettingListEntryBase::RefreshEditableState(const FGameSettingEditableState& InEditableState)
 {
 	// No-Op
+}
+
+void UGameSettingListEntryBase::NativeOnMouseEnter(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
+{
+	Super::NativeOnMouseEnter(InGeometry, InMouseEvent);
+
+	if (!Setting || !Setting->GetEditState().IsEnabled() || InMouseEvent.IsTouchEvent()
+		|| !InMouseEvent.GetPressedButtons().IsEmpty())
+	{
+		return;
+	}
+
+	// Nested CommonUI buttons play their own hover sound from the same pointer route.
+	if (const FWidgetPath* Path = InMouseEvent.GetEventPath(); Path && WidgetTree)
+	{
+		bool bOverButton = false;
+		WidgetTree->ForEachWidget([Path, &bOverButton](UWidget* Widget)
+		{
+			if (!bOverButton && Widget->IsA<UCommonButtonBase>())
+			{
+				const TSharedPtr<SWidget> SlateButton = Widget->GetCachedWidget();
+				bOverButton = SlateButton && Path->ContainsWidget(SlateButton.Get());
+			}
+		});
+		if (bOverButton)
+		{
+			return;
+		}
+	}
+
+	PlayEntrySound(EGameSettingEntrySound::Hovered, InMouseEvent.GetUserIndex());
+}
+
+void UGameSettingListEntryBase::PlayEntrySound(EGameSettingEntrySound Sound, int32 UserIndex)
+{
+	if (UGameSettingListView* ListView = Cast<UGameSettingListView>(GetOwningListView()))
+	{
+		ListView->PlayEntrySound(Setting.Get(), Sound, UserIndex);
+	}
 }
 
 FReply UGameSettingListEntryBase::NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent)
@@ -116,6 +162,7 @@ FReply UGameSettingListEntryBase::NativeOnKeyDown(const FGeometry& InGeometry, c
 		});
 		if (FocusedButton)
 		{
+			PlayEntrySound(EGameSettingEntrySound::Clicked, InKeyEvent.GetUserIndex());
 			FocusedButton->OnClicked().Broadcast();
 			return FReply::Handled();
 		}
@@ -302,6 +349,8 @@ void UGameSettingListEntrySetting_Scalar::NativeOnInitialized()
 
 	Slider_SettingValue->OnValueChanged.AddDynamic(this, &ThisClass::HandleSliderValueChanged);
 
+	Slider_SettingValue->OnMouseCaptureBegin.AddDynamic(this, &ThisClass::HandleSliderCaptureStarted);
+	Slider_SettingValue->OnControllerCaptureBegin.AddDynamic(this, &ThisClass::HandleSliderCaptureStarted);
 	Slider_SettingValue->OnMouseCaptureEnd.AddDynamic(this, &ThisClass::HandleSliderCaptureEnded);
 	Slider_SettingValue->OnControllerCaptureEnd.AddDynamic(this, &ThisClass::HandleSliderCaptureEnded);
 }
@@ -332,6 +381,11 @@ void UGameSettingListEntrySetting_Scalar::HandleSliderValueChanged(float Value)
 
 		OnValueChanged(Value);
 	}
+}
+
+void UGameSettingListEntrySetting_Scalar::HandleSliderCaptureStarted()
+{
+	PlayEntrySound(EGameSettingEntrySound::Clicked);
 }
 
 void UGameSettingListEntrySetting_Scalar::HandleSliderCaptureEnded()

@@ -3,6 +3,7 @@
 #pragma once
 
 #include "Engine/DataAsset.h"
+#include "Sound/SlateSound.h"
 
 #include "GameSettingVisualData.generated.h"
 
@@ -47,11 +48,20 @@ public:
 	TSubclassOf<UGameSettingListEntryBase> GetEntryForSetting(UGameSetting* InSetting);
 
 	virtual TArray<TSoftClassPtr<UGameSettingDetailExtension>> GatherDetailExtensions(UGameSetting* InSetting);
+
+	const FSlateSound& GetEntryHoveredSound() const { return EntryHoveredSound; }
+	const FSlateSound& GetEntryClickedSound() const { return EntryClickedSound; }
 	
 protected:
 	virtual TSubclassOf<UGameSettingListEntryBase> GetCustomEntryForSetting(UGameSetting* InSetting);
 
 protected:
+	UPROPERTY(EditDefaultsOnly, Category = ListEntries)
+	FSlateSound EntryHoveredSound;
+
+	UPROPERTY(EditDefaultsOnly, Category = ListEntries)
+	FSlateSound EntryClickedSound;
+
 	UPROPERTY(EditDefaultsOnly, Category = ListEntries, meta = (AllowAbstract))
 	TMap<TSubclassOf<UGameSetting>, TSubclassOf<UGameSettingListEntryBase>> EntryWidgetForClass;
 

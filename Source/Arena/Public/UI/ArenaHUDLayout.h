@@ -6,6 +6,8 @@
 #include "UI/ArenaActivatableWidget.h"
 #include "ArenaHUDLayout.generated.h"
 
+struct FStreamableHandle;
+
 /**
  * 
  */
@@ -18,6 +20,7 @@ public:
 	UArenaHUDLayout(const FObjectInitializer& ObjectInitializer);
 
 	virtual void NativeOnInitialized() override;
+	virtual void NativeConstruct() override;
 	virtual void NativeDestruct() override;
 
 protected:
@@ -29,4 +32,10 @@ protected:
 	 */
 	UPROPERTY(EditDefaultsOnly)
 	TSoftClassPtr<UCommonActivatableWidget> EscapeMenuClass;
+
+private:
+	void PreloadSettingsScreen();
+
+	TSharedPtr<FStreamableHandle> EscapeMenuPreload;
+	TSharedPtr<FStreamableHandle> SettingsScreenPreload;
 };

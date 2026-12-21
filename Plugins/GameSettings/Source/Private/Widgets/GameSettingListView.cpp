@@ -1,11 +1,11 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "Widgets/GameSettingListView.h"
+
+#include "Framework/Application/SlateApplication.h"
+#include "GameSettingCollection.h"
 #include "Widgets/GameSettingListEntry.h"
 #include "Widgets/GameSettingVisualData.h"
-
-
-#include "GameSettingCollection.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(GameSettingListView)
 
@@ -78,6 +78,28 @@ bool UGameSettingListView::OnIsSelectableOrNavigableInternal(UObject* SelectedIt
 	}
 
 	return true;
+}
+
+void UGameSettingListView::OnItemClickedInternal(UObject* Item)
+{
+	PlayEntrySound(Cast<UGameSetting>(Item), EGameSettingEntrySound::Clicked);
+	Super::OnItemClickedInternal(Item);
+}
+
+void UGameSettingListView::PlayEntrySound(UGameSetting* Setting, EGameSettingEntrySound Sound, int32 UserIndex)
+{
+	if (!VisualData || !Setting || !Setting->GetEditState().IsEnabled()
+		|| !OnIsSelectableOrNavigableInternal(Setting) || !FSlateApplication::IsInitialized())
+	{
+		return;
+	}
+
+	const FSlateSound& SlateSound = Sound == EGameSettingEntrySound::Hovered
+		? VisualData->GetEntryHoveredSound() : VisualData->GetEntryClickedSound();
+	if (SlateSound.GetResourceObject())
+	{
+		FSlateApplication::Get().PlaySound(SlateSound, UserIndex);
+	}
 }
 
 void UGameSettingListView::AddNameOverride(const FName& DevName, const FText& OverrideName)
