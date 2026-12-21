@@ -24,6 +24,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Arena|Loadout")
 	FName ItemDisplayName;
 
+	/** Use the definition's localizable name for both the tile and the selection details. */
+	UFUNCTION(BlueprintPure, Category = "Arena|Loadout")
+	FText GetItemDisplayText() const;
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Arena|Loadout")
 	FText ItemDescription;
 	

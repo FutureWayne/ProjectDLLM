@@ -10,6 +10,7 @@
 | UMG 制作规范 | [project-mayhem-umg](.agents/skills/project-mayhem-umg/SKILL.md) | 设计、新增、修改或审查 UMG、Widget Blueprint（WBP）、HUD、菜单、UI 材质，以及为这些界面接入业务数据、交互、状态、配色或动画之前 |
 | UI 配色规范 | [UI 配色与共享阵营调色板](.agents/skills/project-mayhem-umg/references/ui-color-palette.md) | 查阅 21 色值与语义、`UArenaUIColorLibrary` 接口、调色板缓存与新 UI 接入约定，或处理 UI 配色、材质和状态表现之前 |
 | UI 视觉风格与通用控件规范 | `Docs/MenuUIDesignSpec.md` | 设计、新增、修改或审查任何界面美术风格、通用控件（含通用按钮 UMG 实际路径与接入规范、底栏、页签、弹窗、加载环、表单）及共享 UI 材质之前；须同时遵守 UMG 制作与 UI 配色规范 |
+| UI 文本本地化 | [语言设置与本地化](Docs/Settings.md#ui-文本本地化) | 新增、修改或审查玩家可见文本，以及接入显示名称、提示、状态、错误消息或格式化数据之前 |
 | 功能设计与维护说明 | `Docs/*.md` | 修改对应功能（如 `GroundAreaEffects`、`HealthBar`、`RoundRestartNetworking` 等）之前 |
 | 插件补丁说明 | `Plugins/OnlineSubsystemSteam/README.md`、`Plugins/SteamSockets/README.md`、`Plugins/CommonUser/Tests/README.md` | 修改或升级对应插件之前 |
 
@@ -26,6 +27,13 @@
 - 修改 `.uasset` 通过 UE 编辑器或受支持的资产 API 完成，检查引用与加载结果，不将其作为普通文本修改。
 - 修改特效表现时，C++ 层只处理业务逻辑和业务状态传递，不在 C++ 中编写或硬编码表现控制。
 - 特效的视觉表现与表现参数应固化在粒子系统资源中（如 Niagara 系统），由粒子系统自身定义和维护。
+
+### UI 文本本地化
+
+- 所有玩家可见文本都要同时支持英文（`en`）和简体中文（`zh-Hans`），包括 HUD、菜单、弹窗、加载与失败状态、按键提示、数据表和装备说明。英文为源语言，复用 `ArenaSettings` 本地化目标。
+- C++ 使用有稳定命名空间和键的 `LOCTEXT` / `NSLOCTEXT`。WBP、数据资产和数据表使用开启本地化的 `Text` 字段或文本字面量。显示名称与内部 ID 分开，不用 `FString`、`FName`、`INVTEXT` 或蓝图字符串转换生成界面文案。玩家输入、真实昵称、品牌、设备名、键帽和语言自称等保留原样。
+- 带变量的句子使用 `FText::Format` / `Format Text` 和完整模板。保留占位符、富文本标签和动态颜色参数，避免拼接或缓存翻译后的字符串。网络消息传递业务数据，客户端按本地语言显示。
+- 新增文本来源时检查 [采集配置](Config/Localization/ArenaSettings.ini)。按 [维护流程](Docs/Settings.md#ui-文本本地化) 采集、补译并重新生成，随改动提交清单、翻译档及运行时资源。核验两种语言的实际入口、切换刷新、中文字体回退、换行与裁切。
 
 ## 4. 版本管理与忽略规则
 

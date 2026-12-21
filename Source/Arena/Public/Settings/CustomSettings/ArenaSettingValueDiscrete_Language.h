@@ -33,9 +33,7 @@ public:
 protected:
 	/** UGameSettingValue */
 	virtual void OnInitialized() override;
-	virtual void OnGatherEditState(FGameSettingEditableState& InOutEditState) const override;
 
-protected:
-	TArray<FString> AvailableCultureNames;
+private:
 	int32 InitialIndex = 0;
 };

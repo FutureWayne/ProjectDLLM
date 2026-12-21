@@ -22,6 +22,20 @@ UGameSettingCollection* UArenaGameSettingRegistry::InitializeGameplaySettings(UA
 	Screen->Initialize(InLocalPlayer);
 
 	{
+		UGameSettingCollection* LanguageSection = NewObject<UGameSettingCollection>();
+		LanguageSection->SetDevName(TEXT("LanguageCollection"));
+		LanguageSection->SetDisplayName(LOCTEXT("LanguageCollection_Name", "Language"));
+		Screen->AddSetting(LanguageSection);
+
+		UArenaSettingValueDiscrete_Language* Language = NewObject<UArenaSettingValueDiscrete_Language>();
+		Language->SetDevName(TEXT("Language"));
+		Language->SetDisplayName(LOCTEXT("LanguageSetting_Name", "Game Language"));
+		Language->SetDescriptionRichText(LOCTEXT("LanguageSetting_Description", "Select a language for menus and match information. Apply to switch immediately."));
+		Language->AddEditCondition(FWhenPlayingAsPrimaryPlayer::Get());
+		LanguageSection->AddSetting(Language);
+	}
+
+	{
 		UGameSettingCollection* Accessibility = NewObject<UGameSettingCollection>();
 		Accessibility->SetDevName(TEXT("AccessibilityCollection"));
 		Accessibility->SetDisplayName(LOCTEXT("Accessibility", "Accessibility"));
@@ -94,27 +108,6 @@ UGameSettingCollection* UArenaGameSettingRegistry::InitializeGameplaySettings(UA
 
 			Accessibility->AddSetting(Setting);
 		}
-	}
-
-	{
-		UGameSettingCollection* LanguageSubsection = NewObject<UGameSettingCollection>();
-		LanguageSubsection->SetDevName(TEXT("LanguageCollection"));
-		LanguageSubsection->SetDisplayName(LOCTEXT("LanguageCollection_Name", "Language"));
-		Screen->AddSetting(LanguageSubsection);
-
-		//----------------------------------------------------------------------------------
-		{
-			UArenaSettingValueDiscrete_Language* Setting = NewObject<UArenaSettingValueDiscrete_Language>();
-			Setting->SetDevName(TEXT("Language"));
-			Setting->SetDisplayName(LOCTEXT("LanguageSetting_Name", "Language"));
-			Setting->SetDescriptionRichText(LOCTEXT("LanguageSetting_Description", "Choose the language for settings. Menus without a translation use English."));
-
-
-			Setting->AddEditCondition(FWhenPlayingAsPrimaryPlayer::Get());
-
-			LanguageSubsection->AddSetting(Setting);
-		}
-		//----------------------------------------------------------------------------------
 	}
 
 	return Screen;

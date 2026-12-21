@@ -23,6 +23,7 @@
 #include "Misc/AutomationTest.h"
 #include "OnlineSubsystemUtils.h"
 #include "PrimaryGameLayout.h"
+#include "Tests/ArenaSettingsClientTests.h"
 #include "UI/ArenaButtonBase.h"
 #include "UI/ArenaConfirmationScreen.h"
 #include "UI/ArenaMainMenuWidget.h"
@@ -191,8 +192,9 @@ namespace ArenaSessionProgressTests
 			const FProgressCase& Step = Cases[CaseIndex];
 			const UTextBlock* Title = Cast<UTextBlock>(Modal.GetWidgetFromName(TEXT("ProgressTitle")));
 			const UTextBlock* Status = Cast<UTextBlock>(Modal.GetWidgetFromName(TEXT("ProgressStatus")));
-			Test->TestTrue(TEXT("Action title"), Title && Title->GetText().ToString() == Step.Title);
-			Test->TestTrue(TEXT("Initial session stage"), Status && Status->GetText().ToString() == Step.InitialStatus);
+			// Compare source text so the stage assertions also run on localized clients.
+			Test->TestTrue(TEXT("Action title"), Title && Title->GetText().BuildSourceString() == Step.Title);
+			Test->TestTrue(TEXT("Initial session stage"), Status && Status->GetText().BuildSourceString() == Step.InitialStatus);
 			Test->TestNotNull(TEXT("Indeterminate progress rail"), Modal.GetWidgetFromName(TEXT("ProgressRail")));
 			Test->TestNotNull(TEXT("Shared spinner"), Modal.GetWidgetFromName(TEXT("ProgressSpinner")));
 			const UCommonButtonBase* CancelButton = Cast<UCommonButtonBase>(Modal.GetWidgetFromName(TEXT("CancelButton")));
@@ -204,14 +206,14 @@ namespace ArenaSessionProgressTests
 			if (Step.Request == ERequest::QuickPlay)
 			{
 				Sessions->OnSessionProgress.Broadcast(bJoining ? ECommonSessionProgress::Joining : ECommonSessionProgress::Creating);
-				Test->TestEqual(TEXT("Quick play explains its handoff"), Status->GetText().ToString(),
+				Test->TestEqual(TEXT("Quick play explains its handoff"), Status->GetText().BuildSourceString(),
 					FString(bJoining ? TEXT("Joining a room") : TEXT("No open rooms found. Creating a room.")));
 			}
 			Sessions->OnSessionProgress.Broadcast(bJoining ? ECommonSessionProgress::Connecting : ECommonSessionProgress::StartingLobby);
 			const TCHAR* LobbyStatus = Step.Request == ERequest::Host ? TEXT("Starting the lobby") : TEXT("No open rooms found. Starting a new lobby.");
-			Test->TestEqual(TEXT("Travel stage"), Status->GetText().ToString(), FString(bJoining ? TEXT("Connecting to the server") : LobbyStatus));
+			Test->TestEqual(TEXT("Travel stage"), Status->GetText().BuildSourceString(), FString(bJoining ? TEXT("Connecting to the server") : LobbyStatus));
 			Test->TestTrue(TEXT("All stages keep the original modal and title"),
-				Layer->GetActiveWidget() == &Modal && Title->GetText().ToString() == Step.Title);
+				Layer->GetActiveWidget() == &Modal && Title->GetText().BuildSourceString() == Step.Title);
 		}
 
 		void OpenBrowser(UCommonActivatableWidget& Leaf)
@@ -219,6 +221,10 @@ namespace ArenaSessionProgressTests
 			if (UArenaStartupWidget* Startup = Cast<UArenaStartupWidget>(&Leaf))
 			{
 				Startup->RequestStartGame();
+			}
+			else if (UArenaConfirmationScreen* Dialog = Cast<UArenaConfirmationScreen>(&Leaf))
+			{
+				ArenaSettingsClientTests::ConfirmInitialLanguage(*Dialog, *Test);
 			}
 			else if (UArenaMainMenuWidget* Menu = Cast<UArenaMainMenuWidget>(&Leaf))
 			{
@@ -496,6 +502,11 @@ namespace ArenaSessionProgressTests
 
 				case EStage::WaitForMainMenu:
 				{
+					if (UArenaConfirmationScreen* Dialog = Cast<UArenaConfirmationScreen>(Leaf))
+					{
+						ArenaSettingsClientTests::ConfirmInitialLanguage(*Dialog, *Test);
+						return Test->HasAnyErrors();
+					}
 					if (Cast<UArenaMainMenuWidget>(Leaf) != nullptr)
 					{
 						return true;
