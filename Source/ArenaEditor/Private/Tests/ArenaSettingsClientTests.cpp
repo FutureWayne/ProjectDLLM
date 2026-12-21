@@ -37,6 +37,8 @@
 #include "Misc/AutomationTest.h"
 #include "Misc/CommandLine.h"
 #include "Misc/ConfigCacheIni.h"
+#include "Misc/Optional.h"
+#include "Misc/Parse.h"
 #include "Misc/Paths.h"
 #include "Misc/ScopeExit.h"
 #include "Player/ArenaLocalPlayer.h"
@@ -95,11 +97,11 @@ namespace ArenaSettingsClientTests
 		const FString CommandLine = FCommandLine::Get();
 		FString Filename = FPaths::CreateTempFilename(*FPaths::AutomationTransientDir(), TEXT("ArenaSettings"), TEXT(".ini"));
 
-		FScopedSettingsIni()
+		explicit FScopedSettingsIni(const TCHAR* Arguments = FCommandLine::Get())
 		{
 			// SaveSettings reloads the window positions and re-resolves the ini path before writing.
 			FPaths::MakeStandardFilename(Filename);
-			FCommandLine::Set(*FString::Printf(TEXT("-GameUserSettingsINI=\"%s\" %s"), *Filename, *CommandLine));
+			FCommandLine::Set(*FString::Printf(TEXT("-GameUserSettingsINI=\"%s\" %s"), *Filename, Arguments));
 			GGameUserSettingsIni = Filename;
 			UGameUserSettings::LoadConfigIni();
 		}
@@ -113,6 +115,28 @@ namespace ArenaSettingsClientTests
 		}
 	};
 
+	FString WithoutLanguageOverrides(const TCHAR* Arguments)
+	{
+		FString Filtered;
+		FString Argument;
+		FString Override;
+		while (*Arguments)
+		{
+			const TCHAR* Start = Arguments;
+			FParse::Token(Arguments, Argument, false);
+			if (FParse::Value(*Argument, TEXT("LANGUAGE="), Override) || FParse::Value(*Argument, TEXT("CULTURE="), Override))
+			{
+				// Token may consume the whitespace on both sides of a switch.
+				Filtered.AppendChar(TEXT(' '));
+			}
+			else
+			{
+				Filtered.AppendChars(Start, static_cast<int32>(Arguments - Start));
+			}
+		}
+		return Filtered;
+	}
+
 	struct FScopedLanguageProfile
 	{
 		explicit FScopedLanguageProfile(UArenaLocalPlayer* InPlayer)
@@ -121,8 +145,10 @@ namespace ArenaSettingsClientTests
 		{
 			check(SharedProperty);
 			FInternationalization::Get().BackupCultureState(OriginalCulture);
+			bHadCultureOverride = GConfig->GetString(TEXT("Internationalization"), TEXT("Culture"),
+				OriginalCultureOverride, GGameUserSettingsIni);
+			Ini.Emplace(*WithoutLanguageOverrides(FCommandLine::Get()));
 			GConfig->RemoveKey(TEXT("Internationalization"), TEXT("Culture"), GGameUserSettingsIni);
-			FCommandLine::Set(TEXT(""));
 			SharedProperty->SetObjectPropertyValue_InContainer(Player,
 				ULocalPlayerSaveGame::CreateNewSaveGameForLocalPlayer(UArenaSettingsShared::StaticClass(), Player, Slot));
 		}
@@ -131,6 +157,17 @@ namespace ArenaSettingsClientTests
 		{
 			SharedProperty->SetObjectPropertyValue_InContainer(Player, Previous.Get());
 			UGameplayStatics::DeleteGameInSlot(Slot, Previous->GetPlatformUserIndex());
+
+			// Restore the caller's command line and ini before broadcasting the culture change.
+			Ini.Reset();
+			if (bHadCultureOverride)
+			{
+				GConfig->SetString(TEXT("Internationalization"), TEXT("Culture"), *OriginalCultureOverride, GGameUserSettingsIni);
+			}
+			else
+			{
+				GConfig->RemoveKey(TEXT("Internationalization"), TEXT("Culture"), GGameUserSettingsIni);
+			}
 			FInternationalization::Get().RestoreCultureState(OriginalCulture);
 		}
 
@@ -142,7 +179,9 @@ namespace ArenaSettingsClientTests
 			return Reloaded;
 		}
 
-		FScopedSettingsIni Ini;
+		TOptional<FScopedSettingsIni> Ini;
+		FString OriginalCultureOverride;
+		bool bHadCultureOverride = false;
 		UArenaLocalPlayer* Player;
 		TStrongObjectPtr<UArenaSettingsShared> Previous;
 		const FObjectProperty* SharedProperty = FindFProperty<FObjectProperty>(UArenaLocalPlayer::StaticClass(), TEXT("SharedSettings"));
@@ -603,6 +642,74 @@ bool FArenaSettingsLanguageStartupTest::RunTest(const FString& Parameters)
 	Current->ApplyCultureSettings();
 	TestTrue(TEXT("Apply commits the system default"), Current->GetPreferredLanguage().IsEmpty());
 	TestFalse(TEXT("Apply consumes the reset request"), Current->ShouldResetToDefaultCulture());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaSettingsLanguageProfileIsolationTest, "Arena.UI.Settings.LanguageProfileIsolation",
+	EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
+
+bool FArenaSettingsLanguageProfileIsolationTest::RunTest(const FString& Parameters)
+{
+	using namespace ArenaSettingsClientTests;
+	UArenaLocalPlayer* Player = GetPlayer();
+	if (!TestNotNull(TEXT("Standalone local player"), Player))
+	{
+		return false;
+	}
+
+	// Use a second temporary file so even a failed restoration cannot affect the user's settings.
+	FScopedSettingsIni CallerIni;
+	FCommandLine::Append(TEXT(" \"quoted argument\" -LANGUAGE=en -Culture=\"zh-Hans\" -ArenaMarker=\"two words\""));
+	const FString CommandLine = FCommandLine::Get();
+	FInternationalization& Internationalization = FInternationalization::Get();
+	const TCHAR* Cultures[] = { TEXT("zh-Hans"), TEXT(""), nullptr };
+	for (const TCHAR* Culture : Cultures)
+	{
+		if (Culture)
+		{
+			GConfig->SetString(TEXT("Internationalization"), TEXT("Culture"), Culture, CallerIni.Filename);
+		}
+		else
+		{
+			GConfig->RemoveKey(TEXT("Internationalization"), TEXT("Culture"), CallerIni.Filename);
+		}
+
+		bool bRestoredBeforeNotification = false;
+		FDelegateHandle Handle;
+		{
+			FScopedLanguageProfile Profile(Player);
+			TestTrue(TEXT("The test profile ignores language overrides"), Player->GetSharedSettings()->ShouldChooseLanguageOnStartup());
+			TestTrue(TEXT("Quoted arguments remain separate after filtering"),
+				FString(FCommandLine::Get()).Contains(TEXT(" -ArenaMarker=\"two words\"")));
+			const FString ProfileIni = GGameUserSettingsIni;
+			TestNotEqual(TEXT("The profile uses a separate ini"), ProfileIni, CallerIni.Filename);
+			UGameUserSettings::LoadConfigIni();
+			TestEqual(TEXT("Reloading settings keeps the temporary ini"), GGameUserSettingsIni, ProfileIni);
+
+			// Simulate a write through a cached path so the snapshot must restore the original key.
+			GConfig->SetString(TEXT("Internationalization"), TEXT("Culture"), TEXT("en"), CallerIni.Filename);
+			Internationalization.SetCurrentLanguage(Profile.OriginalCulture.Language == TEXT("en") ? TEXT("zh-Hans") : TEXT("en"));
+			Handle = Internationalization.OnCultureChanged().AddLambda([&]()
+			{
+				FString Value;
+				const bool bHasValue = GConfig->GetString(TEXT("Internationalization"), TEXT("Culture"), Value, GGameUserSettingsIni);
+				bRestoredBeforeNotification = CommandLine.Equals(FCommandLine::Get()) && GGameUserSettingsIni == CallerIni.Filename
+					&& (Culture ? bHasValue && Value.Equals(Culture) : !bHasValue);
+			});
+		}
+		Internationalization.OnCultureChanged().Remove(Handle);
+
+		TestTrue(TEXT("Culture listeners see the original command line and language configuration"), bRestoredBeforeNotification);
+		TestTrue(TEXT("The complete command line is restored"), CommandLine.Equals(FCommandLine::Get()));
+		TestEqual(TEXT("The caller's ini path is restored"), GGameUserSettingsIni, CallerIni.Filename);
+		FString Restored;
+		const bool bHasOverride = GConfig->GetString(TEXT("Internationalization"), TEXT("Culture"), Restored, GGameUserSettingsIni);
+		TestEqual(TEXT("The legacy key retains its presence"), bHasOverride, Culture != nullptr);
+		if (Culture)
+		{
+			TestEqual(TEXT("The legacy value is restored, including an empty override"), Restored, FString(Culture));
+		}
+	}
 	return true;
 }
 
