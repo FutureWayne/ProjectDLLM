@@ -56,6 +56,24 @@ namespace ArenaSessionBrowser
 		return Data;
 	}
 
+	FText GetMapDisplayName(const FString& Map)
+	{
+		if (Map.IsEmpty())
+		{
+			return LOCTEXT("NoMap", "MAP UNAVAILABLE");
+		}
+		if (Map.Equals(TEXT("Lobby"), ESearchCase::IgnoreCase))
+		{
+			return LOCTEXT("LobbyMap", "Lobby");
+		}
+		if (Map.Equals(TEXT("PVP_Resize_and_Design"), ESearchCase::IgnoreCase))
+		{
+			return LOCTEXT("MatchMap", "Match Arena");
+		}
+
+		return FText::FromString(Map);
+	}
+
 	bool HasPing(int32 Ping)
 	{
 		return Ping >= 0 && Ping < 9999;
@@ -91,7 +109,8 @@ void UArenaSessionBrowserLibrary::FilterRooms(const UCommonSession_SearchSession
 	}
 
 	const FString Query = Search.ToString().TrimStartAndEnd();
-	const bool bSearchTdm = ArenaSessionBrowser::IsTdmMode(Query);
+	const bool bSearchTdm = ArenaSessionBrowser::IsTdmMode(Query)
+		|| Query.Equals(LOCTEXT("Tdm", "TDM").ToString(), ESearchCase::IgnoreCase);
 	TArray<UCommonSession_SearchResult*> Matches;
 	for (UCommonSession_SearchResult* Room : Request->Results)
 	{
@@ -116,7 +135,8 @@ void UArenaSessionBrowserLibrary::FilterRooms(const UCommonSession_SearchSession
 		{
 			const bool bMatchesMode = Data.bIsTdm ? bSearchTdm : Data.Mode.Contains(Query, ESearchCase::IgnoreCase);
 			if (!bMatchesMode && !Data.Title.Contains(Query, ESearchCase::IgnoreCase)
-				&& !Data.Host.Contains(Query, ESearchCase::IgnoreCase) && !Data.Map.Contains(Query, ESearchCase::IgnoreCase))
+				&& !Data.Host.Contains(Query, ESearchCase::IgnoreCase) && !Data.Map.Contains(Query, ESearchCase::IgnoreCase)
+				&& (Data.Map.IsEmpty() || !ArenaSessionBrowser::GetMapDisplayName(Data.Map).ToString().Contains(Query, ESearchCase::IgnoreCase)))
 			{
 				continue;
 			}
@@ -185,7 +205,7 @@ void UArenaSessionBrowserLibrary::ReadRoom(const UCommonSession_SearchResult* Ro
 		? ArenaSessionBrowser::ReadMetadata(*Room) : ArenaSessionBrowser::FRoomMetadata();
 	Title = Data.Title.IsEmpty() ? LOCTEXT("NoTitle", "Unnamed session") : FText::FromString(Data.Title);
 	Mode = Data.bIsTdm ? LOCTEXT("Tdm", "TDM") : FText::FromString(Data.Mode);
-	ArenaName = Data.Map.IsEmpty() ? LOCTEXT("NoMap", "MAP UNAVAILABLE") : FText::FromString(Data.Map);
+	ArenaName = ArenaSessionBrowser::GetMapDisplayName(Data.Map);
 	Capacity = bValid ? FMath::Max(0, Room->GetMaxPublicConnections()) : 0;
 	OpenSlots = bValid ? FMath::Clamp(Room->GetNumOpenPublicConnections(), 0, Capacity) : 0;
 	Players = Capacity - OpenSlots;

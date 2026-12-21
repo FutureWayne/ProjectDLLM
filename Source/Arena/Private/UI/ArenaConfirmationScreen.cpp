@@ -9,7 +9,9 @@
 #endif
 
 #include "CommonBorder.h"
+#include "CommonButtonBase.h"
 #include "CommonRichTextBlock.h"
+#include "CommonRotator.h"
 #include "CommonTextBlock.h"
 #include "Components/DynamicEntryBox.h"
 #include "ICommonInputModule.h"
@@ -25,6 +27,20 @@ void UArenaConfirmationScreen::SetupDialog(UCommonGameDialogDescriptor* Descript
 
 	Text_Title->SetText(Descriptor->Header);
 	RichText_Description->SetText(Descriptor->Body);
+
+	ChoiceDescriptor = Cast<UArenaChoiceDialogDescriptor>(Descriptor);
+	if (ChoiceDescriptor && !ChoiceDescriptor->Options.IsEmpty())
+	{
+		ChoiceRotator->PopulateTextLabels(ChoiceDescriptor->Options);
+		const int32 Index = ChoiceDescriptor->SelectedIndex;
+		ChoiceRotator->SetSelectedItem(ChoiceDescriptor->Options.IsValidIndex(Index) ? Index : 0);
+	}
+	else
+	{
+		ChoiceDescriptor = nullptr;
+	}
+	// Pooled confirmation dialogs may alternate between a message and a choice.
+	BP_OnChoiceAvailabilityChanged(ChoiceDescriptor != nullptr);
 
 	EntryBox_Buttons->Reset<UArenaButtonBase>([](UArenaButtonBase& Button)
 	{
@@ -98,7 +114,40 @@ void UArenaConfirmationScreen::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
 	
+	PreviousChoice->OnClicked().AddUObject(ChoiceRotator.Get(), &UCommonRotator::ShiftTextLeft);
+	NextChoice->OnClicked().AddUObject(ChoiceRotator.Get(), &UCommonRotator::ShiftTextRight);
+	ChoiceRotator->OnClicked().AddUObject(ChoiceRotator.Get(), &UCommonRotator::ShiftTextRight);
+
 	Border_TapToCloseZone->OnMouseButtonDownEvent.BindDynamic(this, &UArenaConfirmationScreen::HandleTapToCloseZoneMouseButtonDown);
+}
+
+FReply UArenaConfirmationScreen::NativeOnPreviewKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent)
+{
+	if (ChoiceDescriptor && !bHasClosed)
+	{
+		// Changing the value must not move focus away from the confirmation action.
+		const FKey Key = InKeyEvent.GetKey();
+		if (Key == EKeys::Left || Key == EKeys::Gamepad_DPad_Left || Key == EKeys::Gamepad_LeftStick_Left)
+		{
+			ChoiceRotator->ShiftTextLeft();
+			return FReply::Handled();
+		}
+		if (Key == EKeys::Right || Key == EKeys::Gamepad_DPad_Right || Key == EKeys::Gamepad_LeftStick_Right)
+		{
+			ChoiceRotator->ShiftTextRight();
+			return FReply::Handled();
+		}
+		if (Key == EKeys::Escape || Key == EKeys::Virtual_Gamepad_Back.GetVirtualKey())
+		{
+			if (!InKeyEvent.IsRepeat())
+			{
+				CloseConfirmationWindow(ECommonMessagingResult::Cancelled);
+			}
+			return FReply::Handled();
+		}
+	}
+
+	return Super::NativeOnPreviewKeyDown(InGeometry, InKeyEvent);
 }
 
 FReply UArenaConfirmationScreen::NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent)
@@ -159,10 +208,20 @@ void UArenaConfirmationScreen::CloseConfirmationWindow(ECommonMessagingResult Re
 	}
 
 	bHasClosed = true;
+	if (ChoiceDescriptor && Result == ECommonMessagingResult::Confirmed)
+	{
+		ChoiceDescriptor->SelectedIndex = ChoiceRotator->GetSelectedIndex();
+	}
 	const FCommonMessagingResultDelegate Callback = OnResultCallback;
 	OnResultCallback.Unbind();
 	DeactivateWidget();
 	Callback.ExecuteIfBound(Result);
+
+	// The callback may have already reused this pooled widget for another prompt.
+	if (bHasClosed)
+	{
+		ChoiceDescriptor = nullptr;
+	}
 }
 
 

@@ -1400,7 +1400,9 @@ void UCommonUserSubsystem::HandleLoginForUserInitialize(const UCommonUserInfo* U
 
 		if (!CurrentPlayer)
 		{
-			TimerManager.SetTimerForNextTick(FTimerDelegate::CreateUObject(this, &UCommonUserSubsystem::HandleUserInitializeFailed, Params, FText::AsCultureInvariant(ErrorString)));
+			UE_LOG(LogCommonUser, Warning, TEXT("Could not create local player: %s"), *ErrorString);
+			TimerManager.SetTimerForNextTick(FTimerDelegate::CreateUObject(this, &UCommonUserSubsystem::HandleUserInitializeFailed, Params,
+				NSLOCTEXT("CommonUser", "LocalPlayerCreationFailed", "Could not create a local player. Please try again.")));
 			return;
 		}
 		ensure(GameInstance->GetLocalPlayerByIndex(LocalUserInfo->LocalPlayerIndex) == CurrentPlayer);
@@ -1774,7 +1776,7 @@ void UCommonUserSubsystem::HandleUserLoginCompleted(int32 PlatformUserIndex, boo
 
 			if (!bWasSuccessful)
 			{
-				Request->Error = FOnlineError(FText::FromString(ErrorString));
+				Request->Error = FOnlineError(NSLOCTEXT("CommonUser", "OnlineLoginFailed", "Could not sign in to the online service."));
 			}
 
 			ProcessLoginRequest(Request);

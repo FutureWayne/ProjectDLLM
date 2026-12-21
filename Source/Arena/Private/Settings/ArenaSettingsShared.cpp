@@ -175,6 +175,60 @@ void UArenaSettingsShared::ApplyBackgroundAudioSettings()
 
 //////////////////////////////////////////////////////////////////////
 
+TConstArrayView<FArenaGameLanguage> UArenaSettingsShared::GetGameLanguages()
+{
+	// Autonyms stay readable regardless of the current language.
+	static const FArenaGameLanguage Languages[] =
+	{
+		{ TEXT("en"), INVTEXT("English") },
+		{ TEXT("zh-Hans"), INVTEXT("简体中文") }
+	};
+	return Languages;
+}
+
+TArray<FText> UArenaSettingsShared::GetGameLanguageNames()
+{
+	TArray<FText> Names;
+	for (const FArenaGameLanguage& Language : GetGameLanguages())
+	{
+		Names.Add(Language.NativeName);
+	}
+	return Names;
+}
+
+int32 UArenaSettingsShared::ResolveGameLanguageIndex(const FString& RequestedCulture)
+{
+	FInternationalization& I18N = FInternationalization::Get();
+	const FString Requested = RequestedCulture.IsEmpty() ? I18N.GetDefaultLanguage()->GetName() : RequestedCulture;
+	const TConstArrayView<FArenaGameLanguage> Languages = GetGameLanguages();
+	for (const FString& Candidate : I18N.GetPrioritizedCultureNames(Requested))
+	{
+		const int32 Index = Languages.IndexOfByPredicate([&Candidate](const FArenaGameLanguage& Language)
+		{
+			return Language.Culture == Candidate;
+		});
+		if (Index != INDEX_NONE && I18N.IsCultureAllowed(Candidate))
+		{
+			return Index;
+		}
+	}
+
+	return 0;
+}
+
+static bool HasGameLanguageOverride()
+{
+	FString Override;
+	return FParse::Value(FCommandLine::Get(), TEXT("LANGUAGE="), Override)
+		|| FParse::Value(FCommandLine::Get(), TEXT("CULTURE="), Override);
+}
+
+bool UArenaSettingsShared::ShouldChooseLanguageOnStartup() const
+{
+	return OwningPlayer && OwningPlayer->IsPrimaryPlayer() && !WasLoaded() && PreferredLanguage.IsEmpty()
+		&& !HasGameLanguageOverride();
+}
+
 void UArenaSettingsShared::ApplyCultureSettings()
 {
 	const bool bChanged = bResetToDefaultCulture || !PendingCulture.IsEmpty();
@@ -199,32 +253,16 @@ void UArenaSettingsShared::ApplyCultureSettings()
 			GConfig->Flush(false, GGameUserSettingsIni);
 		}
 	}
-	else
+	else if (HasGameLanguageOverride())
 	{
-		FString Override;
-		if (FParse::Value(FCommandLine::Get(), TEXT("LANGUAGE="), Override) || FParse::Value(FCommandLine::Get(), TEXT("CULTURE="), Override))
-		{
-			return;
-		}
+		return;
 	}
 
-	FInternationalization& I18N = FInternationalization::Get();
-	FTextLocalizationManager& Localization = FTextLocalizationManager::Get();
-	const FString Requested = PreferredLanguage.IsEmpty() ? I18N.GetDefaultLanguage()->GetName() : PreferredLanguage;
-	const TArray<FString> Supported = Localization.GetLocalizedCultureNames(ELocalizationLoadFlags::Game);
-	FString Language = Localization.GetNativeCultureName(ELocalizedTextSourceCategory::Game);
-	for (const FString& Candidate : I18N.GetPrioritizedCultureNames(Requested))
-	{
-		if (Supported.Contains(Candidate) && I18N.IsCultureAllowed(Candidate))
-		{
-			Language = Candidate;
-			break;
-		}
-	}
-
+	const FString& Language = GetGameLanguages()[ResolveGameLanguageIndex(PreferredLanguage)].Culture;
 #if WITH_EDITOR
 	if (GIsEditor)
 	{
+		FTextLocalizationManager& Localization = FTextLocalizationManager::Get();
 		// The editor restores its preview automatically on EndPIE.
 		if (Localization.ShouldGameLocalizationPreviewAutoEnable())
 		{
@@ -234,7 +272,8 @@ void UArenaSettingsShared::ApplyCultureSettings()
 	}
 #endif
 
-	if (!Language.IsEmpty() && I18N.GetCurrentLanguage()->GetName() != Language)
+	FInternationalization& I18N = FInternationalization::Get();
+	if (I18N.GetCurrentLanguage()->GetName() != Language)
 	{
 		I18N.SetCurrentLanguage(Language);
 	}

@@ -28,10 +28,12 @@
 #include "InputMappingContext.h"
 #include "Internationalization/Internationalization.h"
 #include "Internationalization/TextLocalizationManager.h"
+#include "Internationalization/TextLocalizationResource.h"
 #include "Kismet/GameplayStatics.h"
 #include "Messaging/CommonMessagingSubsystem.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ConfigCacheIni.h"
+#include "Misc/Paths.h"
 #include "Misc/ScopeExit.h"
 #include "Player/ArenaLocalPlayer.h"
 #include "Player/ArenaPlayerController.h"
@@ -212,6 +214,57 @@ bool FArenaSettingsMatchPreloadTest::RunTest(const FString& Parameters)
 			return true;
 		}));
 	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaUILocalizationResourcesTest, "Arena.UI.Localization.Resources",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FArenaUILocalizationResourcesTest::RunTest(const FString& Parameters)
+{
+	const FString Target = FPaths::ProjectContentDir() / TEXT("Localization/ArenaSettings");
+	FTextLocalizationResource English;
+	FTextLocalizationResource Chinese;
+	if (!TestTrue(TEXT("Compiled English UI resources load"), English.LoadFromFile(Target / TEXT("en/ArenaSettings.locres"), 0))
+		|| !TestTrue(TEXT("Compiled Chinese UI resources load"), Chinese.LoadFromFile(Target / TEXT("zh-Hans/ArenaSettings.locres"), 0)))
+	{
+		return false;
+	}
+
+	TestFalse(TEXT("English UI resources contain text"), English.Entries.IsEmpty());
+	TestEqual(TEXT("Both languages cover the same number of keys"), Chinese.Entries.Num(), English.Entries.Num());
+	for (const auto& Pair : English.Entries)
+	{
+		const FTextLocalizationResource::FEntry* Translation = Chinese.Entries.Find(Pair.Key);
+		const FString Id = Pair.Key.GetNamespace().ToString() + TEXT("/") + Pair.Key.GetKey().ToString();
+		if (!Translation || Translation->SourceStringHash != Pair.Value.SourceStringHash)
+		{
+			AddError(FString::Printf(TEXT("Missing or stale localized UI text for %s"), *Id));
+			continue;
+		}
+		const FString* Source = Pair.Value.LocalizedString.Get();
+		const FString* Localized = Translation->LocalizedString.Get();
+		if (!Source || !Localized || Source->IsEmpty() || Localized->IsEmpty())
+		{
+			AddError(FString::Printf(TEXT("Empty UI text for %s"), *Id));
+			continue;
+		}
+
+		// A valid format pattern can still drop an argument required by the widget.
+		if (Source->Contains(TEXT("{")) || Localized->Contains(TEXT("{")))
+		{
+			TArray<FString> SourceArguments;
+			TArray<FString> LocalizedArguments;
+			FTextFormat::FromString(*Source).GetFormatArgumentNames(SourceArguments);
+			FTextFormat::FromString(*Localized).GetFormatArgumentNames(LocalizedArguments);
+			SourceArguments.Sort();
+			LocalizedArguments.Sort();
+			if (SourceArguments != LocalizedArguments)
+			{
+				AddError(FString::Printf(TEXT("Format arguments differ between languages for %s"), *Id));
+			}
+		}
+	}
+	return !HasAnyErrors();
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaSettingsScreenTest, "Arena.UI.Settings.ScreenAndUndo",
@@ -528,8 +581,14 @@ bool FArenaSettingsDependencyTest::RunTest(const FString& Parameters)
 	const int32 InitialWindow = Window->GetDiscreteOptionIndex();
 	const TArray<FString> Cultures = FTextLocalizationManager::Get().GetLocalizedCultureNames(ELocalizationLoadFlags::Game);
 	TestTrue(TEXT("English and Simplified Chinese are bundled"), Cultures.Contains(TEXT("en")) && Cultures.Contains(TEXT("zh-Hans")));
-	TestTrue(TEXT("System and both bundled options are available"), Language->GetDiscreteOptions().Num() >= 3);
-	const int32 DraftLanguage = InitialLanguage == 1 ? 2 : 1;
+	const TArray<FText> Languages = Language->GetDiscreteOptions();
+	if (!TestEqual(TEXT("Only the two supported languages are offered"), Languages.Num(), 2))
+	{
+		return false;
+	}
+	TestEqual(TEXT("English uses its native name"), Languages[0].ToString(), FString(TEXT("English")));
+	TestEqual(TEXT("Simplified Chinese uses its native name"), Languages[1].ToString(), FString(TEXT("简体中文")));
+	const int32 DraftLanguage = InitialLanguage == 0 ? 1 : 0;
 	Language->SetDiscreteOptionByIndex(DraftLanguage);
 	FInternationalization& Internationalization = FInternationalization::Get();
 	FInternationalization::FCultureStateSnapshot Culture;

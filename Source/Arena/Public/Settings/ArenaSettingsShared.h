@@ -52,6 +52,12 @@ enum class EArenaGamepadSensitivity : uint8
 
 class UArenaLocalPlayer;
 
+struct FArenaGameLanguage
+{
+	FString Culture;
+	FText NativeName;
+};
+
 /**
  * UArenaSettingsShared - The "Shared" settings are stored as part of the USaveGame system, these settings are not machine
  * specific like the local settings, and are safe to store in the cloud - and 'share' them.  Using the save game system
@@ -227,6 +233,12 @@ private:
 	////////////////////////////////////////////////////////
 	// Culture / language
 public:
+	/** Shared by the welcome screen and the gameplay settings selector. */
+	static TConstArrayView<FArenaGameLanguage> GetGameLanguages();
+	static TArray<FText> GetGameLanguageNames();
+	static int32 ResolveGameLanguageIndex(const FString& RequestedCulture);
+	ARENA_API bool ShouldChooseLanguageOnStartup() const;
+
 	/** Gets the pending culture */
 	const FString& GetPendingCulture() const;
 

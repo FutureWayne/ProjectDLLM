@@ -18,7 +18,7 @@ public:
 	UPROPERTY(BlueprintReadWrite, meta = (BindWidget))
 	TObjectPtr<class UTextBlock> DisplayText;
 	
-	void SetDisplayText(const FString& Text);
+	void SetDisplayText(const FText& Text);
 
 	UFUNCTION(BlueprintCallable)
 	void ShowPlayerNetRole(APawn* InPawn);

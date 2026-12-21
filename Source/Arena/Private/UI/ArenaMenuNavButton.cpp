@@ -60,7 +60,7 @@ void UArenaMenuNavButton::NativeOnHovered()
 
 	// In pointer mode, moving focus to the hovered button clears any stale keyboard focus on another button
 	// without locking this button into persistent focus (NativeOnAddedToFocusPath ignores non-navigation focus).
-	if (!IsUsingGamepad() && !HasAnyUserFocus())
+	if (IsFocusable() && !IsUsingGamepad() && !HasAnyUserFocus())
 	{
 		SetFocus();
 	}

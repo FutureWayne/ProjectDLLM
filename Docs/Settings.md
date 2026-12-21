@@ -68,17 +68,46 @@
 
 - 字幕开关控制引擎的定时对白字幕。预览使用示例文本，实际对白需要自带字幕数据。
   选择色盲模式后可调校正强度，0 表示不校正。
-- 设置界面支持系统默认、英文和简体中文。启动阶段使用原生英文，主玩家加载后选择游戏语言。
-  系统默认优先匹配系统语言和已有资源，不匹配时回退到英文。只切换语言，保留当前区域格式。
-  PIE 使用引擎的游戏本地化预览，退出时由编辑器还原。
-- 第 2 版玩家存档用 `PreferredLanguage` 记录选择，空字符串跟随系统。
-  旧存档兼容 `GameUserSettings.ini` 中的 `Internationalization.Culture`。
-  启动时 `-LANGUAGE=` 或 `-CULTURE=` 指定的语言优先于已保存偏好。
-  编辑期间的外部语言或区域格式变化不会清除待应用的语言选择，包括切回系统默认的请求。
-- 本地化目标 `ArenaSettings` 收集设置源码、控件、输入动作、公共操作表和性能读数的文本。
-  运行 `UnrealEditor-Cmd.exe Arena.uproject -run=GatherText -config=Config/Localization/ArenaSettings.ini -unattended`
-  更新清单和翻译档。在 `Content/Localization/ArenaSettings/zh-Hans/ArenaSettings.archive` 中补充译文，
-  再运行同一命令生成运行时资源。新增语言时同时维护提取配置与打包语言清单。
+- 所有玩家先看到 `W_ArenaStartup` 的“按任意键开始”。主玩家首次按键或点击后，登录前弹出语言选择框。
+  默认选中与系统匹配的语言。用方向键或点击左右箭头循环浏览 **English** 和 **简体中文**。
+  选择“继续”或按回车后立即应用语言，同步写入主玩家的 `SharedGameSettings` 存档，然后继续登录，无需再次按键。
+  按 Esc 或点击弹窗外会放弃本次选择并返回欢迎页。已有存档的玩家按任意键后直接登录。
+- 主菜单和暂停菜单均可通过 **设置 → 游戏 → 游戏语言** 修改。切换选项只修改草稿，应用后立即生效，
+  撤销或放弃恢复原选择。恢复默认使用系统语言匹配结果，不支持的语言回退为英语。切换语言保留区域格式。
+- 首次选择通过 `UCommonMessagingSubsystem::ShowConfirmation` 打开 `W_ConfirmationDefault`。
+  `W_ConfirmationDialog` 根据 `UArenaChoiceDialogDescriptor` 在普通消息和 `W_SettingsRotator` 之间切换，
+  每次打开都从本次传入的选项和索引重新初始化。首次选择和设置页共用 `UArenaSettingsShared::GetGameLanguages` 的语言列表与自称。
+  第 2 版存档使用 `PreferredLanguage`，旧的空值跟随系统，
+  更早的存档兼容 `GameUserSettings.ini` 中的 `Internationalization.Culture`。
+  启动参数 `-LANGUAGE=` 或 `-CULTURE=` 跳过首次选择并优先于已有偏好，不改写存档。
+  PIE 使用引擎游戏本地化预览，退出时由编辑器还原。
+
+## UI 文本本地化
+
+项目沿用 `ArenaSettings` 作为全游戏 UI 的本地化目标。英文为源语言，仅生成 `en` 和 `zh-Hans`。
+[采集配置](../Config/Localization/ArenaSettings.ini) 包含 Arena 运行时源码、CommonGame、CommonUser、
+GameSettings、项目 UI 控件与操作表、输入动作、连杀播报和配装资产。新增入口时检查实际所在目录及排除规则，
+特别是按标签加载的提示和引用的物品定义。采集依赖 UE 的 `Engine.manifest`，UMG 默认占位词等引擎文本由引擎提供翻译，
+避免项目资源覆盖同名引擎键。打包语言和运行时资源路径位于 [DefaultGame.ini](../Config/DefaultGame.ini)。
+
+核查实际入口时，`GA_OpenloadoutMenu` 仍然打开 `/Game/UI/FiverrProject/WBP_Loadout`，该目录需继续采集。
+结算通过 `GCNL_MatchDecided` 打开 `/Game/UI/Hud/GamePhase/W_MatchDecided_Message`，同名的旧 HUD 资源不参与采集。
+
+1. 保留文本身份。使用有稳定键的 `FText` 或蓝图中可本地化的 `Text`，在调用链中一直传递文本。
+   配装分类读取 `LoadoutDisplayName`，物品名称通过 `GetItemDisplayText` 读取定义的 `DisplayName`。
+   房间名与玩家名保留原样。房间分类数量用 `Format Text` 的 `{Count}` 参数。
+2. 编译 `ArenaEditor`，从仓库根目录运行下方命令。PowerShell 中将整个 `-config=...` 参数作为一个字符串传递。
+3. 检查 `Content/Localization/ArenaSettings/ArenaSettings.manifest` 中的键、源文和来源路径。
+   在 `en/ArenaSettings.archive` 核对英文，在 `zh-Hans/ArenaSettings.archive` 补齐简中译文。
+   若修订了英文翻译，简中条目的 `Source.Text` 应与生效的英文译文一致。保留 UE 文件编码、占位符和富文本标签。
+4. 再运行同一命令。生成器会校验格式模板和富文本标签，检查日志中的采集冲突和校验警告，
+   并核对两种语言的键集合、占位符、缺失或过期译文。提交发生变化的 `.manifest`、`.archive`、
+   `.locmeta` 和 `.locres`。在编辑器运行 `Arena.UI.Localization.Resources`，检查运行时资源中的键、源文哈希和格式参数。
+   验证已打开的菜单和 HUD 切换后会刷新，并检查中文缺字与长文本裁切。
+
+```powershell
+UnrealEditor-Cmd.exe ./Arena.uproject -run=GatherText '-config=Config/Localization/ArenaSettings.ini' -unattended -NoSteam -NullRHI
+```
 
 ## 输入映射
 
@@ -100,3 +129,6 @@
 - 在默认启动地图用独立游戏运行同名设置测试组。使用 `-game -NoSteam -MuteAudio` 和
   `-ExecCmds="Module Load ArenaEditor,Automation RunTests Arena.UI.Settings;Quit"`，
   保留渲染和音频设备，检查改键与放弃确认弹窗、语言迁移、音频应用和设备切换失败回退。
+  `Arena.UI.Settings.FirstLanguageChoice` 使用独立测试存档，覆盖初次选择、存盘重载、设置草稿和 HUD 实时切换。
+  `Arena.UI.FrontEnd.StartupErrorModalInput` 和 `Arena.UI.FrontEnd.SessionProgress` 使用独立客户端分别运行，
+  验证欢迎页响应、模态输入隔离、首次选语言后继续登录及会话进度。
