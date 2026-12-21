@@ -1001,17 +1001,17 @@ FArenaLobbySnapshot UArenaLobbyWidget::BuildLobbySnapshot() const
 
 	if (Snapshot.UnassignedCount > 0)
 	{
-		TArray<FString> UnassignedNames;
+		TArray<FText> UnassignedNames;
 		UnassignedNames.Reserve(Snapshot.UnassignedSlots.Num());
 		for (const FArenaLobbySlotSnapshot& UnassignedSlot : Snapshot.UnassignedSlots)
 		{
-			UnassignedNames.Add(UnassignedSlot.PlayerName.ToString());
+			UnassignedNames.Add(UnassignedSlot.PlayerName);
 		}
 
 		Snapshot.UnassignedStatusText = FText::Format(
 			LOCTEXT("UnassignedPlayersFormat", "UNASSIGNED ({0}): {1}"),
 			FText::AsNumber(Snapshot.UnassignedCount),
-			FText::FromString(FString::Join(UnassignedNames, TEXT(", "))));
+			FText::Join(LOCTEXT("UnassignedSeparator", ", "), UnassignedNames));
 	}
 
 	if (Snapshot.bIsStartingMatch)

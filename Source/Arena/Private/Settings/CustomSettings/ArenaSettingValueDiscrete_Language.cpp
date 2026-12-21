@@ -3,15 +3,11 @@
 #include "Settings/CustomSettings/ArenaSettingValueDiscrete_Language.h"
 
 #include "Internationalization/Culture.h"
-#include "Internationalization/TextLocalizationManager.h"
+#include "Internationalization/Internationalization.h"
 #include "Player/ArenaLocalPlayer.h"
 #include "Settings/ArenaSettingsShared.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(ArenaSettingValueDiscrete_Language)
-
-#define LOCTEXT_NAMESPACE "Arena"
-
-static const int32 SettingSystemDefaultLanguageIndex = 0;
 
 UArenaSettingValueDiscrete_Language::UArenaSettingValueDiscrete_Language()
 {
@@ -20,33 +16,12 @@ UArenaSettingValueDiscrete_Language::UArenaSettingValueDiscrete_Language()
 void UArenaSettingValueDiscrete_Language::OnInitialized()
 {
 	Super::OnInitialized();
-
-	const TArray<FString> AllCultureNames = FTextLocalizationManager::Get().GetLocalizedCultureNames(ELocalizationLoadFlags::Game);
-	for (const FString& CultureName : AllCultureNames)
-	{
-		if (FInternationalization::Get().IsCultureAllowed(CultureName))
-		{
-			AvailableCultureNames.Add(CultureName);
-		}
-	}
-
-	AvailableCultureNames.Sort();
-	AvailableCultureNames.Insert(TEXT(""), SettingSystemDefaultLanguageIndex);
 	StoreInitial();
-}
-
-void UArenaSettingValueDiscrete_Language::OnGatherEditState(FGameSettingEditableState& InOutEditState) const
-{
-	Super::OnGatherEditState(InOutEditState);
-	if (AvailableCultureNames.Num() <= 1)
-	{
-		InOutEditState.Disable(LOCTEXT("SingleLanguage", "Only the system language is available in this build."));
-	}
 }
 
 int32 UArenaSettingValueDiscrete_Language::GetDiscreteOptionDefaultIndex() const
 {
-	return SettingSystemDefaultLanguageIndex;
+	return UArenaSettingsShared::ResolveGameLanguageIndex(FString());
 }
 
 void UArenaSettingValueDiscrete_Language::StoreInitial()
@@ -61,7 +36,7 @@ bool UArenaSettingValueDiscrete_Language::HasChangedFromInitial() const
 
 void UArenaSettingValueDiscrete_Language::ResetToDefault()
 {
-	SetDiscreteOptionByIndex(SettingSystemDefaultLanguageIndex);
+	SetDiscreteOptionByIndex(GetDiscreteOptionDefaultIndex());
 }
 
 void UArenaSettingValueDiscrete_Language::RestoreToInitial()
@@ -75,85 +50,50 @@ void UArenaSettingValueDiscrete_Language::RestoreToInitial()
 
 void UArenaSettingValueDiscrete_Language::SetDiscreteOptionByIndex(int32 Index)
 {
-	if (UArenaSettingsShared* Settings = CastChecked<UArenaLocalPlayer>(LocalPlayer)->GetSharedSettings())
+	const TConstArrayView<FArenaGameLanguage> Languages = UArenaSettingsShared::GetGameLanguages();
+	if (!Languages.IsValidIndex(Index))
 	{
-		if (Index == InitialIndex)
-		{
-			Settings->ResetCultureToCurrentSettings();
-		}
-		else if (Index == SettingSystemDefaultLanguageIndex)
-		{
-			Settings->ResetToDefaultCulture();
-		}
-		else if (AvailableCultureNames.IsValidIndex(Index))
-		{
-			Settings->SetPendingCulture(AvailableCultureNames[Index]);
-		}
-		
-		NotifySettingChanged(EGameSettingChangeReason::Change);
+		return;
 	}
+
+	UArenaSettingsShared* Settings = CastChecked<UArenaLocalPlayer>(LocalPlayer)->GetSharedSettings();
+	if (Index == InitialIndex)
+	{
+		Settings->ResetCultureToCurrentSettings();
+	}
+	else
+	{
+		Settings->SetPendingCulture(Languages[Index].Culture);
+	}
+
+	NotifySettingChanged(EGameSettingChangeReason::Change);
 }
 
 int32 UArenaSettingValueDiscrete_Language::GetDiscreteOptionIndex() const
 {
-	if (const UArenaSettingsShared* Settings = CastChecked<UArenaLocalPlayer>(LocalPlayer)->GetSharedSettings())
+	const UArenaSettingsShared* Settings = CastChecked<UArenaLocalPlayer>(LocalPlayer)->GetSharedSettings();
+	if (Settings->ShouldResetToDefaultCulture())
 	{
-		if (Settings->ShouldResetToDefaultCulture())
-		{
-			return SettingSystemDefaultLanguageIndex;
-		}
-
-		const FString& PendingCulture = Settings->GetPendingCulture().IsEmpty() ? Settings->GetPreferredLanguage() : Settings->GetPendingCulture();
-		if (PendingCulture.IsEmpty())
-		{
-			return SettingSystemDefaultLanguageIndex;
-		}
-
-		// Try to find an exact match.
-		{
-			const int32 ExactMatchIndex = AvailableCultureNames.IndexOfByKey(PendingCulture);
-			if (ExactMatchIndex != INDEX_NONE)
-			{
-				return ExactMatchIndex;
-			}
-		}
-
-		// Try to find a prioritized match (eg, allowing "en-US" to show as "en" in the UI)
-		const TArray<FString> PrioritizedPendingCultures = FInternationalization::Get().GetPrioritizedCultureNames(PendingCulture);
-		for (int32 i = 0; i < AvailableCultureNames.Num(); ++i)
-		{
-			if (PrioritizedPendingCultures.Contains(AvailableCultureNames[i]))
-			{
-				return i;
-			}
-		}
+		return GetDiscreteOptionDefaultIndex();
 	}
 
-	return 0;
+	const FString& Pending = Settings->GetPendingCulture();
+	if (!Pending.IsEmpty())
+	{
+		return UArenaSettingsShared::ResolveGameLanguageIndex(Pending);
+	}
+
+	// In PIE the editor language is independent of game localization preview.
+#if WITH_EDITOR
+	if (GIsEditor)
+	{
+		return UArenaSettingsShared::ResolveGameLanguageIndex(Settings->GetPreferredLanguage());
+	}
+#endif
+	return UArenaSettingsShared::ResolveGameLanguageIndex(FInternationalization::Get().GetCurrentLanguage()->GetName());
 }
 
 TArray<FText> UArenaSettingValueDiscrete_Language::GetDiscreteOptions() const
 {
-	TArray<FText> Options;
-
-	for (const FString& CultureName : AvailableCultureNames)
-	{
-		if (CultureName.IsEmpty())
-		{
-			Options.Add(LOCTEXT("OnlySystemLanguage", "System Default"));
-		}
-		else
-		{
-			FCulturePtr Culture = FInternationalization::Get().GetCulture(CultureName);
-			if (ensureMsgf(Culture, TEXT("Unable to find Culture '%s'!"), *CultureName))
-			{
-				// Keep each language recognizable even if the player cannot read the current one.
-				Options.Add(FText::FromString(Culture->GetNativeName()));
-			}
-		}
-	}
-
-	return Options;
+	return UArenaSettingsShared::GetGameLanguageNames();
 }
-
-#undef LOCTEXT_NAMESPACE

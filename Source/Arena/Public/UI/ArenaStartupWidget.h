@@ -8,9 +8,11 @@
 #include "ArenaStartupWidget.generated.h"
 
 class IInputProcessor;
+class UArenaChoiceDialogDescriptor;
 class UArenaMenuNavButton;
 class UCommonUserInfo;
 class UWidget;
+enum class ECommonMessagingResult : uint8;
 
 UENUM(BlueprintType)
 enum class EArenaStartupState : uint8
@@ -19,7 +21,8 @@ enum class EArenaStartupState : uint8
 	LoggingIn,
 	OnlineReady,
 	OfflineReady,
-	LoginFailed
+	LoginFailed,
+	ChoosingLanguage
 };
 
 /** Read-only snapshot the welcome screen presents. Contains business state and text only. */
@@ -72,7 +75,7 @@ class ARENA_API UArenaStartupWidget : public UArenaActivatableWidget
 public:
 	UArenaStartupWidget(const FObjectInitializer& ObjectInitializer);
 
-	/** Begins the online login, or enters the main menu directly if the user is already online. Ignored while busy. */
+	/** Opens first-run language selection if needed, then proceeds to sign-in. */
 	UFUNCTION(BlueprintCallable, Category = "Arena|Menu")
 	void RequestStartGame();
 
@@ -120,6 +123,8 @@ private:
 	UFUNCTION()
 	void HandleUserInitializeComplete(const UCommonUserInfo* UserInfo, bool bSuccess, FText Error, ECommonUserPrivilege RequestedPrivilege, ECommonUserOnlineContext OnlineContext);
 
+	void HandleLanguageChoice(ECommonMessagingResult Result, TWeakObjectPtr<UArenaChoiceDialogDescriptor> Dialog);
+	void ContinueToLogin();
 	void BindUserSubsystem();
 	void UnbindUserSubsystem();
 	void RegisterAnyInputProcessor();

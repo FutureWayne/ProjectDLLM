@@ -8,6 +8,7 @@
 #include "Blueprint/WidgetTree.h"
 #include "CommonActionWidget.h"
 #include "CommonButtonBase.h"
+#include "CommonRotator.h"
 #include "CommonSessionSubsystem.h"
 #include "CommonUserSubsystem.h"
 #include "Components/Border.h"
@@ -22,6 +23,7 @@
 #include "Components/RetainerBox.h"
 #include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
+#include "Components/WidgetSwitcher.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/GameViewportClient.h"
@@ -695,10 +697,30 @@ bool FArenaConfirmationDialogLifecycleTest::RunTest(const FString& Parameters)
 		return false;
 	}
 
+	// The same pooled dialog must accept an arbitrary number of options and then return to a normal message.
+	UWidgetSwitcher* Body = Cast<UWidgetSwitcher>(Dialog->GetWidgetFromName(TEXT("DialogContent")));
+	UCommonRotator* Choice = Cast<UCommonRotator>(Dialog->GetWidgetFromName(TEXT("ChoiceRotator")));
+	if (!TestTrue(TEXT("Shared dialog has an option selector"), Body && Choice))
+	{
+		return false;
+	}
+
+	UWidget* Message = Body->GetActiveWidget();
+	UArenaChoiceDialogDescriptor* ChoiceDialog = NewObject<UArenaChoiceDialogDescriptor>();
+	ChoiceDialog->Options = { INVTEXT("A"), INVTEXT("B"), INVTEXT("C") };
+	ChoiceDialog->SelectedIndex = 2;
+	Dialog->SetupDialog(ChoiceDialog, FCommonMessagingResultDelegate());
+	TestTrue(TEXT("The selected value replaces the message"), Body->GetActiveWidget() == Dialog->GetWidgetFromName(TEXT("ChoiceRow")));
+	TestEqual(TEXT("A third option can be preselected"), Choice->GetSelectedText().ToString(), FString(TEXT("C")));
+	Choice->ShiftTextRight();
+	TestEqual(TEXT("Selection wraps to the first option"), Choice->GetSelectedText().ToString(), FString(TEXT("A")));
+	TestEqual(TEXT("A draft does not mutate the confirmed index"), ChoiceDialog->SelectedIndex, 2);
+
 	UCommonGameDialogDescriptor* Descriptor = UCommonGameDialogDescriptor::CreateConfirmationYesNo(
 		FText::FromString(TEXT("QUIT GAME")),
 		FText::FromString(TEXT("Disconnect from the terminal and exit to desktop?")));
 	Dialog->SetupDialog(Descriptor, FCommonMessagingResultDelegate());
+	TestTrue(TEXT("A normal confirmation restores the original message"), Message && Body->GetActiveWidget() == Message);
 	Dialog->ActivateWidget();
 
 	const FArenaSharedPalette SharedPalette = UArenaUIColorLibrary::GetSharedPalette();

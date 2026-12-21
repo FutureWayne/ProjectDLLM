@@ -6,68 +6,58 @@
 #include "Components/TextBlock.h"
 #include "GameFramework/PlayerState.h"
 
-void UOverheadWidget::SetDisplayText(const FString& Text)
+#define LOCTEXT_NAMESPACE "ArenaOverhead"
+
+namespace ArenaOverhead
+{
+	FText GetRoleText(ENetRole Role)
+	{
+		switch (Role)
+		{
+			case ROLE_Authority:
+				return LOCTEXT("Authority", "Authority");
+			case ROLE_AutonomousProxy:
+				return LOCTEXT("Autonomous", "Autonomous Proxy");
+			case ROLE_SimulatedProxy:
+				return LOCTEXT("Simulated", "Simulated Proxy");
+			default:
+				return LOCTEXT("NoRole", "None");
+		}
+	}
+}
+
+void UOverheadWidget::SetDisplayText(const FText& Text)
 {
 	if (DisplayText)
 	{
-		DisplayText->SetText(FText::FromString(Text));
+		DisplayText->SetText(Text);
 	}
 }
 
 void UOverheadWidget::ShowPlayerNetRole(APawn* InPawn)
 {
-	const ENetRole RemoteRole = InPawn->GetRemoteRole();
-	FString Role;
-	switch (RemoteRole)
+	if (InPawn)
 	{
-	case ROLE_Authority:
-		Role = FString("Authority");
-		break;
-	case ROLE_AutonomousProxy:
-		Role = FString("AutonomousProxy");
-		break;
-	case ROLE_SimulatedProxy:
-		Role = FString("SimulatedProxy");
-		break;
-	default:
-		Role = FString("None");
-		break;
+		SetDisplayText(FText::FormatNamed(LOCTEXT("RemoteRole", "Remote Role: {Role}"),
+			TEXT("Role"), ArenaOverhead::GetRoleText(InPawn->GetRemoteRole())));
 	}
-
-	const FString RemoteRoleString = FString::Printf(TEXT("Remote Role: %s"), *Role);
-	SetDisplayText(RemoteRoleString);
 }
 
 void UOverheadWidget::ShowPlayerLocalRole(APawn* InPawn)
 {
-	const ENetRole LocalRole = InPawn->GetLocalRole();
-	FString Role;
-	switch (LocalRole)
+	if (InPawn)
 	{
-	case ROLE_Authority:
-		Role = FString("Authority");
-		break;
-	case ROLE_AutonomousProxy:
-		Role = FString("AutonomousProxy");
-		break;
-	case ROLE_SimulatedProxy:
-		Role = FString("SimulatedProxy");
-		break;
-	default:
-		Role = FString("None");
-		break;
+		SetDisplayText(FText::FormatNamed(LOCTEXT("LocalRole", "Local Role: {Role}"),
+			TEXT("Role"), ArenaOverhead::GetRoleText(InPawn->GetLocalRole())));
 	}
-
-	const FString LocalRoleString = FString::Printf(TEXT("Local Role: %s"), *Role);
-	SetDisplayText(LocalRoleString);
 }
 
 void UOverheadWidget::ShowPlayerName(APawn* InPawn)
 {
-	if (APlayerState* PlayerState = InPawn->GetPlayerState())
+	if (const APlayerState* PlayerState = InPawn ? InPawn->GetPlayerState() : nullptr)
 	{
-		const FString PlayerName = FString::Printf(TEXT("Name: %s"), *PlayerState->GetPlayerName());
-		SetDisplayText(PlayerName);
+		SetDisplayText(FText::FormatNamed(LOCTEXT("PlayerName", "Name: {Name}"),
+			TEXT("Name"), FText::FromString(PlayerState->GetPlayerName())));
 	}
 }
 
@@ -76,3 +66,5 @@ void UOverheadWidget::NativeDestruct()
 	RemoveFromParent();
 	Super::NativeDestruct();
 }
+
+#undef LOCTEXT_NAMESPACE

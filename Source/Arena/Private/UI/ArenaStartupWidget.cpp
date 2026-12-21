@@ -14,9 +14,13 @@
 #include "Input/CommonUIActionRouterBase.h"
 #include "Input/Events.h"
 #include "InputCoreTypes.h"
+#include "Messaging/CommonMessagingSubsystem.h"
 #include "Misc/App.h"
 #include "NativeGameplayTags.h"
+#include "Player/ArenaLocalPlayer.h"
 #include "PrimaryGameLayout.h"
+#include "Settings/ArenaSettingsShared.h"
+#include "UI/ArenaConfirmationScreen.h"
 #include "UI/ArenaMenuNavButton.h"
 #include "Widgets/CommonActivatableWidgetContainer.h"
 #include "Widgets/SWindow.h"
@@ -174,7 +178,7 @@ FReply UArenaStartupWidget::NativeOnKeyDown(const FGeometry& InGeometry, const F
 		return Super::NativeOnKeyDown(InGeometry, InKeyEvent);
 	}
 
-	if (InKeyEvent.GetKey().IsModifierKey())
+	if (InKeyEvent.IsRepeat() || InKeyEvent.GetKey().IsModifierKey())
 	{
 		return FReply::Unhandled();
 	}
@@ -196,11 +200,72 @@ FReply UArenaStartupWidget::NativeOnMouseButtonDown(const FGeometry& InGeometry,
 
 void UArenaStartupWidget::RequestStartGame()
 {
-	if (bPendingLoginRequest || bHasTransitionedToMainMenu || CurrentSnapshot.State == EArenaStartupState::LoggingIn)
+	if (!IsActivated() || bPendingLoginRequest || bHasTransitionedToMainMenu || CurrentSnapshot.State != EArenaStartupState::WaitingForInput)
 	{
 		return;
 	}
 
+	UArenaLocalPlayer* Player = Cast<UArenaLocalPlayer>(GetOwningLocalPlayer());
+	if (Player && Player->GetSharedSettings()->ShouldChooseLanguageOnStartup())
+	{
+		if (UCommonMessagingSubsystem* Messaging = Player->GetSubsystem<UCommonMessagingSubsystem>())
+		{
+			UArenaChoiceDialogDescriptor* Dialog = NewObject<UArenaChoiceDialogDescriptor>();
+			Dialog->Header = LOCTEXT("ChooseLanguage", "SELECT LANGUAGE");
+			Dialog->Options = UArenaSettingsShared::GetGameLanguageNames();
+			Dialog->SelectedIndex = UArenaSettingsShared::ResolveGameLanguageIndex(FString());
+			FConfirmationDialogAction& ContinueAction = Dialog->ButtonActions.AddDefaulted_GetRef();
+			ContinueAction.Result = ECommonMessagingResult::Confirmed;
+			ContinueAction.OptionalDisplayText = LOCTEXT("ConfirmLanguage", "Continue");
+
+			SetState(EArenaStartupState::ChoosingLanguage, false);
+			Messaging->ShowConfirmation(Dialog, FCommonMessagingResultDelegate::CreateUObject(
+				this, &ThisClass::HandleLanguageChoice, TWeakObjectPtr<UArenaChoiceDialogDescriptor>(Dialog)));
+			return;
+		}
+	}
+
+	ContinueToLogin();
+}
+
+void UArenaStartupWidget::HandleLanguageChoice(ECommonMessagingResult Result, TWeakObjectPtr<UArenaChoiceDialogDescriptor> Dialog)
+{
+	if (!IsActivated() || CurrentSnapshot.State != EArenaStartupState::ChoosingLanguage)
+	{
+		return;
+	}
+
+	if (Result == ECommonMessagingResult::Unknown)
+	{
+		// A missing modal layer must not lock the player out of the main menu.
+		UE_LOG(LogArena, Warning, TEXT("Could not open the language dialog. Continuing with the current language."));
+		ContinueToLogin();
+		return;
+	}
+
+	const TConstArrayView<FArenaGameLanguage> Languages = UArenaSettingsShared::GetGameLanguages();
+	const UArenaLocalPlayer* Player = Cast<UArenaLocalPlayer>(GetOwningLocalPlayer());
+	if (Result != ECommonMessagingResult::Confirmed || !Player || !Dialog.IsValid() || !Languages.IsValidIndex(Dialog->SelectedIndex))
+	{
+		SetState(EArenaStartupState::WaitingForInput, false);
+		SetFocus();
+		return;
+	}
+
+	UArenaSettingsShared* Settings = Player->GetSharedSettings();
+	Settings->SetPendingCulture(Languages[Dialog->SelectedIndex].Culture);
+	Settings->ApplyCultureSettings();
+	// Finish the first save before login can reload the player's profile.
+	if (!Settings->SaveGameToSlotForLocalPlayer() || !Settings->WasLastSaveSuccessful())
+	{
+		UE_LOG(LogArena, Warning, TEXT("Could not save the initial game language. It will remain active for this session."));
+	}
+
+	ContinueToLogin();
+}
+
+void UArenaStartupWidget::ContinueToLogin()
+{
 	const UGameInstance* GameInstance = GetGameInstance();
 	UCommonUserSubsystem* UserSubsystem = GameInstance ? GameInstance->GetSubsystem<UCommonUserSubsystem>() : nullptr;
 	if (UserSubsystem && UserSubsystem->GetLocalPlayerInitializationState(0) == ECommonUserInitializationState::LoggedInOnline)

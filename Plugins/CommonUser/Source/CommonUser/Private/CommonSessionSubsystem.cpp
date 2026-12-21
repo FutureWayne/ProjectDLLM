@@ -1559,7 +1559,9 @@ void UCommonSessionSubsystem::HandleSessionUserInviteAccepted(const bool bWasSuc
 void UCommonSessionSubsystem::TravelLocalSessionFailure(UWorld* World, ETravelFailure::Type FailureType, const FString& ReasonString)
 {
 	if (World != GetWorld() || (World && World == VoluntarilyLeavingWorld.Get())) { return; }
-	RecoverConnection(TEXT("TravelFailure"), FText::FromString(ReasonString), false, World, World ? World->GetNetDriver() : nullptr);
+	UE_LOG(LogCommonSession, Warning, TEXT("Session travel failed: %s"), *ReasonString);
+	RecoverConnection(TEXT("TravelFailure"), LOCTEXT("TravelFailed", "Could not load the requested map. Please try again."),
+		false, World, World ? World->GetNetDriver() : nullptr);
 }
 
 void UCommonSessionSubsystem::HandlePostLoadMap(UWorld* World)
@@ -1903,7 +1905,24 @@ void UCommonSessionSubsystem::NetworkSessionFailure(UWorld* World, UNetDriver* N
 	FOnlineResultInformation Translated;
 	Translated.bWasSuccessful = false;
 	Translated.ErrorId = TEXT("NetworkFailure");
-	Translated.ErrorText = FText::FromString(Reason);
+	// Preserve the backend reason for diagnostics and game-specific classification only.
+	UE_LOG(LogCommonSession, Log, TEXT("Network failure (%d): %s"), static_cast<int32>(FailureType), *Reason);
+	switch (FailureType)
+	{
+		case ENetworkFailure::ConnectionTimeout:
+			Translated.ErrorText = LOCTEXT("NetworkTimeout", "The connection timed out. Please try again.");
+			break;
+		case ENetworkFailure::ConnectionLost:
+			Translated.ErrorText = LOCTEXT("NetworkLost", "The connection to the host was lost. Please reconnect.");
+			break;
+		case ENetworkFailure::OutdatedClient:
+		case ENetworkFailure::OutdatedServer:
+			Translated.ErrorText = LOCTEXT("NetworkVersionMismatch", "The server and client are running different versions of the game.");
+			break;
+		default:
+			Translated.ErrorText = LOCTEXT("NetworkConnectFailed", "Could not connect to the server. Please try again.");
+			break;
+	}
 	OnTranslateNetworkFailure.ExecuteIfBound(EffectiveWorld, NetDriver, FailureType, Reason, Translated);
 	RecoverConnection(Translated.ErrorId, Translated.ErrorText, bIsClientFailure, EffectiveWorld, NetDriver);
 }
@@ -2011,7 +2030,12 @@ bool FCommonSessionRequestLifecycleTest::RunTest(const FString& Parameters)
 	Session->BeginOperation(UCommonSessionSubsystem::EOperation::Joining);
 	Session->bAwaitingTravel = true;
 	int32 ConnectionFailures = 0;
-	Session->OnSessionConnectionFailureEvent.AddLambda([&](const FOnlineResultInformation&) { ++ConnectionFailures; });
+	Session->OnSessionConnectionFailureEvent.AddLambda([&](const FOnlineResultInformation& Failure)
+	{
+		++ConnectionFailures;
+		TestEqual(TEXT("Connection failure uses a localizable message instead of the backend reason"),
+			Failure.ErrorText.BuildSourceString(), FString(TEXT("Could not connect to the server. Please try again.")));
+	});
 	Session->NetworkSessionFailure(nullptr, Context.PendingNetGame->NetDriver, ENetworkFailure::PendingConnectionFailure, TEXT("Test connection refused"));
 	TestEqual(TEXT("Null-world pending connection failure completes request"), JoinCompletions, 5);
 	TestEqual(TEXT("Pending failure requests frontend recovery"), ConnectionFailures, 1);
