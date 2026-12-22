@@ -208,3 +208,4 @@ __pycache__/
 /Source/ArenaEditor/**/*VFXEditorLibrary.cpp
 /Source/ArenaEditor/**/*MaterialEditorLibrary.h
 /Source/ArenaEditor/**/*MaterialEditorLibrary.cpp
+/Source/ArenaEditor/**/*MaterialEditorLibrary.inl
