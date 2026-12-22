@@ -128,6 +128,18 @@ void UArenaMainMenuWidget::NativeOnInitialized()
 		});
 	}
 
+	if (CreditsButton)
+	{
+		CreditsButton->OnClicked().AddWeakLambda(this, [this]()
+		{
+			if (IsActivated() && BusyAction == EArenaMenuBusyAction::None)
+			{
+				SetLastFocusedNavWidget(CreditsButton);
+				PushScreen(CreditsScreenClass);
+			}
+		});
+	}
+
 	if (QuitGameButton)
 	{
 		QuitGameButton->OnClicked().AddWeakLambda(this, [this]()

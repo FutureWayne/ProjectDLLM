@@ -229,6 +229,9 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category = "Arena|Menu")
 	TSoftClassPtr<UCommonActivatableWidget> SettingsScreenClass;
 
+	UPROPERTY(EditDefaultsOnly, Category = "Arena|Menu")
+	TSoftClassPtr<UCommonActivatableWidget> CreditsScreenClass;
+
 	UPROPERTY(EditDefaultsOnly, Category = "Arena|Menu", meta = (Categories = "UI.Layer"))
 	FGameplayTag MenuLayerTag;
 
@@ -247,6 +250,9 @@ private:
 
 	UPROPERTY(BlueprintReadOnly, Category = "Arena|Menu", meta = (BindWidgetOptional, AllowPrivateAccess = "true"))
 	TObjectPtr<UArenaMenuNavButton> SettingsButton;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Arena|Menu", meta = (BindWidgetOptional, AllowPrivateAccess = "true"))
+	TObjectPtr<UArenaMenuNavButton> CreditsButton;
 
 	UPROPERTY(BlueprintReadOnly, Category = "Arena|Menu", meta = (BindWidgetOptional, AllowPrivateAccess = "true"))
 	TObjectPtr<UArenaMenuNavButton> QuitGameButton;
