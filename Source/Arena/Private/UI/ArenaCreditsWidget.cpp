@@ -22,7 +22,7 @@ void FArenaCreditsPlayback::Browse(float Delta, float EndPosition)
 	StartRemaining = 0.0f;
 	const float CurrentPosition = FMath::Clamp(Position, 0.0f, EndPosition);
 	Position = FMath::Clamp(CurrentPosition + Delta, 0.0f, EndPosition);
-	if (Position < EndPosition)
+	if (CurrentPosition < EndPosition || Position < EndPosition)
 	{
 		TimeAtEnd = 0.0f;
 	}

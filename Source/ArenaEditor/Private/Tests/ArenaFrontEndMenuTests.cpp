@@ -393,6 +393,18 @@ bool FArenaCreditsPlaybackTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("First reverse step uses the new end after a paused resize"), Playback.Position, 728.0f);
 	TestTrue(TEXT("Browsing the resized list stays paused"), Playback.bPaused);
 
+	Playback.Start(0.0f);
+	TestFalse(TEXT("Old end has half a second left"), Playback.Advance(4.5f, 100.0f, 50.0f, 3.0f));
+	Playback.bPaused = true;
+	Playback.Browse(72.0f, 150.0f);
+	TestEqual(TEXT("One step reaches the expanded end"), Playback.Position, 150.0f);
+	TestTrue(TEXT("Reaching the expanded end stays paused"), Playback.bPaused);
+	Playback.bPaused = false;
+	TestFalse(TEXT("The expanded end restarts the hold"), Playback.Advance(2.5f, 150.0f, 50.0f, 3.0f));
+	Playback.Browse(72.0f, 150.0f);
+	Playback.bPaused = false;
+	TestTrue(TEXT("Browsing at the unchanged end preserves the remaining hold"), Playback.Advance(0.5f, 150.0f, 50.0f, 3.0f));
+
 	Playback.Start(1.0f);
 	TestFalse(TEXT("A short list observes both holds"), Playback.Advance(2.0f, 0.0f, 50.0f, 2.0f));
 	TestTrue(TEXT("A short list returns"), Playback.Advance(1.0f, 0.0f, 50.0f, 2.0f));
