@@ -142,7 +142,19 @@ void UArenaPauseMenuWidget::RequestOpenSettings()
 		return;
 	}
 
-	UCommonUIExtensions::PushStreamedContentToLayer_ForPlayer(GetOwningLocalPlayer(), ArenaPauseMenuWidget::TAG_UI_LAYER_MENU, SettingsScreenClass);
+	ULocalPlayer* LocalPlayer = GetOwningLocalPlayer();
+	if (!LocalPlayer)
+	{
+		return;
+	}
+
+	if (UClass* LoadedSettingsClass = SettingsScreenClass.Get())
+	{
+		UCommonUIExtensions::PushContentToLayer_ForPlayer(LocalPlayer, ArenaPauseMenuWidget::TAG_UI_LAYER_MENU, LoadedSettingsClass);
+		return;
+	}
+
+	UCommonUIExtensions::PushStreamedContentToLayer_ForPlayer(LocalPlayer, ArenaPauseMenuWidget::TAG_UI_LAYER_MENU, SettingsScreenClass);
 }
 
 void UArenaPauseMenuWidget::RequestLeaveMatch()

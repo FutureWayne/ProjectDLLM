@@ -3,10 +3,14 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "Audio/ArenaAudioSettings.h"
+#include "Components/ListView.h"
 #include "Components/TextBlock.h"
+#include "Containers/Ticker.h"
+#include "Engine/AssetManager.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/GameViewportClient.h"
+#include "Engine/StreamableManager.h"
 #include "Engine/World.h"
 #include "EnhancedInputSubsystems.h"
 #include "EnhancedPlayerInput.h"
@@ -43,8 +47,10 @@
 #include "Sound/SoundSubmix.h"
 #include "SoundControlBus.h"
 #include "SoundControlBusMix.h"
+#include "UI/ArenaHUDLayout.h"
 #include "UI/ArenaSettingScreen.h"
 #include "UI/Widget/ArenaPerformanceReadout.h"
+#include "Widgets/GameSettingListEntry.h"
 #include "Widgets/GameSettingPanel.h"
 
 namespace ArenaSettingsTests
@@ -152,6 +158,62 @@ namespace ArenaSettingsTests
 			}
 		}
 	};
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaSettingsMatchPreloadTest, "Arena.UI.Settings.MatchPreload",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FArenaSettingsMatchPreloadTest::RunTest(const FString& Parameters)
+{
+	using namespace ArenaSettingsTests;
+	const TSharedRef<FSettingsContext> Context = MakeShared<FSettingsContext>();
+	if (!TestTrue(TEXT("Local player initialized"), Context->Initialize()))
+	{
+		Context->Shutdown();
+		return false;
+	}
+
+	UClass* HUDClass = LoadClass<UArenaHUDLayout>(nullptr, TEXT("/Game/UI/Hud/WBP_CharacterOverlay.WBP_CharacterOverlay_C"));
+	UArenaHUDLayout* HUD = HUDClass ? CreateWidget<UArenaHUDLayout>(Context->Controller, HUDClass) : nullptr;
+	if (!TestNotNull(TEXT("Production match HUD created"), HUD))
+	{
+		Context->Shutdown();
+		return false;
+	}
+
+	const FSoftObjectPath SettingsPath(TEXT("/Game/UI/Settings/W_ArenaSettingScreen.W_ArenaSettingScreen_C"));
+	TArray<TSharedRef<FStreamableHandle>> ExistingHandles;
+	UAssetManager::GetStreamableManager().GetActiveHandles(SettingsPath, ExistingHandles);
+	TSharedPtr<SWidget> SlateHUD = HUD->TakeWidget();
+
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(
+		[this, Context, SettingsPath, ExistingHandles = MoveTemp(ExistingHandles), SlateHUD = MoveTemp(SlateHUD),
+			Deadline = FPlatformTime::Seconds() + 15.0]() mutable
+		{
+			TArray<TSharedRef<FStreamableHandle>> Handles;
+			UAssetManager::GetStreamableManager().GetActiveHandles(SettingsPath, Handles);
+			const TSharedRef<FStreamableHandle>* Preload = Handles.FindByPredicate([&ExistingHandles](const TSharedRef<FStreamableHandle>& Handle)
+			{
+				return !ExistingHandles.Contains(Handle) && Handle->HasLoadCompleted();
+			});
+			if (!Preload && FPlatformTime::Seconds() < Deadline)
+			{
+				return false;
+			}
+
+			const UClass* SettingsClass = Preload ? Cast<UClass>((*Preload)->GetLoadedAsset()) : nullptr;
+			TestTrue(TEXT("Match HUD preloads the settings class without opening either menu"),
+				SettingsClass && SettingsClass->IsChildOf(UArenaSettingScreen::StaticClass()));
+
+			SlateHUD.Reset();
+			if (Preload)
+			{
+				TestFalse(TEXT("Destroying the HUD releases its settings preload"), (*Preload)->IsActive());
+			}
+			Context->Shutdown();
+			return true;
+		}));
+	return true;
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaUILocalizationResourcesTest, "Arena.UI.Localization.Resources",
@@ -289,6 +351,68 @@ bool FArenaSettingsScreenTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Undo restores the mouse sensitivity"), Sensitivity->GetValue(), InitialSensitivity);
 	TestEqual(TEXT("Undo restores the controller inversion"), Invert->GetDiscreteOptionIndex(), InitialInversion);
 	TestEqual(TEXT("Undo restores the statistics mode"), FrameTime->GetDiscreteOptionIndex(), InitialMetric);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaSettingsListRowGenerationTest, "Arena.UI.Settings.ListRowGeneration",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FArenaSettingsListRowGenerationTest::RunTest(const FString& Parameters)
+{
+	using namespace ArenaSettingsTests;
+	FSettingsContext Context;
+	ON_SCOPE_EXIT
+	{
+		Context.Shutdown();
+	};
+	if (!TestTrue(TEXT("Settings screen activates"), Context.Initialize() && Context.OpenSettings()))
+	{
+		return false;
+	}
+
+	UGameSettingPanel* Panel = Cast<UGameSettingPanel>(Context.Screen->GetWidgetFromName(TEXT("Settings_Panel")));
+	UListView* List = Panel ? Cast<UListView>(Panel->GetWidgetFromName(TEXT("ListView_Settings"))) : nullptr;
+	UGameSetting* WindowMode = Context.Find<UGameSetting>(TEXT("WindowMode"));
+	UGameSetting* Resolution = Context.Find<UGameSetting>(TEXT("Resolution"));
+	if (!TestTrue(TEXT("Production list and both display settings exist"), List && WindowMode && Resolution))
+	{
+		return false;
+	}
+
+	FGameSettingFilterState Filter;
+	Filter.AddSettingToRootList(WindowMode);
+	Filter.AddSettingToRootList(Resolution);
+	Panel->SetFilterState(Filter);
+	const TSharedRef<SWidget> SlateList = List->TakeWidget();
+	FTSTicker::GetCoreTicker().Tick(0.016f);
+	List->CancelScrollIntoView();
+
+	const auto TickList = [&SlateList](double Height)
+	{
+		SlateList->SlatePrepass();
+		SlateList->Tick(FGeometry::MakeRoot(FVector2D(900.0, Height), FSlateLayoutTransform()), FPlatformTime::Seconds(), 0.016f);
+	};
+	TickList(1.0);
+	if (!TestNotNull(TEXT("The first row is generated"), List->GetEntryWidgetFromItem(WindowMode))
+		|| !TestNull(TEXT("The second row is not yet generated"), List->GetEntryWidgetFromItem(Resolution)))
+	{
+		return false;
+	}
+
+	List->SetSelectedItem(Resolution);
+	if (!TestFalse(TEXT("No item refresh is pending before resizing"), List->IsRefreshPending()))
+	{
+		return false;
+	}
+
+	TickList(600.0);
+	const UGameSettingListEntrySetting_Discrete* Row = List->GetEntryWidgetFromItem<UGameSettingListEntrySetting_Discrete>(Resolution);
+	if (!TestNotNull(TEXT("Resizing generates the preselected discrete row"), Row))
+	{
+		return false;
+	}
+
+	TestTrue(TEXT("The new row represents the selected setting"), Row->IsListItemSelected());
 	return true;
 }
 

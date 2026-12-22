@@ -8,9 +8,16 @@
 
 class STableViewBase;
 
+class UGameSetting;
 class UGameSettingCollection;
 class ULocalPlayer;
 class UGameSettingVisualData;
+
+enum class EGameSettingEntrySound : uint8
+{
+	Hovered,
+	Clicked
+};
 
 /**
  * List of game settings.  Every entry widget needs to extend from GameSettingListEntryBase.
@@ -24,6 +31,7 @@ public:
 	UGameSettingListView(const FObjectInitializer& ObjectInitializer);
 
 	void AddNameOverride(const FName& DevName, const FText& OverrideName);
+	void PlayEntrySound(UGameSetting* Setting, EGameSettingEntrySound Sound, int32 UserIndex = 0);
 
 #if WITH_EDITOR
 	virtual void ValidateCompiledDefaults(IWidgetCompilerLog& InCompileLog) const override;
@@ -32,6 +40,7 @@ public:
 protected:
 	virtual UUserWidget& OnGenerateEntryWidgetInternal(UObject* Item, TSubclassOf<UUserWidget> DesiredEntryClass, const TSharedRef<STableViewBase>& OwnerTable) override;
 	virtual bool OnIsSelectableOrNavigableInternal(UObject* SelectedItem) override;
+	virtual void OnItemClickedInternal(UObject* Item) override;
 
 protected:
 	UPROPERTY(EditAnywhere)

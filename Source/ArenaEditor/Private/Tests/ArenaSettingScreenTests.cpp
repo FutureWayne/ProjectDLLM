@@ -178,12 +178,12 @@ bool FArenaSettingScreenLifecycleTest::RunTest(const FString& Parameters)
 	VerifyGroup(PanelTree, TEXT("DetailsGroup"), { TEXT("RuleSize"), TEXT("InfoSize") }, UHorizontalBox::StaticClass());
 	VerifyGroup(PanelTree, TEXT("InfoSize"), { TEXT("InfoScroll") });
 	VerifyGroup(PanelTree, TEXT("InfoScroll"), { TEXT("Details_Settings") });
-	URetainerBox* ListRetainer = Cast<URetainerBox>(PanelTree->FindWidget(TEXT("ListRetainerBox")));
-	if (TestNotNull(TEXT("Settings list has a retainer for the focus outline"), ListRetainer))
+	const URetainerBox* ListRetainer = Cast<URetainerBox>(PanelTree->FindWidget(TEXT("ListRetainerBox")));
+	if (TestNotNull(TEXT("The settings list wrapper exists"), ListRetainer))
 	{
-		UWidget* SettingsList = PanelTree->FindWidget(TEXT("ListView_Settings"));
-		TestTrue(TEXT("The settings list and focus outline render inside the retainer"), SettingsList && SettingsList->IsChildOf(ListRetainer));
-		TestTrue(TEXT("The retainer composites the list and refreshes on invalidation"), ListRetainer->IsRetainRendering() && ListRetainer->IsRenderOnInvalidation());
+		const UWidget* SettingsList = PanelTree->FindWidget(TEXT("ListView_Settings"));
+		TestTrue(TEXT("The settings list is the content of the wrapper"), SettingsList && ListRetainer->GetContent() == SettingsList);
+		TestFalse(TEXT("The list draws live slider and toggle materials without an offscreen cache"), ListRetainer->IsRetainRendering());
 	}
 
 	VerifyGroup(ScreenTree, TEXT("Stack"), { TEXT("HeaderGroup"), TEXT("Settings_Panel"), TEXT("FooterGroup") }, UVerticalBox::StaticClass());
