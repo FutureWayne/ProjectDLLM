@@ -28,6 +28,7 @@
 #include "UI/ArenaMainMenuWidget.h"
 #include "UI/ArenaMenuNavButton.h"
 #include "UI/ArenaStartupWidget.h"
+#include "UObject/UnrealType.h"
 #include "Widgets/CommonActivatableWidgetContainer.h"
 #include "Widgets/SVirtualWindow.h"
 
@@ -97,7 +98,17 @@ namespace ArenaCreditsClientTests
 				}
 				InitialDepth = Stack->GetNumWidgets();
 				Input->SetCurrentInputType(Visit == 1 ? ECommonInputType::Gamepad : ECommonInputType::MouseAndKeyboard);
-				Button->ProcessEvent(Button->FindFunctionChecked(TEXT("HandleButtonClicked")), nullptr);
+				if (Visit == 2)
+				{
+					if (!Click(Button, TEXT("Credits entry")))
+					{
+						return Finish();
+					}
+				}
+				else
+				{
+					Button->ProcessEvent(Button->FindFunctionChecked(TEXT("HandleButtonClicked")), nullptr);
+				}
 				++Step;
 				return false;
 			}
@@ -122,6 +133,37 @@ namespace ArenaCreditsClientTests
 			{
 				return false;
 			}
+			auto ReadSetting = [this, Page](const TCHAR* Name)
+			{
+				const FFloatProperty* Setting = FindFProperty<FFloatProperty>(Page->GetClass(), Name);
+				return Test->TestNotNull(Name, Setting) ? Setting->GetPropertyValue_InContainer(Page) : 0.0f;
+			};
+			const float StartHold = FMath::Max(0.0f, ReadSetting(TEXT("StartHoldSeconds")));
+			if (Step == 3)
+			{
+				// CommonUI rebuilds the action bar on the next ticker after the label changes.
+				const bool bChinese = FInternationalization::Get().GetCurrentLanguage()->GetTwoLetterISOLanguageName() == TEXT("zh");
+				UUserWidget* Resume = FindAction(Actions, bChinese ? TEXT("继续") : TEXT("RESUME"));
+				if (!Resume)
+				{
+					return false;
+				}
+				if (!Click(Resume, TEXT("Resume")))
+				{
+					return Finish();
+				}
+				Slate->Tick(Geometry, FApp::GetCurrentTime(), StartHold + 0.1f);
+				Test->TestTrue(TEXT("Mouse resumes playback"), Page->IsActivated() && Scroll->GetScrollOffset() > 0.0f);
+				if (!Click(FindAction(Actions, bChinese ? TEXT("返回") : TEXT("Back")), TEXT("Back")))
+				{
+					return Finish();
+				}
+				Test->TestFalse(TEXT("Mouse back dismisses Credits immediately"), Page->IsActivated());
+				++Visit;
+				Step = 1;
+				return false;
+			}
+
 			Test->TestTrue(TEXT("Slate schedules native playback ticks"), Slate->GetCanTick());
 			CheckLayout(Page, Scroll, Geometry, Bar, MousePath);
 			Test->TestTrue(TEXT("Slate focus enters Credits"), Page->HasAnyUserFocus() || Page->HasFocusedDescendants());
@@ -129,15 +171,30 @@ namespace ArenaCreditsClientTests
 			Test->TestEqual(TEXT("One Credits page on stack"), Stack->GetNumWidgets(), InitialDepth + 1);
 			Test->TestEqual(TEXT("Each visit starts at zero"), Scroll->GetScrollOffset(), 0.0f);
 			Test->TestTrue(TEXT("Roster can scroll"), Scroll->GetScrollOffsetOfEnd() > 0.0f);
-			UUserWidget* Pause = nullptr;
-			UUserWidget* Back = nullptr;
-			CheckPrompts(Page, Actions, Pause, Back);
+			UUserWidget* Pause = CheckPrompts(Page, Actions);
+			if (Visit == 2)
+			{
+				if (!Click(Pause, TEXT("Pause")))
+				{
+					return Finish();
+				}
+				Slate->Tick(Geometry, FApp::GetCurrentTime(), StartHold + 0.1f);
+				Test->TestEqual(TEXT("Mouse pauses playback"), Scroll->GetScrollOffset(), 0.0f);
+				++Step;
+				return false;
+			}
 			if (Visit == 3)
 			{
+				const float Duration = StartHold
+					+ Scroll->GetScrollOffsetOfEnd() / FMath::Max(1.0f, ReadSetting(TEXT("ScrollSpeed")))
+					+ FMath::Max(0.0f, ReadSetting(TEXT("EndHoldSeconds")));
+				const float Timeout = Duration + FMath::Max(15.0f, Duration * 0.25f);
+				Deadline = FPlatformTime::Seconds() + Timeout;
+				Test->AddInfo(FString::Printf(TEXT("Credits range %.1f, playback %.2f s, timeout %.2f s"),
+					Scroll->GetScrollOffsetOfEnd(), Duration, Timeout));
 				if (!FApp::CanEverRender())
 				{
-					// Exercise the whole roll even when the editable roster grows.
-					const float DeltaSeconds = FMath::Max(0.1f, Scroll->GetScrollOffsetOfEnd() / 1000.0f);
+					const float DeltaSeconds = FMath::Max(0.1f, Duration / 1000.0f);
 					for (int32 Frame = 0; Page->IsActivated() && Frame < 1200; ++Frame)
 					{
 						Slate->Tick(Geometry, FApp::GetCurrentTime(), DeltaSeconds);
@@ -147,7 +204,7 @@ namespace ArenaCreditsClientTests
 			}
 			else
 			{
-				CheckControls(Router, Scroll, Slate, Geometry, MousePath, Pause, Back);
+				CheckControls(Router, Scroll, Slate, Geometry, MousePath, StartHold);
 			}
 			++Visit;
 			Step = 1;
@@ -155,6 +212,37 @@ namespace ArenaCreditsClientTests
 		}
 
 	private:
+		bool Click(UUserWidget* Button, const TCHAR* Label) const
+		{
+			if (!Test->TestNotNull(Label, Button))
+			{
+				return false;
+			}
+
+			FSlateApplication& App = FSlateApplication::Get();
+			const int32 User = App.GetUserIndexForMouse();
+			FWidgetPath Path;
+			const TSharedRef<SWidget> Root = Step == 1 ? Menu->TakeWidget() : ActivePage->TakeWidget();
+			ArrangePage(Root, Path, Button);
+			if (!Test->TestTrue(FString::Printf(TEXT("%s hit at its center"), Label), Path.ContainsWidget(Button->GetCachedWidget().Get())))
+			{
+				return false;
+			}
+
+			const FVector2D Center = Button->GetCachedGeometry().GetRenderBoundingRect().GetCenter();
+			TSet<FKey> Buttons;
+			auto Pointer = [&](FKey Key)
+			{
+				return FPointerEvent(User, FSlateApplication::CursorPointerIndex, Center, Center, Buttons, Key, 0.0f, FModifierKeysState());
+			};
+			App.RoutePointerMoveEvent(Path, Pointer(EKeys::Invalid), false);
+			Buttons.Add(EKeys::LeftMouseButton);
+			const bool bDown = App.RoutePointerDownEvent(Path, Pointer(EKeys::LeftMouseButton)).IsEventHandled();
+			Buttons.Reset();
+			const bool bUp = App.RoutePointerUpEvent(Path, Pointer(EKeys::LeftMouseButton)).IsEventHandled();
+			return Test->TestTrue(FString::Printf(TEXT("%s handles mouse down and up"), Label), bDown && bUp);
+		}
+
 		void CheckLayout(const UArenaCreditsWidget* Page, const UScrollBox* Scroll, const FGeometry& Geometry,
 			const UUserWidget* Bar, const FWidgetPath& MousePath) const
 		{
@@ -198,13 +286,17 @@ namespace ArenaCreditsClientTests
 				MousePath.ContainsWidget(Scroll->GetCachedWidget().Get()));
 		}
 
-		FGeometry ArrangePage(const TSharedRef<SWidget>& Slate, FWidgetPath& OutMousePath) const
+		FGeometry ArrangePage(const TSharedRef<SWidget>& Slate, FWidgetPath& OutMousePath, const UWidget* Target = nullptr) const
 		{
+			auto GetCenter = [Target](const FGeometry& Geometry) -> FVector2D
+			{
+				return Target ? Target->GetCachedGeometry().GetRenderBoundingRect().GetCenter() : Geometry.GetLayoutBoundingRect().GetCenter();
+			};
 			if (FApp::CanEverRender())
 			{
 				const FGeometry Geometry = Slate->GetCachedGeometry();
 				FSlateApplication& App = FSlateApplication::Get();
-				OutMousePath = App.LocateWindowUnderMouse(Geometry.GetLayoutBoundingRect().GetCenter(), App.GetInteractiveTopLevelWindows());
+				OutMousePath = App.LocateWindowUnderMouse(GetCenter(Geometry), App.GetInteractiveTopLevelWindows());
 				return Geometry;
 			}
 
@@ -222,12 +314,32 @@ namespace ArenaCreditsClientTests
 				FSlateWindowElementList Elements(Window);
 				Slate->Paint(Args, Geometry, Geometry.GetLayoutBoundingRect(), Elements, 0, FWidgetStyle(), true);
 			}
-			TArray<FWidgetAndPointer> Hits = Grid.GetBubblePath(Size * 0.5, 0.0f, false);
+			TArray<FWidgetAndPointer> Hits = Grid.GetBubblePath(GetCenter(Geometry), 0.0f, false);
 			OutMousePath = FWidgetPath(Hits);
+			if (Target && OutMousePath.IsValid())
+			{
+				// Resolve the actual hit through its live parents for capture and populate Slate's per-widget pointer positions.
+				FWidgetPath LivePath;
+				FSlateApplication::Get().GeneratePathToWidgetUnchecked(OutMousePath.GetLastWidget(), LivePath);
+				OutMousePath = FWeakWidgetPath(LivePath).ToWidgetPath(FWeakWidgetPath::EInterruptedPathHandling::ReturnInvalid);
+			}
 			return Geometry;
 		}
 
-		void CheckPrompts(UArenaCreditsWidget* Page, UDynamicEntryBoxBase* Actions, UUserWidget*& OutPause, UUserWidget*& OutBack) const
+		UUserWidget* FindAction(const UDynamicEntryBoxBase* Actions, const TCHAR* Name) const
+		{
+			for (UUserWidget* Action : Actions->GetAllEntries())
+			{
+				const auto* Label = CastChecked<UTextBlock>(Action->GetWidgetFromName(TEXT("Text_ActionName")));
+				if (Label->GetText().ToString().Equals(Name, ESearchCase::IgnoreCase))
+				{
+					return Action;
+				}
+			}
+			return nullptr;
+		}
+
+		UUserWidget* CheckPrompts(UArenaCreditsWidget* Page, UDynamicEntryBoxBase* Actions) const
 		{
 			const bool bChinese = FInternationalization::Get().GetCurrentLanguage()->GetTwoLetterISOLanguageName() == TEXT("zh");
 			auto* Title = CastChecked<UTextBlock>(Page->GetWidgetFromName(TEXT("PageTitle")));
@@ -239,17 +351,10 @@ namespace ArenaCreditsClientTests
 				auto* Label = CastChecked<UTextBlock>(Action->GetWidgetFromName(TEXT("Text_ActionName")));
 				const FString Text = Label->GetText().ToString();
 				Test->TestTrue(FString::Printf(TEXT("Key glyph %s visit %d"), *Text, Visit), Icon && Icon->GetIcon().DrawAs != ESlateBrushDrawType::NoDrawType);
-				if (Text == (bChinese ? TEXT("暂停") : TEXT("PAUSE")))
-				{
-					OutPause = Action;
-				}
-				if (Text == TEXT("返回") || Text.Equals(TEXT("Back"), ESearchCase::IgnoreCase))
-				{
-					OutBack = Action;
-				}
 			}
-			Test->TestNotNull(TEXT("Localized playback button"), OutPause);
-			Test->TestNotNull(TEXT("Back button"), OutBack);
+			UUserWidget* Pause = FindAction(Actions, bChinese ? TEXT("暂停") : TEXT("PAUSE"));
+			Test->TestNotNull(TEXT("Localized playback button"), Pause);
+			Test->TestNotNull(TEXT("Back button"), FindAction(Actions, bChinese ? TEXT("返回") : TEXT("Back")));
 			if (Visit == 0)
 			{
 				FInternationalization& Internationalization = FInternationalization::Get();
@@ -258,10 +363,11 @@ namespace ArenaCreditsClientTests
 				Test->TestEqual(TEXT("Open page refreshes language"), Title->GetText().ToString(), FString(bChinese ? TEXT("CREDITS") : TEXT("制作名单")));
 				Internationalization.SetCurrentLanguage(OriginalLanguage);
 			}
+			return Pause;
 		}
 
 		void CheckControls(UCommonUIActionRouterBase* Router, UScrollBox* Scroll, const TSharedRef<SWidget>& Slate,
-			const FGeometry& Geometry, FWidgetPath& MousePath, UUserWidget* Pause, UUserWidget* Back) const
+			const FGeometry& Geometry, FWidgetPath& MousePath, float StartHold) const
 		{
 			auto Press = [this, Router](FKey Key)
 			{
@@ -269,15 +375,8 @@ namespace ArenaCreditsClientTests
 				Router->ProcessInput(Key, IE_Released);
 			};
 
-			if (Visit == 2 && Pause)
-			{
-				Pause->ProcessEvent(Pause->FindFunctionChecked(TEXT("HandleButtonClicked")), nullptr);
-			}
-			else
-			{
-				Press(Visit == 1 ? EKeys::Gamepad_FaceButton_Left : EKeys::SpaceBar);
-			}
-			Slate->Tick(Geometry, FApp::GetCurrentTime(), 4.0f);
+			Press(Visit == 1 ? EKeys::Gamepad_FaceButton_Left : EKeys::SpaceBar);
+			Slate->Tick(Geometry, FApp::GetCurrentTime(), StartHold + 0.1f);
 			Test->TestEqual(TEXT("Paused before manual input"), Scroll->GetScrollOffset(), 0.0f);
 			Press(Visit == 1 ? EKeys::Gamepad_DPad_Down : EKeys::Down);
 			const float Forward = Scroll->GetScrollOffset();
@@ -331,14 +430,7 @@ namespace ArenaCreditsClientTests
 			Press(Visit == 1 ? EKeys::Gamepad_FaceButton_Left : EKeys::SpaceBar);
 			Slate->Tick(Geometry, FApp::GetCurrentTime(), 0.1f);
 			Test->TestTrue(TEXT("Movement resumes"), Scroll->GetScrollOffset() > PausedAt);
-			if (Visit < 2)
-			{
-				Press(Visit == 1 ? EKeys::Gamepad_FaceButton_Right : EKeys::Escape);
-			}
-			else if (Back)
-			{
-				Back->ProcessEvent(Back->FindFunctionChecked(TEXT("HandleButtonClicked")), nullptr);
-			}
+			Press(Visit == 1 ? EKeys::Gamepad_FaceButton_Right : EKeys::Escape);
 		}
 
 		bool Finish()
