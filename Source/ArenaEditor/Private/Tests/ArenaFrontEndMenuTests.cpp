@@ -11,6 +11,7 @@
 #include "CommonRotator.h"
 #include "CommonSessionSubsystem.h"
 #include "CommonUserSubsystem.h"
+#include "Components/BackgroundBlur.h"
 #include "Components/Border.h"
 #include "Components/DynamicEntryBox.h"
 #include "Components/EditableText.h"
@@ -21,6 +22,7 @@
 #include "Components/Overlay.h"
 #include "Components/OverlaySlot.h"
 #include "Components/RetainerBox.h"
+#include "Components/ScrollBox.h"
 #include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
 #include "Components/WidgetSwitcher.h"
@@ -37,6 +39,7 @@
 #include "TextureResource.h"
 #include "Input/CommonBoundActionButton.h"
 #include "Input/Events.h"
+#include "Input/HittestGrid.h"
 #include "Layout/ArrangedChildren.h"
 #include "Layout/WidgetPath.h"
 #include "Materials/Material.h"
@@ -49,11 +52,14 @@
 #include "Misc/Paths.h"
 #include "Misc/ScopeExit.h"
 #include "MovieScene.h"
+#include "Rendering/DrawElements.h"
 #include "RenderingThread.h"
 #include "Serialization/BufferArchive.h"
 #include "ShaderCompiler.h"
 #include "Slate/WidgetRenderer.h"
+#include "Types/PaintArgs.h"
 #include "UI/ArenaConfirmationScreen.h"
+#include "UI/ArenaCreditsWidget.h"
 #include "UI/ArenaMainMenuWidget.h"
 #include "UI/ArenaMenuNavButton.h"
 #include "UI/ArenaSessionBrowserDebugCommands.h"
@@ -61,6 +67,7 @@
 #include "UI/ArenaTabButtonBase.h"
 #include "UI/ArenaUIColorLibrary.h"
 #include "Widgets/Input/SEditableText.h"
+#include "Widgets/SVirtualWindow.h"
 #include "Widgets/SWidget.h"
 
 namespace ArenaFrontEndMenuTests
@@ -357,6 +364,268 @@ bool FArenaFrontEndStartupLifecycleTest::RunTest(const FString& Parameters)
 	return !HasAnyErrors();
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaCreditsPlaybackTest, "Arena.UI.FrontEnd.Credits.Playback",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FArenaCreditsPlaybackTest::RunTest(const FString& Parameters)
+{
+	FArenaCreditsPlayback Playback;
+	Playback.Start(2.0f);
+	TestFalse(TEXT("Initial hold"), Playback.Advance(1.0f, 100.0f, 50.0f, 3.0f));
+	TestEqual(TEXT("Hold keeps the top"), Playback.Position, 0.0f);
+	Playback.bPaused = true;
+	TestFalse(TEXT("Pause freezes initial hold"), Playback.Advance(20.0f, 100.0f, 50.0f, 3.0f));
+	Playback.bPaused = false;
+	Playback.Advance(1.5f, 100.0f, 50.0f, 3.0f);
+	TestEqual(TEXT("Unused time advances at configured speed"), Playback.Position, 25.0f);
+	TestFalse(TEXT("Last line held"), Playback.Advance(4.0f, 100.0f, 50.0f, 3.0f));
+	TestEqual(TEXT("Last line fully reached"), Playback.Position, 100.0f);
+	Playback.Browse(72.0f, 100.0f);
+	TestFalse(TEXT("Pause at end blocks return"), Playback.Advance(20.0f, 100.0f, 50.0f, 3.0f));
+	Playback.Browse(-50.0f, 100.0f);
+	TestEqual(TEXT("Reverse from end"), Playback.Position, 50.0f);
+	Playback.bPaused = false;
+	TestFalse(TEXT("Reaching the end again restarts hold"), Playback.Advance(3.5f, 100.0f, 50.0f, 3.0f));
+	TestTrue(TEXT("Hold expires once resumed"), Playback.Advance(0.5f, 100.0f, 50.0f, 3.0f));
+	Playback.Start(0.0f);
+	Playback.Browse(1000.0f, 1000.0f);
+	Playback.Browse(-72.0f, 800.0f);
+	TestEqual(TEXT("First reverse step uses the new end after a paused resize"), Playback.Position, 728.0f);
+	TestTrue(TEXT("Browsing the resized list stays paused"), Playback.bPaused);
+
+	Playback.Start(0.0f);
+	TestFalse(TEXT("Old end has half a second left"), Playback.Advance(4.5f, 100.0f, 50.0f, 3.0f));
+	Playback.bPaused = true;
+	Playback.Browse(72.0f, 150.0f);
+	TestEqual(TEXT("One step reaches the expanded end"), Playback.Position, 150.0f);
+	TestTrue(TEXT("Reaching the expanded end stays paused"), Playback.bPaused);
+	Playback.bPaused = false;
+	TestFalse(TEXT("The expanded end restarts the hold"), Playback.Advance(2.5f, 150.0f, 50.0f, 3.0f));
+	Playback.Browse(72.0f, 150.0f);
+	Playback.bPaused = false;
+	TestTrue(TEXT("Browsing at the unchanged end preserves the remaining hold"), Playback.Advance(0.5f, 150.0f, 50.0f, 3.0f));
+
+	Playback.Start(1.0f);
+	TestFalse(TEXT("A short list observes both holds"), Playback.Advance(2.0f, 0.0f, 50.0f, 2.0f));
+	TestTrue(TEXT("A short list returns"), Playback.Advance(1.0f, 0.0f, 50.0f, 2.0f));
+
+	for (const int32 Rate : {30, 60})
+	{
+		Playback.Start(1.3f);
+		int32 Frames = 1;
+		while (!Playback.Advance(1.0f / Rate, 423.0f, 40.0f, 2.2f) && Frames < 20 * Rate)
+		{
+			++Frames;
+		}
+		TestTrue(TEXT("Duration differs by at most one frame"), FMath::Abs(float(Frames) / Rate - 14.075f) <= 1.0f / Rate);
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaCreditsScreenTest, "Arena.UI.FrontEnd.Credits.Screen",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FArenaCreditsScreenTest::RunTest(const FString& Parameters)
+{
+	ArenaFrontEndMenuTests::FMenuTestContext Context;
+	if (!TestTrue(TEXT("Credits context initialized"), Context.Initialize(true)))
+	{
+		return false;
+	}
+	ON_SCOPE_EXIT
+	{
+		Context.Shutdown();
+	};
+
+	UClass* MenuClass = LoadClass<UArenaMainMenuWidget>(nullptr, TEXT("/Game/UI/Menu/W_MainMenu.W_MainMenu_C"));
+	const FSoftClassProperty* ScreenProperty = FindFProperty<FSoftClassProperty>(UArenaMainMenuWidget::StaticClass(), TEXT("CreditsScreenClass"));
+	if (!MenuClass || !ScreenProperty)
+	{
+		AddError(TEXT("Missing main menu or Credits class reference"));
+		return false;
+	}
+	UClass* PageClass = ScreenProperty->ContainerPtrToValuePtr<TSoftClassPtr<UCommonActivatableWidget>>(MenuClass->GetDefaultObject())->LoadSynchronous();
+	if (!TestTrue(TEXT("Menu links to Credits"), PageClass && PageClass->IsChildOf(UArenaCreditsWidget::StaticClass())))
+	{
+		return false;
+	}
+
+	UArenaCreditsWidget* Page = CreateWidget<UArenaCreditsWidget>(Context.PlayerController, PageClass);
+	if (!TestNotNull(TEXT("Page created"), Page))
+	{
+		return false;
+	}
+	TSharedRef<SWidget> Slate = Page->TakeWidget();
+	Page->ActivateWidget();
+	ON_SCOPE_EXIT
+	{
+		Page->DeactivateWidget();
+	};
+	TestTrue(TEXT("Page accepts focus"), Page->IsFocusable() && Page->GetDesiredFocusTarget() == Page);
+	TestNotNull(TEXT("Fixed action bar"), Page->GetWidgetFromName(TEXT("BottomActionBar")));
+	UDynamicEntryBox* Entries = Cast<UDynamicEntryBox>(Page->GetWidgetFromName(TEXT("Entries")));
+	UScrollBox* Scroll = Cast<UScrollBox>(Page->GetWidgetFromName(TEXT("CreditsScroll")));
+	if (!TestNotNull(TEXT("Entries"), Entries) || !TestNotNull(TEXT("Viewport"), Scroll))
+	{
+		return false;
+	}
+	const UTextBlock* Title = Cast<UTextBlock>(Page->GetWidgetFromName(TEXT("PageTitle")));
+	TestTrue(TEXT("Title uses shared text color"), Title && ArenaFrontEndMenuTests::CheckColorClose(
+		Title->GetColorAndOpacity().GetSpecifiedColor(), UArenaUIColorLibrary::GetSharedPalette().Text));
+	const UImage* Gate = Cast<UImage>(Page->GetWidgetFromName(TEXT("ArenaBackdrop")));
+	const UBackgroundBlur* Blur = Cast<UBackgroundBlur>(Page->GetWidgetFromName(TEXT("BackdropBlur")));
+	const UWidget* Scrim = Page->GetWidgetFromName(TEXT("Backdrop"));
+	TestTrue(TEXT("Blurred gate remains visible behind a translucent scrim"),
+		Gate && Gate->IsVisible() && Blur && Blur->IsVisible() && Blur->GetBlurStrength() > 0.0f
+		&& Scrim && Scrim->GetRenderOpacity() < 1.0f);
+	const UMaterialInstanceDynamic* GateMaterial = Gate ? Cast<UMaterialInstanceDynamic>(Gate->GetBrush().GetResourceObject()) : nullptr;
+	if (TestNotNull(TEXT("Loading gate uses a dynamic material"), GateMaterial))
+	{
+		auto CheckGateColor = [this, GateMaterial](FName Name, const FLinearColor& Expected)
+		{
+			FLinearColor Actual;
+			TestTrue(FString::Printf(TEXT("Gate palette %s"), *Name.ToString()),
+				GateMaterial->GetVectorParameterValue(FMaterialParameterInfo(Name), Actual) && Actual.Equals(Expected));
+		};
+		const FArenaSharedPalette Shared = UArenaUIColorLibrary::GetSharedPalette();
+		CheckGateColor(TEXT("BackgroundColor"), Shared.Background);
+		CheckGateColor(TEXT("PanelColor"), Shared.Panel);
+		for (int32 TeamId : {1, 2})
+		{
+			const FArenaFactionPalette Team = UArenaUIColorLibrary::GetTeamPalette(TeamId);
+			CheckGateColor(FName(*FString::Printf(TEXT("Team%dPrimary"), TeamId)), Team.Primary);
+			CheckGateColor(FName(*FString::Printf(TEXT("Team%dHighlight"), TeamId)), Team.Highlight);
+		}
+	}
+	const UImage* Rail = Cast<UImage>(Page->GetWidgetFromName(TEXT("ClashBarImage")));
+	const UMaterialInstanceDynamic* Material = Rail ? Cast<UMaterialInstanceDynamic>(Rail->GetBrush().GetResourceObject()) : nullptr;
+	if (TestNotNull(TEXT("Title rail has its own material"), Material))
+	{
+		for (int32 TeamId : {1, 2})
+		{
+			FLinearColor Color;
+			const FName Parameter(*FString::Printf(TEXT("Team%dColor"), TeamId));
+			TestTrue(TEXT("Title rail uses both team colors"), Material->GetVectorParameterValue(FMaterialParameterInfo(Parameter), Color)
+				&& ArenaFrontEndMenuTests::CheckColorClose(Color, UArenaUIColorLibrary::GetTeamColor(TeamId, EArenaFactionColorRole::Primary)));
+		}
+	}
+	TestEqual(TEXT("Vertical list"), Entries->GetBoxType(), EDynamicBoxType::Vertical);
+	TestEqual(TEXT("Starts at the top"), Scroll->GetScrollOffset(), 0.0f);
+	int32 Displayed = 0;
+	for (const FUIActionBindingHandle& Handle : Page->GetActionBindings())
+	{
+		if (Handle.GetDisplayInActionBar())
+		{
+			++Displayed;
+			TestFalse(TEXT("Each prompt has a label"), Handle.GetDisplayName().IsEmpty());
+		}
+	}
+	TestEqual(TEXT("Two directions, playback and back"), Displayed, 4);
+
+	const FObjectProperty* TableProperty = FindFProperty<FObjectProperty>(PageClass, TEXT("CreditsTable"));
+	if (!TestNotNull(TEXT("Roster property"), TableProperty))
+	{
+		return false;
+	}
+	const UDataTable* Roster = Cast<UDataTable>(TableProperty->GetObjectPropertyValue_InContainer(Page));
+	if (!TestNotNull(TEXT("Shipped roster is bound"), Roster)
+		|| !TestEqual(TEXT("Shipped roster asset"), Roster->GetPathName(), FString(TEXT("/Game/UI/Menu/Credits/DT_Credits.DT_Credits")))
+		|| !TestTrue(TEXT("Roster uses credit rows"), Roster->GetRowStruct() == FArenaCreditRow::StaticStruct()))
+	{
+		return false;
+	}
+
+	TArray<FArenaCreditRow*> Rows;
+	Roster->GetAllRows(TEXT("Credits.Screen"), Rows);
+	Rows.RemoveAll([](const FArenaCreditRow* Row)
+	{
+		return Row->Section.IsEmptyOrWhitespace() && Row->Role.IsEmptyOrWhitespace()
+			&& Row->Attribution.IsEmptyOrWhitespace() && Row->Details.IsEmptyOrWhitespace();
+	});
+	Rows.StableSort([](const FArenaCreditRow& Left, const FArenaCreditRow& Right)
+	{
+		return Left.SortOrder < Right.SortOrder;
+	});
+	if (!TestFalse(TEXT("Shipped roster has nonblank rows"), Rows.IsEmpty())
+		|| !TestEqual(TEXT("One entry per nonblank roster row"), Entries->GetAllEntries().Num(), Rows.Num()))
+	{
+		return false;
+	}
+	for (int32 Index = 0; Index < Rows.Num(); ++Index)
+	{
+		const UUserWidget* Entry = Entries->GetAllEntries()[Index];
+		auto CheckField = [this, Entry, Index](const TCHAR* Field, const FText& Expected)
+		{
+			const UTextBlock* Text = Cast<UTextBlock>(Entry->GetWidgetFromName(Field));
+			TestTrue(FString::Printf(TEXT("Roster entry %d matches %s"), Index, Field), Text
+				&& (Expected.IsEmptyOrWhitespace() ? Text->GetVisibility() == ESlateVisibility::Collapsed
+					: Text->IsVisible() && Text->GetText().EqualTo(Expected)));
+		};
+		CheckField(TEXT("SectionText"), Rows[Index]->Section);
+		CheckField(TEXT("RoleText"), Rows[Index]->Role);
+		CheckField(TEXT("AttributionText"), Rows[Index]->Attribution);
+		CheckField(TEXT("DetailsText"), Rows[Index]->Details);
+	}
+
+	UDataTable* Table = NewObject<UDataTable>(Page);
+	Table->RowStruct = FArenaCreditRow::StaticStruct();
+	Page->DeactivateWidget();
+	TableProperty->SetObjectPropertyValue_InContainer(Page, Table);
+	Page->ActivateWidget();
+	TestEqual(TEXT("Empty table shows a single message"), Entries->GetAllEntries().Num(), 1);
+	Page->DeactivateWidget();
+	FArenaCreditRow Row;
+	Row.SortOrder = 20;
+	Row.Attribution = FText::FromString(TEXT("Ludens Studio"));
+	const FText Multiline = FText::FromString(TEXT("Credits\n制作名单"));
+	Row.Details = Multiline;
+	Table->AddRow(TEXT("Studio"), Row);
+	Row.SortOrder = 10;
+	Row.Attribution = FText::FromString(TEXT("Project Mayhem"));
+	Row.Details = FText::FromString(FString::ChrN(180, TEXT('A')));
+	Table->AddRow(TEXT("Project"), Row);
+	Table->AddRow(TEXT("Blank"), FArenaCreditRow());
+	Page->ActivateWidget();
+	if (TestEqual(TEXT("Blank rows skipped, old entries removed"), Entries->GetAllEntries().Num(), 2))
+	{
+		UUserWidget* First = Entries->GetAllEntries()[0];
+		UTextBlock* Name = Cast<UTextBlock>(First->GetWidgetFromName(TEXT("AttributionText")));
+		UTextBlock* Role = Cast<UTextBlock>(First->GetWidgetFromName(TEXT("RoleText")));
+		UTextBlock* Details = Cast<UTextBlock>(First->GetWidgetFromName(TEXT("DetailsText")));
+		const UTextBlock* SecondDetails = Cast<UTextBlock>(Entries->GetAllEntries()[1]->GetWidgetFromName(TEXT("DetailsText")));
+		TestTrue(TEXT("Explicit line break preserved"), SecondDetails && SecondDetails->GetText().EqualTo(Multiline));
+
+		// Slate uses the allotted width from paint to resolve auto-wrapping on the next prepass.
+		const FVector2D Size(1280.0, 720.0);
+		const FGeometry Geometry = FGeometry::MakeRoot(Size, FSlateLayoutTransform());
+		TSharedRef<SVirtualWindow> Window = SNew(SVirtualWindow).Size(Size);
+		FHittestGrid Grid;
+		Grid.SetHittestArea(FVector2D::ZeroVector, Size);
+		for (int32 Pass = 0; Pass < 3; ++Pass)
+		{
+			Slate->SlatePrepass(1.0f);
+			FPaintArgs Args(&Window.Get(), Grid, FVector2D::ZeroVector, FApp::GetCurrentTime(), 0.0f);
+			FSlateWindowElementList Elements(Window);
+			Slate->Paint(Args, Geometry, Geometry.GetLayoutBoundingRect(), Elements, 0, FWidgetStyle(), true);
+		}
+		if (TestNotNull(TEXT("Long details"), Details))
+		{
+			const FSlateRect Bounds = Details->GetCachedGeometry().GetLayoutBoundingRect();
+			const FSlateRect Viewport = Scroll->GetCachedGeometry().GetLayoutBoundingRect();
+			TestTrue(TEXT("Unbroken details text preserved"), Details->GetText().EqualTo(Row.Details));
+			TestTrue(TEXT("Unbroken details wrap to multiple lines"), SecondDetails
+				&& SecondDetails->GetDesiredSize().Y > 0.0f && Details->GetDesiredSize().Y >= SecondDetails->GetDesiredSize().Y
+				&& Details->GetCachedGeometry().GetLocalSize().Y + 1.0f >= Details->GetDesiredSize().Y);
+			TestTrue(TEXT("Wrapped text fits its allotted width and scroll viewport"), Bounds.GetSize().X > 0.0f
+				&& Details->GetDesiredSize().X <= Details->GetCachedGeometry().GetLocalSize().X + 1.0f
+				&& Bounds.Left >= Viewport.Left - 1.0f && Bounds.Right <= Viewport.Right + 1.0f);
+		}
+		TestTrue(TEXT("Sort order feeds row text"), Name && Name->GetText().EqualTo(Row.Attribution));
+		TestTrue(TEXT("Missing role collapses"), Role && Role->GetVisibility() == ESlateVisibility::Collapsed);
+	}
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaFrontEndMainMenuLifecycleTest, "Arena.UI.FrontEnd.MainMenuLifecycle",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
@@ -407,12 +676,13 @@ bool FArenaFrontEndMainMenuLifecycleTest::RunTest(const FString& Parameters)
 
 	ArenaFrontEndMenuTests::CapturePreviewIfRendering(MainMenu, TEXT("mainmenu-default.png"), 0.25f);
 
-	// Verify all 5 nav blades exist and carry expected semantic metadata.
+	// Verify all nav blades exist and carry expected semantic metadata.
 	const TCHAR* NonDestructiveNames[] = {
 		TEXT("QuickplayButton"),
 		TEXT("HostGameButton"),
 		TEXT("BrowseServersButton"),
-		TEXT("SettingsButton")
+		TEXT("SettingsButton"),
+		TEXT("CreditsButton")
 	};
 	for (const TCHAR* Name : NonDestructiveNames)
 	{
@@ -421,6 +691,12 @@ bool FArenaFrontEndMainMenuLifecycleTest::RunTest(const FString& Parameters)
 		{
 			TestFalse(FString::Printf(TEXT("%s is non-destructive"), Name), Blade->GetIsDestructive());
 		}
+	}
+
+	if (UArenaMenuNavButton* Credits = Cast<UArenaMenuNavButton>(MainMenu->GetWidgetFromName(TEXT("CreditsButton"))))
+	{
+		TestTrue(TEXT("Credits participates in menu navigation"), Credits->IsFocusable() && Credits->GetVisibility() == ESlateVisibility::Visible);
+		TestFalse(TEXT("InitNavButtons supplies Credits metadata"), Credits->GetSubtitleText().IsEmpty());
 	}
 
 	UArenaMenuNavButton* QuitBlade = Cast<UArenaMenuNavButton>(MainMenu->GetWidgetFromName(TEXT("QuitGameButton")));
