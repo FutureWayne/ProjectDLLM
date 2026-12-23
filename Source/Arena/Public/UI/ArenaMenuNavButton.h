@@ -24,6 +24,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Arena|Menu")
 	void SetBusy(bool bInBusy, const FText& InBusyText);
 
+	/** Sent after a confirmed action change, never for an initial state or a refresh. */
+	UFUNCTION(BlueprintImplementableEvent, Category = "Arena|Menu")
+	void BP_OnActionStateChanged();
+
 	UFUNCTION(BlueprintPure, Category = "Arena|Menu")
 	const FText& GetIndexLabel() const
 	{

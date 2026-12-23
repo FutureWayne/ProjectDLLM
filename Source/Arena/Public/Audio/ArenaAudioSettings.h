@@ -8,6 +8,8 @@
 #include "ArenaAudioSettings.generated.h"
 
 class UArenaMenuMusicSet;
+class USoundClass;
+class UWorld;
 class UObject;
 class USoundEffectSubmixPreset;
 class USoundSubmix;
@@ -37,6 +39,16 @@ public:
 
 	UPROPERTY(Config, EditAnywhere, Category = "Menu Music")
 	TSoftObjectPtr<UArenaMenuMusicSet> MenuMusic;
+
+	UPROPERTY(Config, EditAnywhere, Category = "Menu Music")
+	TSoftObjectPtr<UWorld> LobbyMusicMap;
+
+	UPROPERTY(Config, EditAnywhere, Category = "Menu Music")
+	TSoftObjectPtr<USoundClass> LobbyMusicClass;
+
+	/** Relative to Content. Stage the containing directory as UFS to retain the original PCM. */
+	UPROPERTY(Config, EditAnywhere, Category = "Menu Music")
+	FString LobbyMusicManifest;
 
 	/** The Default Base Control Bus Mix */
 	UPROPERTY(config, EditAnywhere, Category = MixSettings, meta = (AllowedClasses = "/Script/AudioModulation.SoundControlBusMix"))

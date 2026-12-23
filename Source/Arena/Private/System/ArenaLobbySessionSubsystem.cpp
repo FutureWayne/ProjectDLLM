@@ -65,6 +65,13 @@ void UArenaLobbySessionSubsystem::Deinitialize()
 void UArenaLobbySessionSubsystem::ClassifyLobbyNetworkFailure(UWorld* World, UNetDriver* NetDriver, ENetworkFailure::Type FailureType,
 	const FString& RawReason, FOnlineResultInformation& InOutResult)
 {
+	if (RawReason.Contains(AArenaLobbyGameMode::GetLobbyStartingErrorMessage(), ESearchCase::IgnoreCase))
+	{
+		InOutResult.ErrorId = TEXT("LobbyStarting");
+		InOutResult.ErrorText = LOCTEXT("LobbyStartingErrorBody", "The match countdown has started. You can't join this lobby right now.");
+		return;
+	}
+
 	if (ArenaLobbySession::MatchesLobbyFullReason(RawReason))
 	{
 		InOutResult.ErrorId = TEXT("LobbyFull");

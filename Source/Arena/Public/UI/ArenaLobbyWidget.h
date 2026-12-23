@@ -48,6 +48,20 @@ struct ARENA_API FArenaLobbySnapshot
 	bool bLocalPlayerIsHost = false;
 
 	UPROPERTY(BlueprintReadOnly, Category = "Arena|Lobby")
+	bool bLocalPlayerReady = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Arena|Lobby")
+	bool bCanUseLobbyAction = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Arena|Lobby")
+	bool bIsCountingDown = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Arena|Lobby")
+	FText CountdownText;
+
+	int32 CountdownSeconds = INDEX_NONE;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Arena|Lobby")
 	bool bIsStartingMatch = false;
 
 	UPROPERTY(BlueprintReadOnly, Category = "Arena|Lobby")
@@ -219,6 +233,9 @@ protected:
 	float RefreshIntervalSeconds = 0.5f;
 
 private:
+	void HandleLobbyAction();
+	void UpdateLobbyAction(const FArenaLobbySnapshot& Previous, bool bIsInitialSnapshot);
+	bool IsTravelingToMatch() const;
 	void HandleSlotClicked(UArenaLobbySlotWidget* SeatButton);
 	void HandleSlotTaken(TWeakObjectPtr<UArenaLobbySlotWidget> RequestedSeat);
 	void ClearSlotRequest();
@@ -235,6 +252,7 @@ private:
 	void UnbindAllTeamObservers();
 	void HandleLobbyStateChanged();
 	void HandleRefreshTimer();
+	void RefreshCountdown();
 	void HandleInputMethodChanged(ECommonInputType CurrentInputType);
 	void HandleBackOrLeaveAction();
 
@@ -265,10 +283,10 @@ private:
 	FDelegateHandle InputMethodChangedHandle;
 	TArray<TWeakObjectPtr<AArenaPlayerState>> ObservedPlayerStates;
 	FTimerHandle RefreshTimerHandle;
+	FTimerHandle CountdownRefreshHandle;
 
 	bool bControlsOverlayOpen = false;
 	bool bControlsShowGamepad = false;
-	bool bIsStartingMatch = false;
 	bool bListenersBound = false;
 	bool bActionsRegistered = false;
 	bool bSyncingControlsTab = false;

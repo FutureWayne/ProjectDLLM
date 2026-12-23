@@ -129,6 +129,15 @@ Content/Assets/
 /Content/Audio/Music/*
 !/Content/Audio/Music/MUS_Ignition_Loop.uasset
 !/Content/Audio/Music/MUS_Ignition_MidBridge_Loop.uasset
+!/Content/Audio/Music/Warpath_V42/
+/Content/Audio/Music/Warpath_V42/*
+!/Content/Audio/Music/Warpath_V42/manifest.json
+!/Content/Audio/Music/Warpath_V42/Standby_Loop.wav
+!/Content/Audio/Music/Warpath_V42/Ready_Loop.wav
+!/Content/Audio/Music/Warpath_V42/Transitions/
+/Content/Audio/Music/Warpath_V42/Transitions/*
+!/Content/Audio/Music/Warpath_V42/Transitions/Standby_to_Ready_0[1-8].wav
+!/Content/Audio/Music/Warpath_V42/Transitions/Ready_to_Standby_0[1-8].wav
 !/Content/Audio/Modulation/
 /Content/Audio/Modulation/*
 !/Content/Audio/Modulation/ControlBuses/

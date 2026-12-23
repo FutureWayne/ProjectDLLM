@@ -3,8 +3,12 @@
 #pragma once
 
 #include "Subsystems/GameInstanceSubsystem.h"
+#include "TimerManager.h"
 #include "ArenaMenuMusicSubsystem.generated.h"
 
+class AArenaLobbyGameState;
+class AGameStateBase;
+class FArenaLobbyMusicGenerator;
 class UAudioComponent;
 class USoundBase;
 class UWorld;
@@ -25,6 +29,22 @@ public:
 	void SetMenuMusic(USoundBase* Track, float FadeSeconds);
 
 private:
+#if WITH_DEV_AUTOMATION_TESTS
+	friend class FArenaLobbyReadyNetworkTest;
+#endif
+
+	void StartLobbyMusic(UWorld& World);
+	void LoadLobbyTracks();
+	void HandleGameStateSet(AGameStateBase* GameState);
+	void RefreshLobbyMusic();
+	void HandleWorldTearDown(UWorld* World);
+	void StopLobbyMusic();
+
+	TWeakObjectPtr<UWorld> LobbyWorld;
+	TWeakObjectPtr<AArenaLobbyGameState> LobbyState;
+	TSharedPtr<FArenaLobbyMusicGenerator> LobbyGenerator;
+	FTimerHandle TrackRetryTimer;
+
 	UPROPERTY(Transient)
 	TObjectPtr<UAudioComponent> CurrentMusic = nullptr;
 

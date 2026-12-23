@@ -5,21 +5,36 @@
 | 进入的世界 | 播放行为 |
 | --- | --- |
 | `/Game/Maps/GameStartupMap` | 淡入 Mid-Bridge 循环 `/Game/Audio/Music/MUS_Ignition_MidBridge_Loop`，128 BPM，按原速循环完整的 172.5 秒。 |
-| `/Game/Maps/Lobby` | 玩家列表所在的大厅开始运行时，切换到已有的 `/Game/Audio/Lobby_Loop`。 |
+| `/Game/Maps/Lobby` | 按本地玩家的准备状态播放 Warpath，退出大厅时立即停止主轨和过门。 |
 | 未配置的世界 | 淡出菜单音乐，保留对局自己的音乐逻辑。 |
 
 母带是 [MUS_Ignition_MidBridge_Loop.wav](../../Audio/Music/Ignition/MUS_Ignition_MidBridge_Loop.wav)。原先的完整 Ignition 循环仍在 `/Game/Audio/Music/MUS_Ignition_Loop`，不再用于启动地图。
 
 ## 配置与接入
 
-[DefaultGame.ini](../../Config/DefaultGame.ini) 的 `ArenaAudioSettings.MenuMusic` 指向 `/Game/UI/Menu/DA_MenuMusic`。在这份数据资产的 `Tracks` 中为菜单地图选择曲目，`CrossfadeSeconds` 控制切曲时长，当前为 1.25 秒。配置资产位于始终烘焙的 `/Game/UI` 下，曲目通过软引用进入烘焙依赖。新曲使用项目的 `Music` 声音类，循环由声音资产自身控制。原有大厅曲随项目的本地 `Content/Audio` 资源包提供。新工作区需要同时同步 `Lobby_Loop.uasset` 和它引用的 `LobbyMusic.uasset`，缺少后者时可以加载曲目映射，但进入大厅时无法播放。[玩家设置](../Settings.md) 使用的声音类、调制补丁、控制总线与混音、子混音及相关效果依赖随项目追踪。
+[DefaultGame.ini](../../Config/DefaultGame.ini) 的 `ArenaAudioSettings.MenuMusic` 指向 `/Game/UI/Menu/DA_MenuMusic`。在这份数据资产的 `Tracks` 中为菜单地图选择静态曲目，`CrossfadeSeconds` 控制淡入淡出时长，当前为 1.25 秒。配置资产位于始终烘焙的 `/Game/UI` 下，曲目通过软引用进入烘焙依赖。主菜单与大厅都使用项目的 `Music` 声音类，受[玩家设置](../Settings.md)中的总音量和音乐音量控制。
 
-`UArenaAudioMixEffectsSubsystem::OnWorldBeginPlay` 应用用户音量后通知音乐管理器。跨地图播放的 2D 组件会保留到下一阶段，同一曲目继续播放。切曲时最多保留一个淡出的旧组件。专用服务器不播放菜单音乐。
+`UArenaAudioMixEffectsSubsystem::OnWorldBeginPlay` 应用用户音量后通知音乐管理器。静态曲目的 2D 组件会保留到下一阶段，同一曲目继续播放。切曲时最多保留一个淡出的旧组件。专用服务器不播放菜单音乐。
 
-同一地图内如需按阶段切换，可在阶段入口调用音乐管理器的 `SetMenuMusic(Track, FadeSeconds)`。传入空曲目会淡出，下一次进入地图时重新应用地图配置。按钮和返回音效仍由控件播放。
+静态曲目可在阶段入口调用音乐管理器的 `SetMenuMusic(Track, FadeSeconds)` 切换。传入空曲目会淡出，下一次进入地图时重新应用地图配置。按钮和返回音效仍由控件播放。
+
+## 大厅的 Warpath
+
+`LobbyMusicMap` 指定使用动态音乐的地图，`LobbyMusicClass` 指定声音类。大厅不在 `DA_MenuMusic.Tracks` 中保留旧曲。音乐管理器监听 `AArenaLobbyGameState::OnLobbyStateChanged`。普通玩家跟随本人已确认的准备状态，房主跟随 `AreAllPlayersReady()`。进入倒计时后所有人保持 `Ready` 目标。取消倒计时后按剩余玩家的实际状态重新判断，切图无需等待音乐切换。
+
+`LobbyMusicManifest` 指向 [Warpath V42 清单](../../Content/Audio/Music/Warpath_V42/manifest.json)。清单和 18 个 WAV 通过 `DirectoriesToAlwaysStageAsUFS` 一同打包。后台线程预加载 48 kHz、24 位立体声 PCM，避开普通 SoundWave 导入时的 16 位转换。更新素材时同步检查清单、打包目录与 `.gitignore` 精确例外。两条主轨各 80 秒，每条过门 5 秒，共约 66 MiB 原始音频。
+
+`UArenaLobbyMusicWave` 使用一个 `FArenaLobbyMusicGenerator`。两条主轨共用同一帧位置，始终只输出其中一条。每段 10 秒，切换时直接进入另一轨的下一段，原增益叠加对应方向和来源段的过门，覆盖切点前后各 2.5 秒。第 8 段切回第 1 段时，过门尾音跨过循环点继续播放。
+
+- 过门开始前以最后一次请求为准，改回当前状态会撤销切换。过门开始后，反向请求等到下一段结束才切换。
+- 迟到的首次请求从过门对应位置开始，线性淡入 5 毫秒。已渲染的切点不会回补。
+- 过门缺失时主轨仍按时切换。目标主轨缺失时原曲继续，后台补载成功后按当前段和最新请求处理。
+- 暂停时整个音源一起暂停。退出或关闭大厅会停止音源并解除监听，再次进入从第 1 段开始。
 
 ## 回归
 
 - 编辑器测试 `Arena.Audio.MenuMusic.Assets` 检查曲目映射、循环、母带格式与声音类。
+- 编辑器测试 `Arena.Audio.MenuMusic.Warpath` 加载全部音轨，对照 WAV 抽查混音输出，包括提前取消、迟到请求、过门中反向请求和跨回环切换。打包后核对 UFS 中的清单和 18 条音源，在实际客户端验证进出大厅与双向切换。
+- 在启用音频的编辑器中运行 `Arena.UI.Lobby.ReadinessNetwork`，检查双人大厅初始待机、全员准备后房主点击开始前的音乐请求、倒计时期间的就绪状态和无缝切图后的释放。可用 `-MuteAudio` 静音，`-NoSound` 会跳过音乐请求检查。
 - 在启用音频的独立客户端从默认启动地图运行 `Arena.Audio.MenuMusic.Travel`，验证同图重载、进出大厅与过渡地图的播放和淡出。可使用 `-MuteAudio` 静音输出并保留混音器运行。
 - [房间浏览器与会话进度](../SessionBrowser.md) 记录了会话取消和界面切换的回归入口。

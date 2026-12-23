@@ -823,7 +823,14 @@ bool FArenaLobbyWidgetLifecycleAndVisualsTest::RunTest(const FString& Parameters
 	TestTrue(TEXT("Local player is Host"), HostSnap.bLocalPlayerIsHost);
 	if (StartGameButton)
 	{
-		TestEqual(TEXT("Host default focus target is StartGameButton"), LobbyWidget->GetDesiredFocusTarget(), Cast<UWidget>(StartGameButton));
+		TestFalse(TEXT("The host waits for guests to ready up"), StartGameButton->IsInteractionEnabled());
+		TestFalse(TEXT("Navigation skips an unavailable start button"), StartGameButton->GetIsFocusable());
+		TestFalse(TEXT("Waiting host cannot click Start"), ArenaLobbyTests::InvokeCommonButtonClick(StartGameButton));
+		TestEqual(TEXT("Focus skips the disabled start button"), LobbyWidget->GetDesiredFocusTarget(), Cast<UWidget>(BoundControlsBtn));
+		UClass* StandardButton = LoadClass<UArenaMenuNavButton>(nullptr,
+			TEXT("/Game/UI/Foundation/BasicUMG/Buttons/W_ArenaMenuNavBlade.W_ArenaMenuNavBlade_C"));
+		TestTrue(TEXT("Lobby action derives from the standard button"),
+			StandardButton && StartGameButton->GetClass() != StandardButton && StartGameButton->IsA(StandardButton));
 	}
 	if (ReactorDialImage)
 	{
@@ -988,30 +995,73 @@ bool FArenaLobbyWidgetLifecycleAndVisualsTest::RunTest(const FString& Parameters
 
 	// 4. Verify Guest perspective, safe non-destructive focus, and REAL permission rejection against valid AArenaLobbyGameMode.
 	Context.PlayerController->PlayerState = GuestPS;
+	GuestPS->SetOwner(Context.PlayerController);
 	LobbyWidget->RefreshLobbySnapshot(false);
 	TestFalse(TEXT("Guest snapshot reports bLocalPlayerIsHost == false"), LobbyWidget->GetLobbySnapshot().bLocalPlayerIsHost);
+	TestTrue(TEXT("An unready guest sees no open slot count"), LobbyWidget->GetLobbySnapshot().StatusText.IsEmpty());
 	if (StartGameButtonBox)
 	{
-		TestEqual(TEXT("Guest hides StartGameButtonBox"), StartGameButtonBox->GetVisibility(), ESlateVisibility::Collapsed);
+		TestTrue(TEXT("Guests see the shared action button"), StartGameButtonBox->IsVisible());
 	}
 	if (GuestWaitRow)
 	{
-		TestEqual(TEXT("Guest shows GuestWaitRow"), GuestWaitRow->GetVisibility(), ESlateVisibility::SelfHitTestInvisible);
+		TestEqual(TEXT("Guest action replaces waiting row"), GuestWaitRow->GetVisibility(), ESlateVisibility::Collapsed);
 	}
 	if (BoundControlsBtn)
 	{
 		TestTrue(TEXT("Guest Controls action accepts keyboard focus"), BoundControlsBtn->GetIsFocusable());
-		TestEqual(TEXT("Guest default safe focus lands on non-destructive LobbyControls (never Leave)"),
-			LobbyWidget->GetDesiredFocusTarget(), Cast<UWidget>(BoundControlsBtn));
+		TestEqual(TEXT("Guest default focus lands on Ready"),
+			LobbyWidget->GetDesiredFocusTarget(), Cast<UWidget>(StartGameButton));
 	}
 	LobbyWidget->RequestStartGame();
 	TestFalse(TEXT("Guest RequestStartGame rejected by host identity check (real AArenaLobbyGameMode present)"),
 		LobbyWidget->GetLobbySnapshot().bIsStartingMatch || LobbyGameMode->IsStartGameRequested());
 	ArenaLobbyTests::CapturePreviewIfRendering(LobbyWidget, TEXT("Lobby_4P_Guest_1080p.png"), FVector2D(1920.0f, 1080.0f));
+	if (StartGameButton)
+	{
+		UTextBlock* Title = Cast<UTextBlock>(StartGameButton->GetWidgetFromName(TEXT("TitleText")));
+		UWidgetAnimation* Transition = ArenaLobbyTests::FindAnimation(StartGameButton, TEXT("ActionStateChanged"));
+		TestNotNull(TEXT("Ready button inherits a title"), Title);
+		TestNotNull(TEXT("Ready button has a transition"), Transition);
+		TestTrue(TEXT("Guest can click Ready"), ArenaLobbyTests::InvokeCommonButtonClick(StartGameButton));
+		TestTrue(TEXT("Guest readiness reaches the server"), LobbyGameState->IsPlayerReady(GuestPS));
+		TestTrue(TEXT("Local snapshot follows confirmed readiness"), LobbyWidget->GetLobbySnapshot().bLocalPlayerReady);
+		TestFalse(TEXT("Ready feedback is still shown"), LobbyWidget->GetLobbySnapshot().StatusText.IsEmpty());
+		if (Title)
+		{
+			TestEqual(TEXT("Ready action becomes Cancel Ready"), Title->GetText().ToString(),
+				NSLOCTEXT("ArenaLobbyWidget", "CancelReadyLabel", "CANCEL READY").ToString());
+		}
+		if (Transition)
+		{
+			TestTrue(TEXT("Confirmed readiness animates"), StartGameButton->IsAnimationPlaying(Transition));
+			StartGameButton->StopAnimation(Transition);
+			LobbyWidget->RefreshLobbySnapshot(false);
+			TestFalse(TEXT("Polling does not replay a transition"), StartGameButton->IsAnimationPlaying(Transition));
+		}
+		ArenaLobbyTests::CapturePreviewIfRendering(LobbyWidget, TEXT("Lobby_GuestReady_1080p.png"));
+		TestTrue(TEXT("Guest cancels with the same button"), ArenaLobbyTests::InvokeCommonButtonClick(StartGameButton));
+		TestFalse(TEXT("Cancellation reaches the server"), LobbyGameState->IsPlayerReady(GuestPS));
+		TestTrue(TEXT("Cancelling clears the status without showing a slot count"), LobbyWidget->GetLobbySnapshot().StatusText.IsEmpty());
+		if (Title)
+		{
+			TestEqual(TEXT("Cancellation restores Ready"), Title->GetText().ToString(),
+				NSLOCTEXT("ArenaLobbyWidget", "ReadyLabel", "READY").ToString());
+		}
+	}
 
 	// Switch back to Host.
+	GuestPS->SetOwner(nullptr);
 	Context.PlayerController->PlayerState = HostPS;
+	for (AArenaPlayerState* Guest : { AllyPS, LongHighPingPS, GuestPS })
+	{
+		TestTrue(TEXT("Guest can ready up"), LobbyGameMode->TrySetLobbyReady(Guest, true));
+	}
 	LobbyWidget->RefreshLobbySnapshot(false);
+	TestTrue(TEXT("The host can start without filling all seats"), LobbyWidget->GetLobbySnapshot().bCanUseLobbyAction);
+	TestTrue(TEXT("All ready enables Start and restores navigation"),
+		StartGameButton && StartGameButton->IsInteractionEnabled() && StartGameButton->GetIsFocusable());
+	ArenaLobbyTests::CapturePreviewIfRendering(LobbyWidget, TEXT("Lobby_HostReady_1080p.png"));
 
 	// 5. Verify clicking real W_BoundActionButton opens Controls overlay, swaps Leave->Back, and uses shared W_ArenaButtonTab tabs.
 	if (BoundControlsBtn)
@@ -1145,6 +1195,27 @@ bool FArenaLobbyWidgetLifecycleAndVisualsTest::RunTest(const FString& Parameters
 		return false;
 	};
 	LobbyWidget->RequestStartGame();
+	TestEqual(TEXT("Starting a countdown does not travel immediately"), TravelCallCount, 0);
+	TestTrue(TEXT("The widget shows the countdown"), LobbyWidget->GetLobbySnapshot().bIsCountingDown);
+	TestFalse(TEXT("Seat selection locks during the countdown"), ArenaLobbyTests::InvokeCommonButtonClick(LastCyan));
+	TestFalse(TEXT("A second start click is blocked"), ArenaLobbyTests::InvokeCommonButtonClick(StartGameButton));
+	UWidget* CountRow = LobbyWidget->GetWidgetFromName(TEXT("CenterCountRow"));
+	UWidget* VersusRow = LobbyWidget->GetWidgetFromName(TEXT("VsRow"));
+	UTextBlock* Countdown = Cast<UTextBlock>(LobbyWidget->GetWidgetFromName(TEXT("CountdownText")));
+	if (TestNotNull(TEXT("Countdown replaces the central matchup"), Countdown)
+		&& TestNotNull(TEXT("The matchup has a separate VS row"), VersusRow) && CountRow && Caption)
+	{
+		TestTrue(TEXT("Only the countdown is visible"),
+			Countdown->IsVisible() && !CountRow->IsVisible() && !VersusRow->IsVisible() && !Caption->IsVisible());
+		TestEqual(TEXT("Countdown starts at ten"), Countdown->GetText().ToString(), FText::AsNumber(10).ToString());
+	}
+	ArenaLobbyTests::CapturePreviewIfRendering(LobbyWidget, TEXT("Lobby_Countdown_1080p.png"));
+	LobbyGameMode->FinishCountdownForTesting();
+	if (Countdown && CountRow && VersusRow && Caption)
+	{
+		TestTrue(TEXT("Matchup is restored after a failed start"),
+			!Countdown->IsVisible() && CountRow->IsVisible() && VersusRow->IsVisible() && Caption->IsVisible());
+	}
 	TestEqual(TEXT("ServerTravel refusal hook invoked once"), TravelCallCount, 1);
 	TestFalse(TEXT("Refused ServerTravel rolls back IsStartGameRequested"), LobbyGameMode->IsStartGameRequested());
 	TestFalse(TEXT("Refused travel clears the host handoff"), HostPS->IsPendingLobbyTeamPreservation());
@@ -1162,6 +1233,8 @@ bool FArenaLobbyWidgetLifecycleAndVisualsTest::RunTest(const FString& Parameters
 		return true;
 	};
 	TestTrue(TEXT("Host clicks the actual StartGameButton"), ArenaLobbyTests::InvokeCommonButtonClick(StartGameButton));
+	TestTrue(TEXT("New countdown is active"), LobbyGameState->IsCountingDown());
+	LobbyGameMode->FinishCountdownForTesting();
 	TestEqual(TEXT("Accepted Host RequestStartGame invokes travel once"), TravelCallCount, 2);
 	TestEqual(TEXT("Match travel URL targets PVP_Resize_and_Design?listen"), CapturedTravelURL, FString(TEXT("/Game/Maps/PVP_Resize_and_Design?listen")));
 	TestTrue(TEXT("Host RequestStartGame marks AArenaLobbyGameMode started"), LobbyGameMode->IsStartGameRequested());
@@ -1174,6 +1247,8 @@ bool FArenaLobbyWidgetLifecycleAndVisualsTest::RunTest(const FString& Parameters
 	if (StartGameButton)
 	{
 		TestTrue(TEXT("Host RequestStartGame sets StartGameButton Busy"), StartGameButton->GetIsBusy());
+		TestFalse(TEXT("Starting action is locked during countdown"),
+			StartGameButton->IsInteractionEnabled() || StartGameButton->GetIsFocusable());
 	}
 	// Second call is blocked by re-entrancy guard without invoking travel again.
 	TestFalse(TEXT("Second TryStartGame call rejected by re-entrancy guard"), LobbyGameMode->TryStartGame(Context.PlayerController));
@@ -1379,9 +1454,9 @@ namespace ArenaLobbyTests
 				Test->TestTrue(TEXT("Lobby widget remains active after cancelling leave"), LobbyWidget && LobbyWidget->IsActivated());
 				if (LobbyWidget)
 				{
-					UWidget* StartBtn = LobbyWidget->GetWidgetFromName(TEXT("StartGameButton"));
-					Test->TestEqual(TEXT("Cancelling leave restores safe focus to StartGameButton"),
-						LobbyWidget->GetDesiredFocusTarget(), StartBtn);
+					UWidget* Controls = FindBoundActionButton(LobbyWidget->ResolveCommonBoundActionBar(), TEXT("LobbyControls"));
+					Test->TestEqual(TEXT("Cancelling leave while alone returns focus to Controls"),
+						LobbyWidget->GetDesiredFocusTarget(), Controls);
 				}
 
 				UCommonBoundActionBar* ActionBar = LobbyWidget ? LobbyWidget->ResolveCommonBoundActionBar() : nullptr;
@@ -1691,7 +1766,15 @@ bool FArenaLobbyCapacityAndAdmissionTest::RunTest(const FString& Parameters)
 		++StartTravelCalls;
 		return true;
 	};
+	TestFalse(TEXT("A full room still requires readiness"), LobbyGameMode->TryStartGame(Players[0]));
+	for (int32 Index = 1; Index <= 5; ++Index)
+	{
+		APlayerController* Player = Index == 5 ? ReplacementPC : Players[Index];
+		TestTrue(TEXT("Each seated guest can ready up"),
+			Player && LobbyGameMode->TrySetLobbyReady(Player->GetPlayerState<AArenaPlayerState>(), true));
+	}
 	TestTrue(TEXT("Host can still start match on a full 6-player lobby"), LobbyGameMode->TryStartGame(Players[0]));
+	LobbyGameMode->FinishCountdownForTesting();
 	TestEqual(TEXT("StartGame travel invoked once"), StartTravelCalls, 1);
 	LobbyGameMode->StartGameTravelOverrideForTesting = nullptr;
 
@@ -1756,9 +1839,14 @@ bool FArenaLobbyHostCloseAndRecoveryTest::RunTest(const FString& Parameters)
 		TestFalse(TEXT("Guest logout does not close lobby"), LobbyGameMode->IsLobbyClosed());
 		TestEqual(TEXT("Host remains authoritative after guest logout"), LobbyGameState->GetHostPlayerState(), Cast<APlayerState>(HostPS));
 
+		TestFalse(TEXT("A host cannot start alone"), LobbyGameMode->TryStartGame(Context.PlayerController));
+		AArenaPlayerState* Replacement = ArenaLobbyTests::SpawnLobbyPlayer(Context.World, LobbyGameState, TEXT("NewGuest"), 2, 6, 303);
+		TestTrue(TEXT("The new guest readies up"), LobbyGameMode->TrySetLobbyReady(Replacement, true));
+
 		// Normal match start + EndPlay (simulating seamless travel out of Lobby) does NOT close lobby.
 		LobbyGameMode->StartGameTravelOverrideForTesting = [](UWorld*, const FString&) { return true; };
 		TestTrue(TEXT("Host starts match"), LobbyGameMode->TryStartGame(Context.PlayerController));
+		LobbyGameMode->FinishCountdownForTesting();
 		LobbyGameMode->StartGameTravelOverrideForTesting = nullptr;
 		LobbyGameMode->EndPlay(EEndPlayReason::LevelTransition);
 		TestFalse(TEXT("Seamless match start EndPlay does not mark lobby closed"), LobbyGameMode->IsLobbyClosed());
