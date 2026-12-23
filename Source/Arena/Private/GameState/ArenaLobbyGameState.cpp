@@ -20,11 +20,15 @@ void AArenaLobbyGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>&
 	DOREPLIFETIME(ThisClass, MaxPlayerCount);
 	DOREPLIFETIME(ThisClass, Seats);
 	DOREPLIFETIME(ThisClass, bLobbyClosed);
+	DOREPLIFETIME(ThisClass, ReadyPlayers);
+	DOREPLIFETIME(ThisClass, CountdownGeneration);
+	DOREPLIFETIME(ThisClass, CountdownEndServerTime);
 }
 
 void AArenaLobbyGameState::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	OnLobbyStateChanged.Clear();
+	ClearCountdown();
 
 	Super::EndPlay(EndPlayReason);
 }
@@ -85,7 +89,7 @@ bool AArenaLobbyGameState::HasLobbySlot(const APlayerState* Player) const
 EArenaLobbySeatResult AArenaLobbyGameState::TrySeatPlayer(AArenaPlayerState* Player, int32 TeamId, int32 SlotIndex)
 {
 	const int32 Target = GetSeatIndex(TeamId, SlotIndex);
-	if (!HasAuthority() || Target == INDEX_NONE || !IsValid(Player) || Player->IsInactive()
+	if (!HasAuthority() || bLobbyClosed || IsCountingDown() || Target == INDEX_NONE || !IsValid(Player) || Player->IsInactive()
 		|| Player->IsOnlyASpectator() || !PlayerArray.Contains(Player))
 	{
 		return EArenaLobbySeatResult::Rejected;
@@ -120,9 +124,97 @@ void AArenaLobbyGameState::ReleaseSlot(APlayerState* Player)
 	if (Index != INDEX_NONE)
 	{
 		Seats[Index] = nullptr;
+		ReadyPlayers.Remove(Player);
+		ClearCountdown();
 		ForceNetUpdate();
 		OnLobbyStateChanged.Broadcast();
 	}
+}
+
+bool AArenaLobbyGameState::IsPlayerReady(const APlayerState* Player) const
+{
+	return IsValid(Player) && Player != HostPlayerState && ReadyPlayers.Contains(Player);
+}
+
+bool AArenaLobbyGameState::AreAllPlayersReady() const
+{
+	if (bLobbyClosed || !IsValid(HostPlayerState) || !HasLobbySlot(HostPlayerState))
+	{
+		return false;
+	}
+
+	bool bHasGuest = false;
+	for (const APlayerState* Player : Seats)
+	{
+		if (!Player)
+		{
+			continue;
+		}
+		if (!IsValid(Player) || Player->IsInactive() || Player->IsOnlyASpectator() || !PlayerArray.Contains(Player))
+		{
+			return false;
+		}
+		if (Player != HostPlayerState)
+		{
+			if (!IsPlayerReady(Player))
+			{
+				return false;
+			}
+			bHasGuest = true;
+		}
+	}
+	return bHasGuest;
+}
+
+void AArenaLobbyGameState::SetPlayerReady(APlayerState* Player, bool bReady)
+{
+	if (!HasAuthority() || IsPlayerReady(Player) == bReady)
+	{
+		return;
+	}
+	if (bReady)
+	{
+		ReadyPlayers.AddUnique(Player);
+	}
+	else
+	{
+		ReadyPlayers.Remove(Player);
+	}
+	ForceNetUpdate();
+	OnLobbyStateChanged.Broadcast();
+}
+
+int32 AArenaLobbyGameState::GetCountdownSecondsRemaining() const
+{
+	if (!IsCountingDown())
+	{
+		return 0;
+	}
+	return FMath::Clamp(FMath::CeilToInt32(CountdownEndServerTime - GetServerWorldTimeSeconds()), 0, CountdownDurationSeconds);
+}
+
+void AArenaLobbyGameState::BeginCountdown(const FTimerDelegate& OnElapsed)
+{
+	++CountdownGeneration;
+	CountdownEndServerTime = GetServerWorldTimeSeconds() + CountdownDurationSeconds;
+	GetWorldTimerManager().SetTimer(CountdownTimer, OnElapsed, CountdownDurationSeconds, false);
+	ForceNetUpdate();
+	OnLobbyStateChanged.Broadcast();
+}
+
+void AArenaLobbyGameState::ClearCountdown()
+{
+	if (IsCountingDown())
+	{
+		GetWorldTimerManager().ClearTimer(CountdownTimer);
+		CountdownEndServerTime = 0.0;
+		++CountdownGeneration;
+	}
+}
+
+void AArenaLobbyGameState::OnRep_StartState()
+{
+	OnLobbyStateChanged.Broadcast();
 }
 
 void AArenaLobbyGameState::OnRep_Seats()
@@ -143,6 +235,8 @@ void AArenaLobbyGameState::SetHostPlayerState(APlayerState* InHostPlayerState)
 	}
 
 	HostPlayerState = InHostPlayerState;
+	ReadyPlayers.Remove(InHostPlayerState);
+	ClearCountdown();
 	ForceNetUpdate();
 	OnLobbyStateChanged.Broadcast();
 }
@@ -178,6 +272,10 @@ void AArenaLobbyGameState::SetLobbyClosed(bool bInLobbyClosed)
 	}
 
 	bLobbyClosed = bInLobbyClosed;
+	if (bLobbyClosed)
+	{
+		ClearCountdown();
+	}
 	ForceNetUpdate();
 	OnLobbyStateChanged.Broadcast();
 }

@@ -3,6 +3,7 @@
 #pragma once
 
 #include "GameFramework/GameState.h"
+#include "TimerManager.h"
 #include "ArenaLobbyGameState.generated.h"
 
 class APlayerState;
@@ -78,10 +79,39 @@ public:
 	EArenaLobbySeatResult TrySeatPlayer(AArenaPlayerState* Player, int32 TeamId, int32 SlotIndex);
 	void ReleaseSlot(APlayerState* Player);
 
-	/** Broadcast whenever players join/leave, host changes, or max player count changes. */
+	/** Guests choose ready explicitly. The host's readiness follows AreAllPlayersReady. */
+	bool IsPlayerReady(const APlayerState* Player) const;
+	bool AreAllPlayersReady() const;
+	bool IsCountingDown() const { return CountdownEndServerTime > 0.0; }
+	int32 GetCountdownSecondsRemaining() const;
+	uint32 GetCountdownGeneration() const { return CountdownGeneration; }
+
+	/** Broadcast whenever lobby membership, roles, readiness or countdown phase changes. */
 	FArenaLobbyStateChangedNative OnLobbyStateChanged;
 
 private:
+	friend class AArenaLobbyGameMode;
+
+	void SetPlayerReady(APlayerState* Player, bool bReady);
+	void BeginCountdown(const FTimerDelegate& OnElapsed);
+	void ClearCountdown();
+
+	FTimerHandle CountdownTimer;
+	static constexpr int32 CountdownDurationSeconds = 10;
+
+	UFUNCTION()
+	void OnRep_StartState();
+
+	UPROPERTY(ReplicatedUsing = OnRep_StartState)
+	TArray<TObjectPtr<APlayerState>> ReadyPlayers;
+
+	UPROPERTY(ReplicatedUsing = OnRep_StartState)
+	double CountdownEndServerTime = 0.0;
+
+	/** Discard in-flight input from before a countdown, even if that countdown was cancelled. */
+	UPROPERTY(Replicated)
+	uint32 CountdownGeneration = 0;
+
 	int32 GetSeatIndex(int32 TeamId, int32 SlotIndex) const;
 
 	UFUNCTION()

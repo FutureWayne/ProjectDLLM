@@ -44,10 +44,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Arena|Lobby")
 	void StartGame();
 
-	/**
-	 * Authority and host-identity gated match start.
-	 * Returns true only when travel is actually scheduled; rolls back state if ServerTravel refuses.
-	 */
+	/** Accept a host request to begin the countdown. Travel is committed only at expiry. */
 	UFUNCTION(BlueprintCallable, Category = "Arena|Lobby")
 	bool TryStartGame(const APlayerController* RequestingPlayer);
 
@@ -59,6 +56,7 @@ public:
 	bool TryCloseLobbyByHost(const APlayerController* RequestingPlayer, const TSoftObjectPtr<UWorld>& FrontEndMap);
 
 	EArenaLobbySeatResult TryMoveToLobbySlot(AArenaPlayerState* Player, int32 TeamId, int32 SlotIndex);
+	bool TrySetLobbyReady(AArenaPlayerState* Player, bool bReady);
 
 	UFUNCTION(BlueprintPure, Category = "Arena|Lobby")
 	bool IsStartGameRequested() const
@@ -80,9 +78,12 @@ public:
 
 	static FString GetLobbyFullErrorMessage();
 	static FString GetLobbyClosedErrorMessage();
+	static FString GetLobbyStartingErrorMessage();
 	static FString GetLobbySpectatorRejectedErrorMessage();
 
 #if WITH_DEV_AUTOMATION_TESTS
+	void FinishCountdownForTesting() { FinishCountdown(); }
+
 	/** Optional automation hook for standalone editor worlds where PIEInstanceID == -1 cannot run UWorld::SeamlessTravel. */
 	TFunction<bool(UWorld*, const FString&)> StartGameTravelOverrideForTesting;
 
@@ -103,6 +104,11 @@ protected:
 	FString MatchTravelURL = TEXT("/Game/Maps/PVP_Resize_and_Design?listen");
 
 private:
+	bool IsAdmissionLocked() const;
+	void FinishCountdown();
+	bool TryTravelToMatch(UWorld* World);
+	void RejectPendingJoins();
+	void RejectConnection(UNetConnection* Connection, const FString& FailureMessage, ENetCloseResult CloseResult) const;
 	void SetPreserveTeamOnLobbyPlayers(bool bPreserve) const;
 	bool ServerAssignTeamForPlayer(AArenaPlayerState* ArenaPlayerState);
 	int32 ResolveMaxPlayerCount() const;

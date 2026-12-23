@@ -88,10 +88,7 @@ void UArenaLobbyWidget::NativeOnInitialized()
 
 	if (StartGameButton)
 	{
-		StartGameButton->OnClicked().AddWeakLambda(this, [this]()
-		{
-			RequestStartGame();
-		});
+		StartGameButton->OnClicked().AddUObject(this, &ThisClass::HandleLobbyAction);
 	}
 
 	if (ControlsBackButton)
@@ -119,7 +116,7 @@ void UArenaLobbyWidget::NativeConstruct()
 	if (IsActivated() && !bListenersBound)
 	{
 		BindWorldListeners();
-		RefreshLobbySnapshot(false);
+		RefreshLobbySnapshot(true);
 	}
 }
 
@@ -134,14 +131,8 @@ void UArenaLobbyWidget::NativeOnActivated()
 {
 	Super::NativeOnActivated();
 
-	bIsStartingMatch = false;
 	bControlsOverlayOpen = false;
 	bControlsShowGamepad = IsUsingGamepad();
-
-	if (StartGameButton)
-	{
-		StartGameButton->SetBusy(false, FText::GetEmpty());
-	}
 
 	RegisterLobbyActions();
 	UpdateActionBarBindingsForOverlay();
@@ -185,7 +176,7 @@ FReply UArenaLobbyWidget::NativeOnKeyDown(const FGeometry& InGeometry, const FKe
 		}
 		if (!bControlsOverlayOpen && HasButtonFocus(StartGameButton))
 		{
-			RequestStartGame();
+			HandleLobbyAction();
 			return FReply::Handled();
 		}
 		if (HasButtonFocus(Cast<UCommonButtonBase>(FindSafeBottomBarFocusTarget())))
@@ -221,7 +212,7 @@ UWidget* UArenaLobbyWidget::NativeGetDesiredFocusTarget() const
 		return ControlsBackButton;
 	}
 
-	if (LobbySnapshot.bLocalPlayerIsHost && StartGameButton && StartGameButton->GetIsEnabled())
+	if (LobbySnapshot.bCanUseLobbyAction && StartGameButton && StartGameButton->IsInteractionEnabled())
 	{
 		return StartGameButton;
 	}
@@ -232,56 +223,82 @@ UWidget* UArenaLobbyWidget::NativeGetDesiredFocusTarget() const
 	}
 
 	// CommonUI builds the bound action bar on a deferred tick. Keep focus inside
-	// the lobby until the guest's Controls button exists.
+	// the lobby until the Controls button exists.
 	return const_cast<ThisClass*>(this);
+}
+
+void UArenaLobbyWidget::HandleLobbyAction()
+{
+	if (!IsActivated() || bControlsOverlayOpen || !LobbySnapshot.bCanUseLobbyAction)
+	{
+		return;
+	}
+
+	if (LobbySnapshot.bLocalPlayerIsHost)
+	{
+		RequestStartGame();
+	}
+	else if (AArenaPlayerState* Player = GetOwningPlayerState<AArenaPlayerState>())
+	{
+		Player->RequestLobbyReady(!LobbySnapshot.bLocalPlayerReady);
+	}
 }
 
 void UArenaLobbyWidget::RequestStartGame()
 {
-	if (bIsStartingMatch || bControlsOverlayOpen)
+	if (!IsActivated() || bControlsOverlayOpen || LobbySnapshot.bIsStartingMatch || !IsLocalPlayerAuthoritativeHost())
 	{
 		return;
 	}
 
-	const APlayerController* OwningPC = GetOwningPlayer();
-	if (!IsLocalPlayerAuthoritativeHost())
+	if (AArenaLobbyGameMode* LobbyGameMode = GetWorld()->GetAuthGameMode<AArenaLobbyGameMode>())
 	{
-		UE_LOG(LogArena, Verbose, TEXT("RequestStartGame rejected on non-host or non-authority client %s."), *GetNameSafe(OwningPC));
+		LobbyGameMode->TryStartGame(GetOwningPlayer());
+	}
+}
+
+void UArenaLobbyWidget::UpdateLobbyAction(const FArenaLobbySnapshot& Previous, bool bIsInitialSnapshot)
+{
+	if (!StartGameButton)
+	{
 		return;
 	}
 
-	UWorld* World = GetWorld();
-	AArenaLobbyGameMode* LobbyGameMode = World ? World->GetAuthGameMode<AArenaLobbyGameMode>() : nullptr;
-	if (!LobbyGameMode)
+	const bool bRoleChanged = Previous.bLocalPlayerIsHost != LobbySnapshot.bLocalPlayerIsHost;
+	const bool bReadyChanged = Previous.bLocalPlayerReady != LobbySnapshot.bLocalPlayerReady;
+	const bool bLockChanged = Previous.bIsStartingMatch != LobbySnapshot.bIsStartingMatch;
+	const bool bRestoreFocus = !LobbySnapshot.bCanUseLobbyAction && !bControlsOverlayOpen
+		&& (StartGameButton->HasAnyUserFocus() || StartGameButton->HasFocusedDescendants());
+	if (bIsInitialSnapshot || bRoleChanged || bReadyChanged)
 	{
-		UE_LOG(LogArena, Warning, TEXT("RequestStartGame on %s found no AArenaLobbyGameMode."), *GetNameSafe(this));
-		return;
+		const FText Label = LobbySnapshot.bLocalPlayerIsHost
+			? LOCTEXT("StartGameLabel", "START GAME")
+			: (LobbySnapshot.bLocalPlayerReady ? LOCTEXT("CancelReadyLabel", "CANCEL READY") : LOCTEXT("ReadyLabel", "READY"));
+		StartGameButton->SetButtonText(Label);
 	}
 
-	if (!LobbyGameMode->TryStartGame(OwningPC))
+	if (StartGameButton->GetIsBusy() != LobbySnapshot.bIsStartingMatch)
 	{
-		bIsStartingMatch = false;
-		if (StartGameButton)
-		{
-			StartGameButton->SetBusy(false, FText::GetEmpty());
-		}
-		RefreshLobbySnapshot(false);
-		return;
+		StartGameButton->SetBusy(LobbySnapshot.bIsStartingMatch,
+			LobbySnapshot.bIsStartingMatch ? LOCTEXT("StartingMatch", "STARTING...") : FText::GetEmpty());
 	}
 
-	bIsStartingMatch = true;
-	ClearSlotRequest();
-	if (StartGameButton)
+	// Keep CommonUI in charge of dimming the button. Disabling the whole widget also dims its children.
+	StartGameButton->SetIsInteractionEnabled(LobbySnapshot.bCanUseLobbyAction);
+	StartGameButton->SetIsFocusable(LobbySnapshot.bCanUseLobbyAction);
+	if (!bIsInitialSnapshot && !bRoleChanged && (bReadyChanged || bLockChanged))
 	{
-		StartGameButton->SetBusy(true, LOCTEXT("StartingMatch", "STARTING..."));
+		StartGameButton->BP_OnActionStateChanged();
 	}
-
-	RefreshLobbySnapshot(false);
+	if (bRestoreFocus)
+	{
+		RestoreMainLobbyFocus();
+	}
 }
 
 void UArenaLobbyWidget::HandleSlotClicked(UArenaLobbySlotWidget* SeatButton)
 {
-	if (!IsActivated() || bControlsOverlayOpen || bIsStartingMatch || !SeatButton || !SeatButton->IsInteractionEnabled())
+	if (!IsActivated() || bControlsOverlayOpen || LobbySnapshot.bIsStartingMatch || !SeatButton || !SeatButton->IsInteractionEnabled())
 	{
 		return;
 	}
@@ -301,7 +318,7 @@ void UArenaLobbyWidget::HandleSlotClicked(UArenaLobbySlotWidget* SeatButton)
 void UArenaLobbyWidget::HandleSlotTaken(TWeakObjectPtr<UArenaLobbySlotWidget> RequestedSeat)
 {
 	UArenaLobbySlotWidget* Seat = RequestedSeat.Get();
-	if (!Seat || !IsActivated() || bControlsOverlayOpen || bIsStartingMatch || !SlotRequester.IsValid()
+	if (!Seat || !IsActivated() || bControlsOverlayOpen || LobbySnapshot.bIsStartingMatch || !SlotRequester.IsValid()
 		|| SlotRequester.Get() != GetOwningPlayerState() || Seat->GetSlotSnapshot().bIsLocalPlayer)
 	{
 		return;
@@ -329,7 +346,7 @@ void UArenaLobbyWidget::ClearSlotRequest()
 void UArenaLobbyWidget::UpdateSlotInteraction()
 {
 	const AArenaLobbyGameState* Lobby = ObservedLobbyGameState.Get();
-	const bool bAllowMoves = IsActivated() && !bControlsOverlayOpen && !bIsStartingMatch
+	const bool bAllowMoves = IsActivated() && !bControlsOverlayOpen && !LobbySnapshot.bIsStartingMatch
 		&& Lobby && !Lobby->IsLobbyClosed() && Lobby->HasLobbySlot(GetOwningPlayerState());
 	bool bRestoreFocus = false;
 	for (UArenaLobbySlotWidget* SeatButton : { Team1Slot0.Get(), Team1Slot1.Get(), Team1Slot2.Get(),
@@ -343,15 +360,22 @@ void UArenaLobbyWidget::UpdateSlotInteraction()
 			SeatButton->SetMoveEnabled(bAvailable);
 		}
 	}
-	if (bRestoreFocus && bAllowMoves)
+	if (bRestoreFocus && !bControlsOverlayOpen)
 	{
 		RestoreMainLobbyFocus();
 	}
 }
 
+bool UArenaLobbyWidget::IsTravelingToMatch() const
+{
+	const UWorld* World = GetWorld();
+	const AArenaLobbyGameMode* Mode = World ? World->GetAuthGameMode<AArenaLobbyGameMode>() : nullptr;
+	return World && (World->IsInSeamlessTravel() || (Mode && Mode->IsStartGameRequested()));
+}
+
 void UArenaLobbyWidget::RequestLeaveLobby()
 {
-	if (bIsStartingMatch)
+	if (IsTravelingToMatch())
 	{
 		return;
 	}
@@ -374,6 +398,10 @@ void UArenaLobbyWidget::RequestLeaveLobby()
 
 	Messaging->ShowConfirmation(Descriptor, FCommonMessagingResultDelegate::CreateWeakLambda(this, [this](ECommonMessagingResult Result)
 	{
+		if (IsTravelingToMatch())
+		{
+			return;
+		}
 		if (Result == ECommonMessagingResult::Confirmed)
 		{
 			if (IsLocalPlayerAuthoritativeHost())
@@ -485,9 +513,26 @@ void UArenaLobbyWidget::RefreshLobbySnapshot(bool bIsInitialSnapshot)
 	const FArenaLobbySnapshot Previous = MoveTemp(LobbySnapshot);
 	LobbySnapshot = BuildLobbySnapshot();
 
+	if (LobbySnapshot.bIsStartingMatch && !Previous.bIsStartingMatch)
+	{
+		ClearSlotRequest();
+	}
+	if (bListenersBound && (bIsInitialSnapshot || Previous.bIsCountingDown != LobbySnapshot.bIsCountingDown))
+	{
+		FTimerManager& Timers = GetWorld()->GetTimerManager();
+		if (LobbySnapshot.bIsCountingDown)
+		{
+			Timers.SetTimer(CountdownRefreshHandle, this, &ThisClass::RefreshCountdown, 0.05f, true);
+		}
+		else
+		{
+			Timers.ClearTimer(CountdownRefreshHandle);
+		}
+	}
 	PushSlotsToWidgets(Previous, bIsInitialSnapshot);
-	UpdateSlotInteraction();
 	BP_OnLobbySnapshotUpdated(LobbySnapshot, bIsInitialSnapshot);
+	UpdateLobbyAction(Previous, bIsInitialSnapshot);
+	UpdateSlotInteraction();
 }
 
 bool UArenaLobbyWidget::IsUsingGamepad() const
@@ -518,11 +563,6 @@ UCommonBoundActionBar* UArenaLobbyWidget::ResolveCommonBoundActionBar() const
 
 void UArenaLobbyWidget::ApplyButtonMetadata()
 {
-	if (StartGameButton)
-	{
-		StartGameButton->SetNavMetadata(FText::GetEmpty(), LOCTEXT("StartGameLabel", "START GAME"), FText::GetEmpty(), false);
-	}
-
 	if (ControlsBackButton)
 	{
 		ControlsBackButton->SetNavMetadata(FText::GetEmpty(), LOCTEXT("BackLabel", "BACK"), FText::GetEmpty(), false);
@@ -715,6 +755,7 @@ void UArenaLobbyWidget::UnbindWorldListeners()
 	if (UWorld* World = GetWorld())
 	{
 		World->GetTimerManager().ClearTimer(RefreshTimerHandle);
+		World->GetTimerManager().ClearTimer(CountdownRefreshHandle);
 	}
 	RefreshTimerHandle.Invalidate();
 
@@ -819,10 +860,25 @@ void UArenaLobbyWidget::HandleLobbyStateChanged()
 	RefreshLobbySnapshot(false);
 }
 
+void UArenaLobbyWidget::RefreshCountdown()
+{
+	const AArenaLobbyGameState* Lobby = ObservedLobbyGameState.Get();
+	if (Lobby && Lobby->IsCountingDown())
+	{
+		const int32 Seconds = Lobby->GetCountdownSecondsRemaining();
+		if (Seconds != LobbySnapshot.CountdownSeconds)
+		{
+			LobbySnapshot.CountdownSeconds = Seconds;
+			LobbySnapshot.CountdownText = FText::AsNumber(Seconds);
+			BP_OnLobbySnapshotUpdated(LobbySnapshot, false);
+		}
+	}
+}
+
 void UArenaLobbyWidget::HandleRefreshTimer()
 {
 	RefreshLobbySnapshot(false);
-	if (IsActivated() && HasAnyUserFocus() && !bControlsOverlayOpen && !bIsStartingMatch)
+	if (IsActivated() && HasAnyUserFocus() && !bControlsOverlayOpen)
 	{
 		if (UWidget* Target = NativeGetDesiredFocusTarget(); Target && Target != this)
 		{
@@ -890,7 +946,6 @@ UWidget* UArenaLobbyWidget::FindSafeBottomBarFocusTarget() const
 FArenaLobbySnapshot UArenaLobbyWidget::BuildLobbySnapshot() const
 {
 	FArenaLobbySnapshot Snapshot;
-	Snapshot.bIsStartingMatch = bIsStartingMatch;
 	Snapshot.bControlsOverlayOpen = bControlsOverlayOpen;
 	Snapshot.bControlsShowGamepad = bControlsShowGamepad;
 
@@ -905,6 +960,18 @@ FArenaLobbySnapshot UArenaLobbyWidget::BuildLobbySnapshot() const
 
 	const APlayerState* AuthoritativeHostPS = LobbyGS ? LobbyGS->GetHostPlayerState() : nullptr;
 	Snapshot.bLocalPlayerIsHost = IsLocalPlayerAuthoritativeHost();
+	Snapshot.bIsCountingDown = LobbyGS && LobbyGS->IsCountingDown();
+	Snapshot.bIsStartingMatch = Snapshot.bIsCountingDown || IsTravelingToMatch();
+	if (Snapshot.bIsCountingDown)
+	{
+		Snapshot.CountdownSeconds = LobbyGS->GetCountdownSecondsRemaining();
+		Snapshot.CountdownText = FText::AsNumber(Snapshot.CountdownSeconds);
+	}
+	const bool bEveryoneReady = LobbyGS && LobbyGS->AreAllPlayersReady();
+	Snapshot.bLocalPlayerReady = Snapshot.bLocalPlayerIsHost ? bEveryoneReady : (LobbyGS && LobbyGS->IsPlayerReady(LocalPS));
+	Snapshot.bCanUseLobbyAction = LobbyGS && !LobbyGS->IsLobbyClosed() && !Snapshot.bIsStartingMatch
+		&& IsValid(AuthoritativeHostPS) && IsValid(LocalPS) && LobbyGS->HasLobbySlot(LocalPS)
+		&& (Snapshot.bLocalPlayerIsHost ? bEveryoneReady : LocalPS != AuthoritativeHostPS);
 
 	auto IsPlayerHost = [AuthoritativeHostPS](const APlayerState* PS) -> bool
 	{
@@ -1018,27 +1085,23 @@ FArenaLobbySnapshot UArenaLobbyWidget::BuildLobbySnapshot() const
 	{
 		Snapshot.StatusText = LOCTEXT("StatusStarting", "Starting match...");
 	}
+	else if (bEveryoneReady)
+	{
+		Snapshot.StatusText = LOCTEXT("StatusAllReady", "All players ready");
+	}
+	else if (Snapshot.bLocalPlayerIsHost)
+	{
+		Snapshot.StatusText = SeatedPlayers.Num() < 2
+			? LOCTEXT("StatusWaitingForPlayers", "Waiting for players")
+			: LOCTEXT("StatusWaitingForReady", "Waiting for players to ready up");
+	}
+	else if (Snapshot.bLocalPlayerReady)
+	{
+		Snapshot.StatusText = LOCTEXT("StatusReady", "Ready");
+	}
 	else if (Snapshot.bIsLobbyFull)
 	{
-		Snapshot.StatusText = Snapshot.bLocalPlayerIsHost
-			? LOCTEXT("StatusAllJoined", "All players joined")
-			: LOCTEXT("StatusLobbyFull", "Lobby full");
-	}
-	else
-	{
-		const int32 OpenSlots = FMath::Max(0, Snapshot.MaxPlayers - Snapshot.TotalPlayers);
-		if (Snapshot.bLocalPlayerIsHost)
-		{
-			Snapshot.StatusText = LOCTEXT("StatusWaitingForPlayers", "Waiting for players");
-		}
-		else if (OpenSlots == 1)
-		{
-			Snapshot.StatusText = LOCTEXT("StatusOneOpenSlot", "1 open slot");
-		}
-		else
-		{
-			Snapshot.StatusText = FText::Format(LOCTEXT("StatusOpenSlots", "{0} open slots"), FText::AsNumber(OpenSlots));
-		}
+		Snapshot.StatusText = LOCTEXT("StatusLobbyFull", "Lobby full");
 	}
 
 	return Snapshot;

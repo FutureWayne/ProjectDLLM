@@ -60,6 +60,7 @@ public:
 	/** Only the latest local request can report a conflict. Successful moves are replicated through Seats. */
 	void RequestLobbySlot(int32 TeamId, int32 SlotIndex, FSimpleDelegate OnSlotTaken = FSimpleDelegate());
 	void ClearLobbySlotCallback(const UObject* Listener);
+	void RequestLobbyReady(bool bReady);
 
 	/** Authority-only one-shot handoff flag set by AArenaLobbyGameMode right before seamless travel into a match. */
 	void SetPreserveTeamOnNextTravel(bool bInPreserve);
@@ -103,7 +104,10 @@ protected:
 	
 private:
 	UFUNCTION(Server, Reliable)
-	void ServerRequestLobbySlot(int32 TeamId, int32 SlotIndex, uint32 RequestId);
+	void ServerRequestLobbySlot(int32 TeamId, int32 SlotIndex, uint32 RequestId, uint32 CountdownGeneration);
+
+	UFUNCTION(Server, Reliable)
+	void ServerRequestLobbyReady(bool bReady, uint32 CountdownGeneration);
 
 	UFUNCTION(Client, Reliable)
 	void ClientLobbySlotTaken(uint32 RequestId);

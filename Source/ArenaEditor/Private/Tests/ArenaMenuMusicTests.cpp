@@ -4,6 +4,7 @@
 
 #include "AssetRegistry/IAssetRegistry.h"
 #include "Audio/ArenaAudioSettings.h"
+#include "Audio/ArenaLobbyMusicWave.h"
 #include "Audio/ArenaMenuMusicSet.h"
 #include "Components/AudioComponent.h"
 #include "Engine/Engine.h"
@@ -11,6 +12,8 @@
 #include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/AutomationTest.h"
+#include "HAL/FileManager.h"
+#include "Misc/Paths.h"
 #include "Sound/SoundClass.h"
 #include "Sound/SoundWave.h"
 #include "UObject/Package.h"
@@ -22,19 +25,21 @@ namespace ArenaMenuMusicTests
 	constexpr const TCHAR* Lobby = TEXT("/Game/Maps/Lobby");
 	constexpr const TCHAR* Transition = TEXT("/Game/Maps/TransitionMap");
 	constexpr const TCHAR* MidBridge = TEXT("/Game/Audio/Music/MUS_Ignition_MidBridge_Loop.MUS_Ignition_MidBridge_Loop");
-	constexpr const TCHAR* LobbyLoop = TEXT("/Game/Audio/Lobby_Loop.Lobby_Loop");
+	constexpr const TCHAR* LegacyLobbyLoop = TEXT("/Game/Audio/Lobby_Loop.Lobby_Loop");
 
 	struct FStage
 	{
 		const TCHAR* Map;
 		const TCHAR* Track;
+		bool bLobby = false;
 	};
 
 	constexpr FStage Stages[] =
 	{
 		{FrontEnd, MidBridge},
 		{FrontEnd, MidBridge},
-		{Lobby, LobbyLoop},
+		{Lobby, nullptr, true},
+		{Transition, nullptr},
 		{FrontEnd, MidBridge},
 		{Transition, nullptr},
 		{FrontEnd, MidBridge}
@@ -73,7 +78,15 @@ namespace ArenaMenuMusicTests
 			{
 				return false;
 			}
-			if (Stage.Track)
+			if (Stage.bLobby && Current.IsValid())
+			{
+				const UArenaLobbyMusicWave* Wave = Cast<UArenaLobbyMusicWave>(Current->GetSound());
+				if (Wave && !Wave->HasStarted())
+				{
+					return false;
+				}
+			}
+			if (Stage.Track || Stage.bLobby)
 			{
 				Test->TestTrue(TEXT("Incoming music outlasts the crossfade"), Current.IsValid() && Current->IsPlaying());
 			}
@@ -101,7 +114,10 @@ namespace ArenaMenuMusicTests
 				}
 
 				const FString Path = It->GetSound()->GetPathName();
-				if (Stage.Track && Path == Stage.Track)
+				const bool bWarpath = It->GetSound()->IsA<UArenaLobbyMusicWave>();
+				Test->TestFalse(TEXT("Legacy lobby music never plays"), Path == LegacyLobbyLoop);
+				Test->TestFalse(TEXT("Warpath stops on lobby exit"), bWarpath && !Stage.bLobby);
+				if ((Stage.Track && Path == Stage.Track) || (Stage.bLobby && bWarpath))
 				{
 					Test->TestNull(TEXT("No duplicate track"), Incoming);
 					Incoming = *It;
@@ -111,6 +127,10 @@ namespace ArenaMenuMusicTests
 			if (Stage.Track)
 			{
 				Test->TestNotNull(Stage.Track, Incoming);
+			}
+			if (Stage.bLobby)
+			{
+				Test->TestNotNull(TEXT("Procedural lobby music starts"), Incoming);
 			}
 			if (Index == 1)
 			{
@@ -151,7 +171,11 @@ bool FArenaMenuMusicAssetsTest::RunTest(const FString& Parameters)
 	const TSoftObjectPtr<UWorld> LobbyMap(FSoftObjectPath(TEXT("/Game/Maps/Lobby.Lobby")));
 	const TSoftObjectPtr<USoundBase> Startup = Music->Tracks.FindRef(StartupMap);
 	TestEqual(TEXT("Title theme"), Startup.ToString(), FString(ArenaMenuMusicTests::MidBridge));
-	TestEqual(TEXT("Lobby keeps its original track"), Music->Tracks.FindRef(LobbyMap).ToString(), FString(ArenaMenuMusicTests::LobbyLoop));
+	const UArenaAudioSettings* AudioSettings = GetDefault<UArenaAudioSettings>();
+	TestTrue(TEXT("Lobby uses the interactive score"), AudioSettings->LobbyMusicMap == LobbyMap);
+	TestFalse(TEXT("Lobby has no static track"), Music->Tracks.Contains(LobbyMap));
+	TestEqual(TEXT("Lobby mix respects music volume"), GetPathNameSafe(AudioSettings->LobbyMusicClass.LoadSynchronous()),
+		FString(TEXT("/Game/Audio/Classes/Music.Music")));
 
 	// PlaySound2D has no component to enumerate in the travel test. Check the widget packages directly.
 	const IAssetRegistry& Registry = IAssetRegistry::GetChecked();
@@ -164,8 +188,9 @@ bool FArenaMenuMusicAssetsTest::RunTest(const FString& Parameters)
 
 	Dependencies.Reset();
 	TestTrue(TEXT("Music set is indexed"), Registry.GetDependencies(Music->GetPackage()->GetFName(), Dependencies));
-	TestTrue(TEXT("Music set includes both tracks as cook dependencies"),
-		Dependencies.Contains(Startup.ToSoftObjectPath().GetLongPackageFName()) && Dependencies.Contains(TEXT("/Game/Audio/Lobby_Loop")));
+	TestTrue(TEXT("Music set includes the startup track as a cook dependency"),
+		Dependencies.Contains(Startup.ToSoftObjectPath().GetLongPackageFName()));
+	TestFalse(TEXT("Music set no longer needs the legacy lobby pack"), Dependencies.Contains(TEXT("/Game/Audio/Lobby_Loop")));
 
 	const USoundWave* Wave = Cast<USoundWave>(Startup.LoadSynchronous());
 	if (!TestNotNull(TEXT("Menu loop loads as a SoundWave"), Wave))
@@ -178,6 +203,103 @@ bool FArenaMenuMusicAssetsTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Master sample rate"), Wave->GetImportedSampleRate(), 48000u);
 	TestEqual(TEXT("Full-length 128 BPM loop"), Wave->Duration, 172.5f);
 	TestEqual(TEXT("Music volume routing"), GetPathNameSafe(Wave->GetSoundClass()), FString(TEXT("/Game/Audio/Classes/Music.Music")));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaLobbyMusicTimingTest, "Arena.Audio.MenuMusic.Warpath",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+
+bool FArenaLobbyMusicTimingTest::RunTest(const FString& Parameters)
+{
+	const FString Manifest = FPaths::ProjectContentDir() / GetDefault<UArenaAudioSettings>()->LobbyMusicManifest;
+	const FString Folder = FPaths::GetPath(Manifest);
+	FArenaLobbyMusicGenerator Generator;
+	if (!TestTrue(TEXT("Both PCM24 loops and all 16 overlay routes load"), Generator.LoadTracks(Manifest)))
+	{
+		return false;
+	}
+
+	// Compare the actual mixer output with independent reads of the original, 44-byte-header WAVs.
+	const auto ReadFrame = [this, &Folder](const TCHAR* File, int32 Frame, float* Stereo)
+	{
+		TUniquePtr<FArchive> Reader(IFileManager::Get().CreateFileReader(*(Folder / File)));
+		if (!Reader || Reader->TotalSize() < 44 + (Frame + 1) * 6)
+		{
+			AddError(FString::Printf(TEXT("Missing reference frame %d in %s"), Frame, File));
+			return;
+		}
+		Reader->Seek(44 + Frame * 6);
+		for (int32 Channel = 0; Channel < 2; ++Channel)
+		{
+			uint8 Bytes[3];
+			Reader->Serialize(Bytes, 3);
+			const int32 Value = static_cast<int8>(Bytes[2]) * 65536 + Bytes[1] * 256 + Bytes[0];
+			Stereo[Channel] = static_cast<float>(Value) / 8388608.0f;
+		}
+	};
+
+	int32 Cursor = 0;
+	const auto AdvanceTo = [&Generator, &Cursor](int32 Frame)
+	{
+		float Block[1024];
+		while (Cursor < Frame)
+		{
+			const int32 Frames = FMath::Min(512, Frame - Cursor);
+			Generator.GetNextBuffer(Block, 2 * Frames);
+			Cursor += Frames;
+		}
+	};
+	const auto CheckFrame = [&](int32 Frame, bool bReady, const TCHAR* Overlay, int32 OverlayFrame, float Gain = 1.0f)
+	{
+		AdvanceTo(Frame);
+		float Main[2] = {};
+		float Extra[2] = {};
+		float Mixed[2] = {};
+		ReadFrame(bReady ? TEXT("Ready_Loop.wav") : TEXT("Standby_Loop.wav"), Frame % 3840000, Main);
+		if (Overlay)
+		{
+			ReadFrame(Overlay, OverlayFrame, Extra);
+		}
+		Generator.GetNextBuffer(Mixed, 2);
+		++Cursor;
+		for (int32 Channel = 0; Channel < 2; ++Channel)
+		{
+			const FString Label = FString::Printf(TEXT("PCM frame %d channel %d"), Frame, Channel);
+			TestEqual(Label, Mixed[Channel], Main[Channel] + Extra[Channel] * Gain, 0.0f);
+		}
+	};
+
+	constexpr int32 Rate = 48000;
+	CheckFrame(0, false, nullptr, 0);
+	AdvanceTo(3 * Rate);
+	Generator.RequestReady(true);
+	AdvanceTo(7 * Rate);
+	Generator.RequestReady(false);
+	CheckFrame(9 * Rate, false, nullptr, 0);
+	CheckFrame(10 * Rate + 37, false, nullptr, 0);
+
+	// Late first request at 19.5 s. A reversal after the audible attack queues for 30 s.
+	constexpr int32 Late = 19 * Rate + Rate / 2;
+	const TCHAR* Forward = TEXT("Transitions/Standby_to_Ready_02.wav");
+	AdvanceTo(Late);
+	Generator.RequestReady(true);
+	CheckFrame(Late, false, Forward, 96000, 0.0f);
+	CheckFrame(Late + 120, false, Forward, 96120, 0.5f);
+	CheckFrame(Late + 240, false, Forward, 96240);
+	Generator.RequestReady(false);
+	CheckFrame(20 * Rate - 1, false, Forward, 119999);
+	CheckFrame(20 * Rate, true, Forward, 120000);
+	CheckFrame(22 * Rate + Rate / 2, true, nullptr, 0);
+	CheckFrame(29 * Rate, true, TEXT("Transitions/Ready_to_Standby_03.wav"), 72000);
+	CheckFrame(30 * Rate, false, TEXT("Transitions/Ready_to_Standby_03.wav"), 120000);
+
+	AdvanceTo(73 * Rate);
+	Generator.RequestReady(true);
+	const TCHAR* Wrap = TEXT("Transitions/Standby_to_Ready_08.wav");
+	CheckFrame(79 * Rate, false, Wrap, 72000);
+	CheckFrame(80 * Rate, true, Wrap, 120000);
+	CheckFrame(80 * Rate + 800, true, Wrap, 120800);
+	CheckFrame(83 * Rate, true, nullptr, 0);
 	return true;
 }
 

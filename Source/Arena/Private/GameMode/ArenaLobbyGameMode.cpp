@@ -17,6 +17,7 @@
 #include "Net/DataChannel.h"
 #include "Player/ArenaPlayerState.h"
 #include "Teams/ArenaTeamAgentInterface.h"
+#include "TimerManager.h"
 
 AArenaLobbyGameMode::AArenaLobbyGameMode(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
@@ -74,9 +75,9 @@ void AArenaLobbyGameMode::InitGameState()
 
 void AArenaLobbyGameMode::PreLogin(const FString& Options, const FString& Address, const FUniqueNetIdRepl& UniqueId, FString& ErrorMessage)
 {
-	if (bLobbyClosed)
+	if (bLobbyClosed || IsAdmissionLocked())
 	{
-		ErrorMessage = GetLobbyClosedErrorMessage();
+		ErrorMessage = bLobbyClosed ? GetLobbyClosedErrorMessage() : GetLobbyStartingErrorMessage();
 		FGameModeEvents::GameModePreLoginEvent.Broadcast(this, UniqueId, ErrorMessage);
 		return;
 	}
@@ -101,9 +102,9 @@ void AArenaLobbyGameMode::PreLogin(const FString& Options, const FString& Addres
 APlayerController* AArenaLobbyGameMode::Login(UPlayer* NewPlayer, ENetRole InRemoteRole, const FString& Portal,
 	const FString& Options, const FUniqueNetIdRepl& UniqueId, FString& ErrorMessage)
 {
-	if (bLobbyClosed)
+	if (bLobbyClosed || IsAdmissionLocked())
 	{
-		ErrorMessage = GetLobbyClosedErrorMessage();
+		ErrorMessage = bLobbyClosed ? GetLobbyClosedErrorMessage() : GetLobbyStartingErrorMessage();
 		return nullptr;
 	}
 
@@ -145,6 +146,12 @@ void AArenaLobbyGameMode::PostLogin(APlayerController* NewPlayer)
 	if (bLobbyClosed && !NewPlayer->IsLocalController())
 	{
 		RejectRemotePlayerController(NewPlayer, GetLobbyClosedErrorMessage(), ENetCloseResult::HostClosedConnection);
+		return;
+	}
+
+	if (IsAdmissionLocked() && !NewPlayer->IsLocalController())
+	{
+		RejectRemotePlayerController(NewPlayer, GetLobbyStartingErrorMessage(), ENetCloseResult::JoinFailure);
 		return;
 	}
 
@@ -211,7 +218,7 @@ bool AArenaLobbyGameMode::TryStartGame(const APlayerController* RequestingPlayer
 		return false;
 	}
 
-	const AArenaLobbyGameState* LobbyState = GetGameState<AArenaLobbyGameState>();
+	AArenaLobbyGameState* LobbyState = GetGameState<AArenaLobbyGameState>();
 	const APlayerState* Host = LobbyState ? LobbyState->GetHostPlayerState() : nullptr;
 	if (!IsValid(Host) || RequestingPlayer->PlayerState != Host || !RequestingPlayer->IsLocalController())
 	{
@@ -220,11 +227,64 @@ bool AArenaLobbyGameMode::TryStartGame(const APlayerController* RequestingPlayer
 	}
 
 	UWorld* World = GetWorld();
-	if (!World || !World->NextURL.IsEmpty() || World->IsInSeamlessTravel())
+	if (!World || !World->NextURL.IsEmpty() || World->IsInSeamlessTravel()
+		|| LobbyState->IsCountingDown() || !LobbyState->AreAllPlayersReady())
 	{
 		return false;
 	}
 
+	LobbyState->BeginCountdown(FTimerDelegate::CreateUObject(this, &ThisClass::FinishCountdown));
+	RejectPendingJoins();
+	return true;
+}
+
+bool AArenaLobbyGameMode::IsAdmissionLocked() const
+{
+	const AArenaLobbyGameState* Lobby = GetGameState<AArenaLobbyGameState>();
+	return bStartGameRequested || (Lobby && Lobby->IsCountingDown());
+}
+
+bool AArenaLobbyGameMode::TrySetLobbyReady(AArenaPlayerState* Player, bool bReady)
+{
+	AArenaLobbyGameState* Lobby = GetGameState<AArenaLobbyGameState>();
+	const UWorld* World = GetWorld();
+	if (!HasAuthority() || bLobbyClosed || IsAdmissionLocked() || !Lobby || !World
+		|| !World->NextURL.IsEmpty() || World->IsInSeamlessTravel()
+		|| !IsValid(Player) || Player->IsInactive() || Player->IsOnlyASpectator()
+		|| !IsValid(Lobby->GetHostPlayerState()) || Player == Lobby->GetHostPlayerState()
+		|| !Lobby->HasLobbySlot(Player) || !Lobby->PlayerArray.Contains(Player))
+	{
+		return false;
+	}
+	Lobby->SetPlayerReady(Player, bReady);
+	return true;
+}
+
+void AArenaLobbyGameMode::FinishCountdown()
+{
+	AArenaLobbyGameState* Lobby = GetGameState<AArenaLobbyGameState>();
+	if (!HasAuthority() || !Lobby || !Lobby->IsCountingDown() || bStartGameRequested)
+	{
+		return;
+	}
+
+	UWorld* World = GetWorld();
+	// Seats cannot change while counting down. Releasing any seat cancels the timer.
+	if (!bLobbyClosed && World && World->NextURL.IsEmpty() && !World->IsInSeamlessTravel() && Lobby->AreAllPlayersReady())
+	{
+		RejectPendingJoins();
+		if (TryTravelToMatch(World))
+		{
+			return;
+		}
+	}
+	Lobby->ClearCountdown();
+	Lobby->ForceNetUpdate();
+	Lobby->OnLobbyStateChanged.Broadcast();
+}
+
+bool AArenaLobbyGameMode::TryTravelToMatch(UWorld* World)
+{
 	bStartGameRequested = true;
 	bUseSeamlessTravel = true;
 	SetPreserveTeamOnLobbyPlayers(true);
@@ -334,7 +394,7 @@ EArenaLobbySeatResult AArenaLobbyGameMode::TryMoveToLobbySlot(AArenaPlayerState*
 	AArenaLobbyGameState* LobbyState = GetGameState<AArenaLobbyGameState>();
 	const UWorld* World = GetWorld();
 	if (!HasAuthority() || bLobbyClosed || !LobbyState || !IsValid(Player) || !LobbyState->HasLobbySlot(Player)
-		|| bStartGameRequested || !World || !World->NextURL.IsEmpty() || World->IsInSeamlessTravel()
+		|| IsAdmissionLocked() || !World || !World->NextURL.IsEmpty() || World->IsInSeamlessTravel()
 		|| (TeamId != 1 && TeamId != 2) || !LobbyTeamIds.Contains(static_cast<uint8>(TeamId)))
 	{
 		return EArenaLobbySeatResult::Rejected;
@@ -395,6 +455,11 @@ FString AArenaLobbyGameMode::GetLobbyFullErrorMessage()
 FString AArenaLobbyGameMode::GetLobbyClosedErrorMessage()
 {
 	return TEXT("The host has left and the lobby has been closed.");
+}
+
+FString AArenaLobbyGameMode::GetLobbyStartingErrorMessage()
+{
+	return TEXT("LobbyMatchCountdownStarted");
 }
 
 FString AArenaLobbyGameMode::GetLobbySpectatorRejectedErrorMessage()
@@ -524,22 +589,35 @@ void AArenaLobbyGameMode::DisconnectRemoteClientsForLobbyClose() const
 	TArray<TObjectPtr<UNetConnection>> RemoteConnections = NetDriver->ClientConnections;
 	for (UNetConnection* Connection : RemoteConnections)
 	{
-		if (!IsValid(Connection) || Connection->GetConnectionState() == USOCK_Closed)
+		if (IsValid(Connection))
 		{
-			continue;
+			RejectConnection(Connection, GetLobbyClosedErrorMessage(), ENetCloseResult::HostClosedConnection);
 		}
+	}
+}
 
-		if (Connection->Channels.IsValidIndex(0) && Connection->Channels[0])
+void AArenaLobbyGameMode::RejectPendingJoins()
+{
+	// Login may already have created a controller without admitting it to a seat.
+	const TArray<TWeakObjectPtr<APlayerController>> Pending = PendingPostLoginControllers.Array();
+	for (const TWeakObjectPtr<APlayerController>& Controller : Pending)
+	{
+		RejectRemotePlayerController(Controller.Get(), GetLobbyStartingErrorMessage(), ENetCloseResult::JoinFailure);
+	}
+
+	// A Welcomed client has passed PreLogin but can finish loading after the server travels.
+	const UWorld* World = GetWorld();
+	const UNetDriver* Driver = World ? World->GetNetDriver() : nullptr;
+	if (Driver)
+	{
+		const TArray<TObjectPtr<UNetConnection>> Connections = Driver->ClientConnections;
+		for (UNetConnection* Connection : Connections)
 		{
-			FString FailureMessage = GetLobbyClosedErrorMessage();
-			Connection->SendCloseReason(ENetCloseResult::HostClosedConnection);
-			FNetControlMessage<NMT_Failure>::Send(Connection, FailureMessage);
-			Connection->FlushNet(true);
-			Connection->Close(ENetCloseResult::HostClosedConnection);
-		}
-		else
-		{
-			Connection->SetConnectionState(USOCK_Closed);
+			if (IsValid(Connection) && Connection->ClientLoginState == EClientLoginState::Welcomed
+				&& !IsValid(Connection->PlayerController))
+			{
+				RejectConnection(Connection, GetLobbyStartingErrorMessage(), ENetCloseResult::JoinFailure);
+			}
 		}
 	}
 }
@@ -554,22 +632,28 @@ void AArenaLobbyGameMode::RejectRemotePlayerController(APlayerController* Remote
 
 	if (UNetConnection* Connection = Cast<UNetConnection>(RemotePlayer->Player))
 	{
-		if (Connection->GetConnectionState() != USOCK_Closed)
-		{
-			if (Connection->Channels.IsValidIndex(0) && Connection->Channels[0])
-			{
-				FString FailureCopy = FailureMessage;
-				Connection->SendCloseReason(CloseResult);
-				FNetControlMessage<NMT_Failure>::Send(Connection, FailureCopy);
-				Connection->FlushNet(true);
-				Connection->Close(CloseResult);
-			}
-			else
-			{
-				Connection->SetConnectionState(USOCK_Closed);
-			}
-		}
+		RejectConnection(Connection, FailureMessage, CloseResult);
 	}
 
 	RemotePlayer->Destroy();
+}
+
+void AArenaLobbyGameMode::RejectConnection(UNetConnection* Connection, const FString& FailureMessage, ENetCloseResult CloseResult) const
+{
+	if (Connection->GetConnectionState() == USOCK_Closed)
+	{
+		return;
+	}
+	if (Connection->Channels.IsValidIndex(0) && Connection->Channels[0])
+	{
+		FString FailureCopy = FailureMessage;
+		Connection->SendCloseReason(CloseResult);
+		FNetControlMessage<NMT_Failure>::Send(Connection, FailureCopy);
+		Connection->FlushNet(true);
+		Connection->Close(CloseResult);
+	}
+	else
+	{
+		Connection->SetConnectionState(USOCK_Closed);
+	}
 }

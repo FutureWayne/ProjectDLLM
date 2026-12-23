@@ -37,8 +37,33 @@ void AArenaPlayerState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Ou
 
 void AArenaPlayerState::RequestLobbySlot(int32 TeamId, int32 SlotIndex, FSimpleDelegate OnSlotTaken)
 {
-	LobbySlotTakenCallback = MoveTemp(OnSlotTaken);
-	ServerRequestLobbySlot(TeamId, SlotIndex, ++LobbySlotRequestId);
+	if (const AArenaLobbyGameState* Lobby = GetWorld()->GetGameState<AArenaLobbyGameState>())
+	{
+		LobbySlotTakenCallback = MoveTemp(OnSlotTaken);
+		ServerRequestLobbySlot(TeamId, SlotIndex, ++LobbySlotRequestId, Lobby->GetCountdownGeneration());
+	}
+}
+
+void AArenaPlayerState::RequestLobbyReady(bool bReady)
+{
+	if (const AArenaLobbyGameState* Lobby = GetWorld()->GetGameState<AArenaLobbyGameState>())
+	{
+		ServerRequestLobbyReady(bReady, Lobby->GetCountdownGeneration());
+	}
+}
+
+void AArenaPlayerState::ServerRequestLobbyReady_Implementation(bool bReady, uint32 CountdownGeneration)
+{
+	const APlayerController* Controller = GetPlayerController();
+	const AArenaLobbyGameState* State = GetWorld()->GetGameState<AArenaLobbyGameState>();
+	if (!IsValid(Controller) || Controller->PlayerState != this || !State || CountdownGeneration != State->GetCountdownGeneration())
+	{
+		return;
+	}
+	if (AArenaLobbyGameMode* Lobby = GetWorld()->GetAuthGameMode<AArenaLobbyGameMode>())
+	{
+		Lobby->TrySetLobbyReady(this, bReady);
+	}
 }
 
 void AArenaPlayerState::ClearLobbySlotCallback(const UObject* Listener)
@@ -49,10 +74,11 @@ void AArenaPlayerState::ClearLobbySlotCallback(const UObject* Listener)
 	}
 }
 
-void AArenaPlayerState::ServerRequestLobbySlot_Implementation(int32 TeamId, int32 SlotIndex, uint32 RequestId)
+void AArenaPlayerState::ServerRequestLobbySlot_Implementation(int32 TeamId, int32 SlotIndex, uint32 RequestId, uint32 CountdownGeneration)
 {
 	const APlayerController* Controller = GetPlayerController();
-	if (!IsValid(Controller) || Controller->PlayerState != this)
+	const AArenaLobbyGameState* State = GetWorld()->GetGameState<AArenaLobbyGameState>();
+	if (!IsValid(Controller) || Controller->PlayerState != this || !State || CountdownGeneration != State->GetCountdownGeneration())
 	{
 		return;
 	}
