@@ -54,7 +54,6 @@
 #include "MovieScene.h"
 #include "Rendering/DrawElements.h"
 #include "RenderingThread.h"
-#include "Serialization/BufferArchive.h"
 #include "ShaderCompiler.h"
 #include "Slate/WidgetRenderer.h"
 #include "Types/PaintArgs.h"
@@ -66,6 +65,7 @@
 #include "UI/ArenaStartupWidget.h"
 #include "UI/ArenaTabButtonBase.h"
 #include "UI/ArenaUIColorLibrary.h"
+#include "UObject/UnrealType.h"
 #include "Widgets/Input/SEditableText.h"
 #include "Widgets/SVirtualWindow.h"
 #include "Widgets/SWidget.h"
@@ -138,6 +138,26 @@ namespace ArenaFrontEndMenuTests
 			&& FMath::IsNearlyEqual(Actual.B, Expected.B, 0.01f);
 	}
 
+	void SavePreviewPng(const FString& FileName, UTextureRenderTarget2D* Target, const TArray<FColor>& Pixels)
+	{
+		// Save only encoded bytes. ExportRenderTarget2DAsPNG also serializes unused capacity in UE 5.9.
+		TArray64<uint8> PngBytes;
+		FImageUtils::PNGCompressImageArray(Target->SizeX, Target->SizeY, Pixels, PngBytes);
+		const FString OutPath = FPaths::ProjectSavedDir() / TEXT("FrontEndPreview") / FileName;
+		IFileManager::Get().MakeDirectory(*FPaths::GetPath(OutPath), true);
+		FFileHelper::SaveArrayToFile(PngBytes, *OutPath);
+	}
+
+	void SavePreviewPng(const FString& FileName, UTextureRenderTarget2D* Target)
+	{
+		FTextureRenderTargetResource* Resource = Target->GameThread_GetRenderTargetResource();
+		TArray<FColor> Pixels;
+		if (Resource && Resource->ReadPixels(Pixels))
+		{
+			SavePreviewPng(FileName, Target, Pixels);
+		}
+	}
+
 	void CapturePreviewIfRendering(UUserWidget* Widget, const FString& FileName, float WarmupDeltaSeconds = 0.0f, bool bGammaCorrect = false)
 	{
 		if (!FApp::CanEverRender() || !Widget)
@@ -178,12 +198,7 @@ namespace ArenaFrontEndMenuTests
 		// Keep the output target linear when Slate has already applied the display transfer function.
 		Renderer.DrawWidget(RenderTarget, SlateWidget, DrawSize, 0.0f);
 		FlushRenderingCommands();
-		FBufferArchive PngBytes;
-		if (FImageUtils::ExportRenderTarget2DAsPNG(RenderTarget, PngBytes))
-		{
-			const FString OutPath = FPaths::ProjectSavedDir() / TEXT("FrontEndPreview") / FileName;
-			FFileHelper::SaveArrayToFile(PngBytes, *OutPath);
-		}
+		SavePreviewPng(FileName, RenderTarget);
 	}
 }
 
@@ -224,7 +239,7 @@ bool FArenaFrontEndStartupLifecycleTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Activated startup screen is hit-testable Visible for click-to-start"),
 		StartupWidget->GetVisibility(), ESlateVisibility::Visible);
 	TestTrue(TEXT("Startup screen supports keyboard focus"), StartupWidget->IsFocusable());
-	ArenaFrontEndMenuTests::CapturePreviewIfRendering(StartupWidget, TEXT("startup-waiting.png"));
+	ArenaFrontEndMenuTests::CapturePreviewIfRendering(StartupWidget, TEXT("startup-waiting.png"), 0.0f, true);
 
 	const FArenaStartupStatusSnapshot InitialSnapshot = StartupWidget->GetStartupSnapshot();
 	TestEqual(TEXT("Initial state is WaitingForInput"), InitialSnapshot.State, EArenaStartupState::WaitingForInput);
@@ -267,25 +282,10 @@ bool FArenaFrontEndStartupLifecycleTest::RunTest(const FString& Parameters)
 
 	if (UUserWidget* BrandTitle = Cast<UUserWidget>(StartupWidget->GetWidgetFromName(TEXT("BrandTitleWidget"))))
 	{
-		if (UImage* Slashes = Cast<UImage>(BrandTitle->GetWidgetFromName(TEXT("SlashesImage"))))
-		{
-			UMaterialInstanceDynamic* Mid = Slashes->GetDynamicMaterial();
-			if (TestNotNull(TEXT("BrandTitle SlashesImage dynamic material exists"), Mid))
-			{
-				FLinearColor AccentColor = FLinearColor::Transparent;
-				float ModeValue = -1.0f;
-				TestTrue(TEXT("BrandTitle SlashesImage AccentColor matches Shared.Text"),
-					Mid->GetVectorParameterValue(FMaterialParameterInfo(TEXT("AccentColor")), AccentColor)
-					&& ArenaFrontEndMenuTests::CheckColorClose(AccentColor, SharedPalette.Text));
-				TestTrue(TEXT("BrandTitle SlashesImage Mode is 3 (fading slanted bars)"),
-					Mid->GetScalarParameterValue(FMaterialParameterInfo(TEXT("Mode")), ModeValue)
-					&& FMath::IsNearlyEqual(ModeValue, 3.0f, 0.01f));
-			}
-		}
-		else
-		{
-			AddError(TEXT("SlashesImage widget missing from BrandTitleWidget"));
-		}
+		TestNotNull(TEXT("Brand title retains PROJECT"), BrandTitle->GetWidgetFromName(TEXT("HeroEyebrow")));
+		TestNotNull(TEXT("Brand title retains MAYHEM"), BrandTitle->GetWidgetFromName(TEXT("HeroTitle")));
+		TestNull(TEXT("Brand title has no loading mark"), BrandTitle->GetWidgetFromName(TEXT("SlashesImage")));
+		TestNull(TEXT("Brand title reserves no icon space"), BrandTitle->GetWidgetFromName(TEXT("SlashesSizeBox")));
 
 		if (UImage* ClashBar = Cast<UImage>(BrandTitle->GetWidgetFromName(TEXT("ClashBarImage"))))
 		{
@@ -924,7 +924,7 @@ bool FArenaFrontEndMainMenuLifecycleTest::RunTest(const FString& Parameters)
 		QuickBlade->SetBusy(true, FText::FromString(TEXT("MATCHMAKING")));
 		TestTrue(TEXT("QuickplayButton reports busy"), QuickBlade->GetIsBusy());
 		TestFalse(TEXT("QuickplayButton interaction disabled while busy"), QuickBlade->IsInteractionEnabled());
-		ArenaFrontEndMenuTests::CapturePreviewIfRendering(MainMenu, TEXT("mainmenu-busy.png"));
+		ArenaFrontEndMenuTests::CapturePreviewIfRendering(MainMenu, TEXT("mainmenu-busy.png"), 0.0f, true);
 
 		if (UWidget* Spinner = QuickBlade->GetWidgetFromName(TEXT("BusySpinnerImage")))
 		{
@@ -1361,12 +1361,7 @@ bool FArenaBoundActionButtonVisualsTest::RunTest(const FString& Parameters)
 						FlushRenderingCommands();
 						if (RT)
 						{
-							FBufferArchive PngBytes;
-							if (FImageUtils::ExportRenderTarget2DAsPNG(RT, PngBytes))
-							{
-								const FString OutPath = FPaths::ProjectSavedDir() / TEXT("FrontEndPreview") / FileName;
-								FFileHelper::SaveArrayToFile(PngBytes, *OutPath);
-							}
+							ArenaFrontEndMenuTests::SavePreviewPng(FileName, RT);
 						}
 					};
 
@@ -1903,7 +1898,11 @@ bool FArenaSessionBrowserDebugCommandsTest::RunTest(const FString& Parameters)
 	}
 	TestNull(TEXT("DeploySlash0 decorative mark removed"), Browser->GetWidgetFromName(TEXT("DeploySlash0")));
 	TestNull(TEXT("FooterSlash0 decorative mark removed"), Browser->GetWidgetFromName(TEXT("FooterSlash0")));
-	TestNotNull(TEXT("HeaderSlash0 title eyebrow mark retained"), Browser->GetWidgetFromName(TEXT("HeaderSlash0")));
+	for (int32 Index = 0; Index < 3; ++Index)
+	{
+		const FString Name = FString::Printf(TEXT("HeaderSlash%d"), Index);
+		TestNull(Name + TEXT(" decorative mark removed"), Browser->GetWidgetFromName(*Name));
+	}
 	if (FApp::CanEverRender())
 	{
 		ArenaFrontEndMenuTests::CapturePreviewIfRendering(Browser, TEXT("browser-searching.png"), 0.0f, true);
@@ -1978,33 +1977,38 @@ bool FArenaFrontEndSlashLoaderVisualsTest::RunTest(const FString& Parameters)
 	const FArenaFactionPalette Team1Palette = UArenaUIColorLibrary::GetTeamPalette(1);
 	const FArenaFactionPalette Team2Palette = UArenaUIColorLibrary::GetTeamPalette(2);
 
-	auto CheckPaletteColors = [this, Mid](const FString& ContextLabel, const FLinearColor& ExpectedAccent, const FLinearColor& ExpectedMuted, const FLinearColor& ExpectedGlow)
+	auto CheckPaletteColors = [this, Mid](const FString& ContextLabel, const FArenaFactionPalette& Left,
+		const FArenaFactionPalette& Right, const FLinearColor& Core)
 	{
-		FLinearColor Accent = FLinearColor::Transparent;
-		FLinearColor Muted = FLinearColor::Transparent;
-		FLinearColor Glow = FLinearColor::Transparent;
-		TestTrue(ContextLabel + TEXT(" AccentColor matches palette"),
-			Mid->GetVectorParameterValue(FMaterialParameterInfo(TEXT("AccentColor")), Accent)
-			&& ArenaFrontEndMenuTests::CheckColorClose(Accent, ExpectedAccent));
-		TestTrue(ContextLabel + TEXT(" MutedColor matches palette"),
-			Mid->GetVectorParameterValue(FMaterialParameterInfo(TEXT("MutedColor")), Muted)
-			&& ArenaFrontEndMenuTests::CheckColorClose(Muted, ExpectedMuted));
-		TestTrue(ContextLabel + TEXT(" GlowColor matches palette"),
-			Mid->GetVectorParameterValue(FMaterialParameterInfo(TEXT("GlowColor")), Glow)
-			&& ArenaFrontEndMenuTests::CheckColorClose(Glow, ExpectedGlow));
+		auto CheckColor = [this, Mid, &ContextLabel](const TCHAR* Parameter, const FLinearColor& Expected)
+		{
+			FLinearColor Actual = FLinearColor::Transparent;
+			TestTrue(ContextLabel + TEXT(" ") + Parameter,
+				Mid->GetVectorParameterValue(FMaterialParameterInfo(Parameter), Actual)
+				&& ArenaFrontEndMenuTests::CheckColorClose(Actual, Expected));
+		};
+
+		CheckColor(TEXT("LeftColor"), Left.Primary);
+		CheckColor(TEXT("RightColor"), Right.Primary);
+		CheckColor(TEXT("LeftHighlight"), Left.Highlight);
+		CheckColor(TEXT("RightHighlight"), Right.Highlight);
+		CheckColor(TEXT("CoreColor"), Core);
 	};
 
-	// Default neutral palette (TeamId = 0)
-	CheckPaletteColors(TEXT("Default neutral"), SharedPalette.Text, SharedPalette.TextMuted, SharedPalette.Text);
+	CheckPaletteColors(TEXT("Default opposing arcs"), Team1Palette, Team2Palette, SharedPalette.Text);
 
 	float WidthPx = 0.0f;
 	float HeightPx = 0.0f;
 	float Speed = 0.0f;
-	float MinScale = 0.0f;
-	TestTrue(TEXT("Default WidthPx is 80"), Mid->GetScalarParameterValue(FMaterialParameterInfo(TEXT("WidthPx")), WidthPx) && FMath::IsNearlyEqual(WidthPx, 80.0f, 0.01f));
-	TestTrue(TEXT("Default HeightPx is 25"), Mid->GetScalarParameterValue(FMaterialParameterInfo(TEXT("HeightPx")), HeightPx) && FMath::IsNearlyEqual(HeightPx, 25.0f, 0.01f));
-	TestTrue(TEXT("Default Speed is 0.85"), Mid->GetScalarParameterValue(FMaterialParameterInfo(TEXT("Speed")), Speed) && FMath::IsNearlyEqual(Speed, 0.85f, 0.01f));
-	TestTrue(TEXT("Default MinScale is 0.48"), Mid->GetScalarParameterValue(FMaterialParameterInfo(TEXT("MinScale")), MinScale) && FMath::IsNearlyEqual(MinScale, 0.48f, 0.01f));
+	float TimeOffset = 0.0f;
+	TestTrue(TEXT("Default mark has a square layout"),
+		Mid->GetScalarParameterValue(FMaterialParameterInfo(TEXT("WidthPx")), WidthPx)
+		&& Mid->GetScalarParameterValue(FMaterialParameterInfo(TEXT("HeightPx")), HeightPx)
+		&& WidthPx > 0.0f && FMath::IsNearlyEqual(WidthPx, HeightPx));
+	TestTrue(TEXT("Default rotation lasts 1.2 seconds"),
+		Mid->GetScalarParameterValue(FMaterialParameterInfo(TEXT("Speed")), Speed) && FMath::IsNearlyEqual(Speed, 1.0f / 1.2f, 0.001f));
+	TestTrue(TEXT("Default rotation starts at zero phase"),
+		Mid->GetScalarParameterValue(FMaterialParameterInfo(TEXT("TimeOffset")), TimeOffset) && FMath::IsNearlyZero(TimeOffset, 0.001f));
 
 	// Exercise Blueprint setter functions via UFunction reflection
 	auto CallSetTeamId = [this, LoaderWidget](int32 InTeamId)
@@ -2064,19 +2068,22 @@ bool FArenaFrontEndSlashLoaderVisualsTest::RunTest(const FString& Parameters)
 	};
 
 	CallSetTeamId(1);
-	CheckPaletteColors(TEXT("Team 1 Orange"), Team1Palette.Primary, Team1Palette.Muted, Team1Palette.Highlight);
+	CheckPaletteColors(TEXT("Team 1 Orange"), Team1Palette, Team1Palette, Team1Palette.Core);
 
 	CallSetTeamId(2);
-	CheckPaletteColors(TEXT("Team 2 Cyan"), Team2Palette.Primary, Team2Palette.Muted, Team2Palette.Highlight);
+	CheckPaletteColors(TEXT("Team 2 Cyan"), Team2Palette, Team2Palette, Team2Palette.Core);
 
-	CallSetTeamId(0);
-	CheckPaletteColors(TEXT("Restored neutral"), SharedPalette.Text, SharedPalette.TextMuted, SharedPalette.Text);
-
+	FArenaFactionPalette WarningPalette;
+	WarningPalette.Primary = SharedPalette.Critical;
+	WarningPalette.Highlight = SharedPalette.Critical;
 	CallSetUseCriticalColor(true);
-	CheckPaletteColors(TEXT("Critical destructive state"), SharedPalette.Critical, SharedPalette.TextMuted, SharedPalette.Critical);
+	CheckPaletteColors(TEXT("Critical overrides team"), WarningPalette, WarningPalette, SharedPalette.Text);
 
 	CallSetUseCriticalColor(false);
-	CheckPaletteColors(TEXT("Restored from critical"), SharedPalette.Text, SharedPalette.TextMuted, SharedPalette.Text);
+	CheckPaletteColors(TEXT("Restored from critical"), Team2Palette, Team2Palette, Team2Palette.Core);
+
+	CallSetTeamId(0);
+	CheckPaletteColors(TEXT("Restored opposing arcs"), Team1Palette, Team2Palette, SharedPalette.Text);
 
 	// Verify replaced pages and foundation widgets instantiate W_ArenaSlashLoader in their loading slots.
 	auto VerifyReplacedSlot = [this, &Context, LoaderClass](const TCHAR* WidgetAssetPath, const TCHAR* SlotWidgetName, bool bCapturePreview = false, const TCHAR* PreviewFileName = nullptr)
@@ -2097,20 +2104,52 @@ bool FArenaFrontEndSlashLoaderVisualsTest::RunTest(const FString& Parameters)
 		UWidget* SlotWidget = HostWidget->GetWidgetFromName(SlotWidgetName);
 		if (TestNotNull(FString::Printf(TEXT("%s contains %s"), WidgetAssetPath, SlotWidgetName), SlotWidget))
 		{
-			TestTrue(FString::Printf(TEXT("%s::%s is W_ArenaSlashLoader"), WidgetAssetPath, SlotWidgetName),
-				SlotWidget->IsA(LoaderClass));
+			const FString Label = FString::Printf(TEXT("%s::%s"), WidgetAssetPath, SlotWidgetName);
+			if (TestTrue(Label + TEXT(" is W_ArenaSlashLoader"), SlotWidget->IsA(LoaderClass)))
+			{
+				UUserWidget* Indicator = CastChecked<UUserWidget>(SlotWidget);
+				USizeBox* Box = Cast<USizeBox>(Indicator->GetWidgetFromName(TEXT("LoaderSizeBox")));
+				TestTrue(Label + TEXT(" has a square indicator"), Box && Box->GetWidthOverride() > 0.0f
+					&& FMath::IsNearlyEqual(Box->GetWidthOverride(), Box->GetHeightOverride()));
+				const FNumericProperty* AnimationSpeed = FindFProperty<FNumericProperty>(LoaderClass, TEXT("AnimationSpeed"));
+				TestTrue(Label + TEXT(" rotates every 1.2 seconds"), AnimationSpeed && AnimationSpeed->IsFloatingPoint()
+					&& FMath::IsNearlyEqual(AnimationSpeed->GetFloatingPointPropertyValue(AnimationSpeed->ContainerPtrToValuePtr<void>(Indicator)), 1.0 / 1.2, 0.001));
+			}
 		}
 
 		if (bCapturePreview && PreviewFileName && FApp::CanEverRender())
 		{
-			ArenaFrontEndMenuTests::CapturePreviewIfRendering(HostWidget, PreviewFileName);
+			ArenaFrontEndMenuTests::CapturePreviewIfRendering(HostWidget, PreviewFileName, 0.0f, true);
+			if (SlotWidget && FCString::Strcmp(SlotWidgetName, TEXT("LoadingIndicator")) == 0)
+			{
+				UWidget* Label = HostWidget->GetWidgetFromName(TEXT("LoadingLabel"));
+				if (TestNotNull(TEXT("Loading screen caption exists"), Label))
+				{
+					const FGeometry& IconGeometry = SlotWidget->GetCachedGeometry();
+					const FGeometry& LabelGeometry = Label->GetCachedGeometry();
+					const FVector2D IconCenter = IconGeometry.LocalToAbsolute(IconGeometry.GetLocalSize() * 0.5);
+					const FVector2D LabelCenter = LabelGeometry.LocalToAbsolute(LabelGeometry.GetLocalSize() * 0.5);
+					const FGeometry& Screen = HostWidget->GetCachedGeometry();
+					const FVector2D ScreenCenter = Screen.LocalToAbsolute(Screen.GetLocalSize() * 0.5);
+					TestTrue(TEXT("Loading symbol and caption share the screen centerline"),
+						FMath::IsNearlyEqual(IconCenter.X, ScreenCenter.X, 1.0)
+						&& FMath::IsNearlyEqual(LabelCenter.X, ScreenCenter.X, 1.0));
+					TestTrue(TEXT("Loading symbol sits above its caption without overlap"),
+						IconGeometry.LocalToAbsolute(IconGeometry.GetLocalSize()).Y
+						<= LabelGeometry.LocalToAbsolute(FVector2D::ZeroVector).Y + 0.5);
+				}
+			}
 		}
 	};
 
-	VerifyReplacedSlot(TEXT("/Game/UI/Foundation/Dialogs/W_ProgressDialog.W_ProgressDialog_C"), TEXT("ProgressSpinner"), true, TEXT("progress-dialog-slash-loader.png"));
+	VerifyReplacedSlot(TEXT("/Game/UI/Foundation/Dialogs/W_ProgressDialog.W_ProgressDialog_C"), TEXT("ProgressSpinner"), true, TEXT("progress-dialog-ring.png"));
+	VerifyReplacedSlot(TEXT("/Game/UI/Foundation/LoadingScreen/W_ArenaLoadingScreen.W_ArenaLoadingScreen_C"), TEXT("LoadingIndicator"), true, TEXT("loading-screen-ring.png"));
+	VerifyReplacedSlot(TEXT("/Game/UI/Menu/Menu/W_ExperienceSelectionScreen.W_ExperienceSelectionScreen_C"), TEXT("ProgressSpinner"));
+	VerifyReplacedSlot(TEXT("/Game/UI/Menu/Menu/W_SessionBrowserScreen.W_SessionBrowserScreen_C"), TEXT("ListRefreshLoader"));
+	VerifyReplacedSlot(TEXT("/Game/UI/Foundation/BasicUMG/Buttons/W_ArenaTabButton.W_ArenaTabButton_C"), TEXT("BusySpinnerImage"));
 	VerifyReplacedSlot(TEXT("/Game/UI/Menu/W_ArenaStartup.W_ArenaStartup_C"), TEXT("LoadingSpinnerImage"));
 	VerifyReplacedSlot(TEXT("/Game/UI/Menu/W_MainMenu.W_MainMenu_C"), TEXT("LinkBusySpinner"));
-	VerifyReplacedSlot(TEXT("/Game/UI/Menu/Lobby/W_LobbyPlayerList.W_LobbyPlayerList_C"), TEXT("GuestWaitSpinner"), true, TEXT("lobby-slash-loader.png"));
+	VerifyReplacedSlot(TEXT("/Game/UI/Menu/Lobby/W_LobbyPlayerList.W_LobbyPlayerList_C"), TEXT("GuestWaitSpinner"), true, TEXT("lobby-ring.png"));
 	VerifyReplacedSlot(TEXT("/Game/UI/Foundation/BasicUMG/Buttons/W_ArenaMenuNavBlade.W_ArenaMenuNavBlade_C"), TEXT("BusySpinnerImage"));
 	VerifyReplacedSlot(TEXT("/Game/UI/Foundation/BasicUMG/Buttons/W_ArenaGhostButton.W_ArenaGhostButton_C"), TEXT("BusySpinnerImage"));
 	VerifyReplacedSlot(TEXT("/Game/UI/Foundation/BasicUMG/Buttons/W_ArenaIconButton.W_ArenaIconButton_C"), TEXT("BusySpinnerImage"));
@@ -2130,114 +2169,147 @@ bool FArenaFrontEndSlashLoaderVisualsTest::RunTest(const FString& Parameters)
 
 	if (FApp::CanEverRender())
 	{
-		// Wrap W_ArenaSlashLoader inside an opaque Shared.Background border so Slate composites it with real GPU blending.
+		// Use a 100px mark to sample positions in the design's 100-unit coordinate space.
+		constexpr int32 Side = 100;
+		constexpr int32 Padding = 12;
+		constexpr int32 Extent = Side + Padding * 2;
+		CallSetIndicatorSize(FVector2D(Side, Side));
 		UBorder* Backdrop = NewObject<UBorder>(LoaderWidget);
 		Backdrop->SetBrushColor(SharedPalette.Background);
-		Backdrop->SetPadding(FMargin(20.0f));
+		Backdrop->SetPadding(FMargin(Padding));
 		Backdrop->SetHorizontalAlignment(HAlign_Center);
 		Backdrop->SetVerticalAlignment(VAlign_Center);
 		Backdrop->SetContent(LoaderWidget);
 		TSharedRef<SWidget> PreviewSlate = Backdrop->TakeWidget();
 
-		const int32 TargetW = 200;
-		const int32 TargetH = 90;
-		const FVector2D DrawSize(static_cast<float>(TargetW), static_cast<float>(TargetH));
+		const FVector2D DrawSize(Extent, Extent);
 		UTextureRenderTarget2D* RenderTarget = FWidgetRenderer::CreateTargetFor(DrawSize, TF_Bilinear, false);
-		if (TestNotNull(TEXT("RenderTarget created for slash loader"), RenderTarget))
+		if (!TestNotNull(TEXT("RenderTarget created for ring loader"), RenderTarget))
 		{
-			FWidgetRenderer Renderer(false, true);
+			return false;
+		}
 
-			auto CapturePhase = [&](float PhaseOffset, const FString& OutFileName, double& OutLeftSum, double& OutMidSum, double& OutRightSum)
+		FWidgetRenderer Renderer(false, true);
+		Renderer.DrawWidget(RenderTarget, PreviewSlate, DrawSize, 0.0f);
+		FlushRenderingCommands();
+		FAssetCompilingManager::Get().FinishAllCompilation();
+		if (GShaderCompilingManager)
+		{
+			GShaderCompilingManager->FinishAllCompilation();
+		}
+
+		TArray<FColor> Pixels;
+		auto CapturePhase = [&](float Phase, const TCHAR* FileName)
+		{
+			Mid->SetScalarParameterValue(TEXT("TimeOffset"), Phase);
+			Renderer.DrawWidget(RenderTarget, PreviewSlate, DrawSize, 0.0f);
+			FlushRenderingCommands();
+			FTextureRenderTargetResource* Resource = RenderTarget->GameThread_GetRenderTargetResource();
+			Pixels.Reset();
+			if (!Resource || !Resource->ReadPixels(Pixels) || Pixels.Num() != Extent * Extent)
 			{
-				Mid->SetScalarParameterValue(TEXT("TimeOffset"), PhaseOffset);
-				for (int32 Warmup = 0; Warmup < 3; ++Warmup)
-				{
-					Renderer.DrawWidget(RenderTarget, PreviewSlate, DrawSize, 0.0f);
-					FlushRenderingCommands();
-					FAssetCompilingManager::Get().FinishAllCompilation();
-					if (GShaderCompilingManager)
-					{
-						GShaderCompilingManager->FinishAllCompilation();
-					}
-				}
+				AddError(FString::Printf(TEXT("Could not read ring at phase %.3f"), Phase));
+				Pixels.Init(FColor::Black, Extent * Extent);
+				return;
+			}
 
-				Renderer.DrawWidget(RenderTarget, PreviewSlate, DrawSize, 0.0f);
-				FlushRenderingCommands();
+			ArenaFrontEndMenuTests::SavePreviewPng(FileName, RenderTarget, Pixels);
+		};
 
-				FTextureRenderTargetResource* RtResource = RenderTarget->GameThread_GetRenderTargetResource();
-				TArray<FColor> Pixels;
-				if (RtResource && RtResource->ReadPixels(Pixels) && Pixels.Num() == TargetW * TargetH)
-				{
-					OutLeftSum = 0.0;
-					OutMidSum = 0.0;
-					OutRightSum = 0.0;
+		auto Sample = [&Pixels](int32 X, int32 Y)
+		{
+			return Pixels[(Padding + Y) * Extent + Padding + X];
+		};
+		auto IsCore = [](FColor Pixel)
+		{
+			return Pixel.R > 135 && Pixel.G > 135 && Pixel.B > 135;
+		};
+		auto IsOrange = [](FColor Pixel)
+		{
+			return Pixel.R > 150 && Pixel.R > Pixel.B + 50;
+		};
+		auto IsCyan = [](FColor Pixel)
+		{
+			return Pixel.B > 150 && Pixel.B > Pixel.R + 50;
+		};
 
-					// Sample baseline background color from corner (0, 0)
-					const FColor BgPx = Pixels[0];
+		auto IsDark = [](FColor Pixel)
+		{
+			return Pixel.R < 80 && Pixel.G < 80 && Pixel.B < 80;
+		};
 
-					// Loader occupies [20..180] in X (width 160); partition into 3 vertical bands around the 3 slashes.
-					const int32 LoaderLeft = 20;
-					const int32 LoaderWidth = 160;
-					const int32 LeftEnd = LoaderLeft + FMath::RoundToInt(LoaderWidth * 0.38f);
-					const int32 MidEnd = LoaderLeft + FMath::RoundToInt(LoaderWidth * 0.62f);
+		CapturePhase(0.0f, TEXT("ring-start.png"));
+		TestTrue(TEXT("Orange starts left of cyan"), IsOrange(Sample(12, 50)) && IsCyan(Sample(87, 50)));
+		TestTrue(TEXT("Ring center and opposite gaps remain open"),
+			IsDark(Sample(50, 50)) && IsDark(Sample(50, 12)) && IsDark(Sample(49, 87)));
+		TestTrue(TEXT("Both leading ends glow"), IsCore(Sample(40, 13)) && IsCore(Sample(59, 86)));
+		const FColor OrangeTail = Sample(40, 86);
+		const FColor CyanTail = Sample(59, 13);
+		TestTrue(TEXT("Trailing ends fade without losing their colors"),
+			OrangeTail.R > OrangeTail.B + 20 && OrangeTail.R < 130
+			&& CyanTail.B > CyanTail.R + 20 && CyanTail.B < 130);
 
-					for (int32 Y = 16; Y < TargetH - 16; ++Y)
-					{
-						for (int32 X = LoaderLeft; X < LoaderLeft + LoaderWidth; ++X)
-						{
-							const FColor& Px = Pixels[Y * TargetW + X];
-							const double DeltaR = FMath::Max(0, static_cast<int32>(Px.R) - static_cast<int32>(BgPx.R));
-							const double DeltaG = FMath::Max(0, static_cast<int32>(Px.G) - static_cast<int32>(BgPx.G));
-							const double DeltaB = FMath::Max(0, static_cast<int32>(Px.B) - static_cast<int32>(BgPx.B));
-							const double Energy = DeltaR + DeltaG + DeltaB;
-							if (X < LeftEnd)
-							{
-								OutLeftSum += Energy;
-							}
-							else if (X < MidEnd)
-							{
-								OutMidSum += Energy;
-							}
-							else
-							{
-								OutRightSum += Energy;
-							}
-						}
-					}
-				}
+		// Normalize the radial intensity by its peak to distinguish taper from fading.
+		auto MeasureWidth = [&Sample](bool bOrange, double Angle)
+		{
+			const double Radians = FMath::DegreesToRadians(Angle);
+			int32 Total = 0;
+			int32 Peak = 0;
+			for (int32 Radius = 26; Radius < 49; ++Radius)
+			{
+				const int32 X = FMath::FloorToInt(50.0 - (Radius + 0.5) * FMath::Cos(Radians));
+				const int32 Y = FMath::FloorToInt(50.0 + (Radius + 0.5) * FMath::Sin(Radians));
+				const int32 Intensity = bOrange ? Sample(X, Y).R : Sample(Side - 1 - X, Side - 1 - Y).B;
+				Total += Intensity;
+				Peak = FMath::Max(Peak, Intensity);
+			}
+			return static_cast<float>(Total) / FMath::Max(Peak, 1);
+		};
+		for (const bool bOrange : { true, false })
+		{
+			const float HeadWidth = MeasureWidth(bOrange, -52.0);
+			const float MiddleWidth = MeasureWidth(bOrange, 0.0);
+			const float TailWidth = MeasureWidth(bOrange, 52.0);
+			TestTrue(FString::Printf(TEXT("%s arc tapers from head to tail (%.1f, %.1f, %.1f px)"),
+				bOrange ? TEXT("Orange") : TEXT("Cyan"), HeadWidth, MiddleWidth, TailWidth),
+				HeadWidth > MiddleWidth + 0.5f && MiddleWidth > TailWidth + 0.5f && TailWidth > 1.0f && MiddleWidth < 7.0f);
+		}
 
-				FBufferArchive PngBytes;
-				if (FImageUtils::ExportRenderTarget2DAsPNG(RenderTarget, PngBytes))
-				{
-					const FString OutPath = FPaths::ProjectSavedDir() / TEXT("FrontEndPreview") / OutFileName;
-					IFileManager::Get().MakeDirectory(*FPaths::GetPath(OutPath), true);
-					FFileHelper::SaveArrayToFile(PngBytes, *OutPath);
-				}
-			};
+		const TArray<FColor> FirstFrame = Pixels;
+		CapturePhase(0.25f, TEXT("ring-quarter.png"));
+		TestTrue(TEXT("Quarter turn carries orange clockwise to the top and cyan to the bottom"),
+			IsOrange(Sample(50, 12)) && IsCyan(Sample(49, 87)));
+		TestTrue(TEXT("Leading glow rotates with the two arcs"), IsCore(Sample(86, 40)) && IsCore(Sample(13, 59)));
+		TestTrue(TEXT("Gaps rotate to the sides"), IsDark(Sample(12, 50)) && IsDark(Sample(87, 49)));
+		CapturePhase(0.5f, TEXT("ring-half.png"));
+		TestTrue(TEXT("Half turn exchanges the two arc colors"), IsCyan(Sample(12, 50)) && IsOrange(Sample(87, 50)));
+		CapturePhase(1.0f, TEXT("ring-loop.png"));
+		TestTrue(TEXT("One full rotation rejoins the first frame"), Pixels == FirstFrame);
 
-			double L0 = 0.0, M0 = 0.0, R0 = 0.0;
-			CapturePhase(0.00f, TEXT("slash-loader-phase0-left.png"), L0, M0, R0);
-			TestTrue(FString::Printf(TEXT("Phase 0.00 peaks on left slash (L=%.0f M=%.0f R=%.0f)"), L0, M0, R0), L0 > M0 && L0 > R0 && L0 > 0.0);
+		for (const int32 IndicatorSide : { 16, 24 })
+		{
+			CallSetIndicatorSize(FVector2D(IndicatorSide, IndicatorSide));
+			CapturePhase(0.41f, *FString::Printf(TEXT("ring-%dpx.png"), IndicatorSide));
+			TestTrue(FString::Printf(TEXT("%dpx mark preserves both arc colors"), IndicatorSide),
+				Pixels.ContainsByPredicate(IsOrange) && Pixels.ContainsByPredicate(IsCyan));
+		}
+		CallSetIndicatorSize(FVector2D(Side, Side));
 
-			double L1 = 0.0, M1 = 0.0, R1 = 0.0;
-			CapturePhase(0.18f, TEXT("slash-loader-phase1-mid.png"), L1, M1, R1);
-			TestTrue(FString::Printf(TEXT("Phase 0.18 peaks on middle slash (L=%.0f M=%.0f R=%.0f)"), L1, M1, R1), M1 > L1 && M1 > R1);
-
-			double L2 = 0.0, M2 = 0.0, R2 = 0.0;
-			CapturePhase(0.36f, TEXT("slash-loader-phase2-right.png"), L2, M2, R2);
-			TestTrue(FString::Printf(TEXT("Phase 0.36 peaks on right slash (L=%.0f M=%.0f R=%.0f)"), L2, M2, R2), R2 > L2 && R2 > M2);
-
-			double L3 = 0.0, M3 = 0.0, R3 = 0.0;
-			CapturePhase(0.74f, TEXT("slash-loader-phase3-rest.png"), L3, M3, R3);
-			TestTrue(FString::Printf(TEXT("Phase 0.74 settles lower than peak (L=%.0f M=%.0f R=%.0f)"), L3, M3, R3), L3 < L0 && M3 < M1 && R3 < R2 && L3 > 0.0);
-
-			// Also export Team 1 and Team 2 previews for visual check
-			CallSetTeamId(1);
-			double DummyL = 0.0, DummyM = 0.0, DummyR = 0.0;
-			CapturePhase(0.18f, TEXT("slash-loader-team1-orange.png"), DummyL, DummyM, DummyR);
-
-			CallSetTeamId(2);
-			CapturePhase(0.36f, TEXT("slash-loader-team2-cyan.png"), DummyL, DummyM, DummyR);
+		CallSetTeamId(1);
+		CapturePhase(0.0f, TEXT("ring-team1.png"));
+		TestTrue(TEXT("Team 1 renders two orange arcs"), IsOrange(Sample(12, 50)) && IsOrange(Sample(87, 50)));
+		CallSetTeamId(2);
+		CapturePhase(0.0f, TEXT("ring-team2.png"));
+		TestTrue(TEXT("Team 2 renders two cyan arcs"), IsCyan(Sample(12, 50)) && IsCyan(Sample(87, 50)));
+		CallSetUseCriticalColor(true);
+		CapturePhase(0.0f, TEXT("ring-critical.png"));
+		const FColor Critical = SharedPalette.Critical.ToFColor(false);
+		for (const int32 X : { 12, 87 })
+		{
+			const FColor Actual = Sample(X, 50);
+			TestTrue(FString::Printf(TEXT("Critical color overrides team at X=%d"), X),
+				FMath::Abs(Actual.R - Critical.R) <= 3 && FMath::Abs(Actual.G - Critical.G) <= 3
+				&& FMath::Abs(Actual.B - Critical.B) <= 3);
 		}
 	}
 
