@@ -168,7 +168,11 @@ protected:
 	UFUNCTION(BlueprintImplementableEvent, Category = "Arena|Lobby")
 	void BP_OnLobbySnapshotUpdated(const FArenaLobbySnapshot& Snapshot, bool bIsInitialSnapshot);
 
-	/** A null seat clears any previous local conflict. */
+	/** Local input only. Server snapshots never dispatch click feedback. */
+	UFUNCTION(BlueprintImplementableEvent, Category = "Arena|Lobby")
+	void BP_OnReadyRequested(bool bReady);
+
+	/** Shared feedback for a locked or taken seat. A null seat dismisses the message. */
 	UFUNCTION(BlueprintImplementableEvent, Category = "Arena|Lobby")
 	void BP_OnSlotConflict(UArenaLobbySlotWidget* Seat, int32 TeamId, const FText& Message);
 
@@ -234,6 +238,8 @@ protected:
 
 private:
 	void HandleLobbyAction();
+	void ClearReadyRequest();
+	void HandleReadyTimeout();
 	void UpdateLobbyAction(const FArenaLobbySnapshot& Previous, bool bIsInitialSnapshot);
 	bool IsTravelingToMatch() const;
 	void HandleSlotClicked(UArenaLobbySlotWidget* SeatButton);
@@ -277,6 +283,9 @@ private:
 	FUIActionBindingHandle CloseControlsActionHandle;
 
 	TWeakObjectPtr<AArenaLobbyGameState> ObservedLobbyGameState;
+	TWeakObjectPtr<AArenaPlayerState> ReadyRequester;
+	uint32 ReadyRequestGeneration = 0;
+	FTimerHandle ReadyTimeoutHandle;
 	TWeakObjectPtr<AArenaPlayerState> SlotRequester;
 	TWeakObjectPtr<UArenaLobbySlotWidget> ConflictedSeat;
 	FDelegateHandle LobbyStateChangedHandle;

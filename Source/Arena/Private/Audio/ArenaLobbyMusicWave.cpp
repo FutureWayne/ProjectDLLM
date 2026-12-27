@@ -99,6 +99,28 @@ bool FArenaLobbyMusicGenerator::LoadTracks(const FString& ManifestPath)
 	return bStandbyLoaded && bReadyLoaded && LoadedRoutes == 2 * SegmentCount;
 }
 
+void FArenaLobbyMusicGenerator::UpdateTransition(int32 SegmentFrame)
+{
+	// The pre-roll is provisional. Decide the main track when rendering the downbeat,
+	// including a request received between two buffers on either side of the cut.
+	const bool bTargetReady = bRequestedReady.load();
+	const bool bSwitch = bTargetReady != bPlayingReady && Loops[bTargetReady].Samples.load();
+	const bool bAtCut = SegmentFrame == 0;
+	bFadingOutOverlay = !bSwitch;
+	if (bSwitch && !Overlay)
+	{
+		const int32 Segment = LoopFrame / SegmentFrames;
+		const int32 Source = bAtCut ? (Segment + SegmentCount - 1) % SegmentCount : Segment;
+		Overlay = Overlays[bPlayingReady][Source].Samples.load();
+		OverlayFrame = bAtCut ? HalfOverlayFrames : SegmentFrame - (SegmentFrames - HalfOverlayFrames);
+		FadeFramesRemaining = OverlayFrame > 0 ? LateFadeFrames : 0;
+	}
+	if (bAtCut && bSwitch)
+	{
+		bPlayingReady = bTargetReady;
+	}
+}
+
 int32 FArenaLobbyMusicGenerator::OnGenerateAudio(float* OutAudio, int32 NumSamples)
 {
 	if (!bLoaded.load())
@@ -107,15 +129,14 @@ int32 FArenaLobbyMusicGenerator::OnGenerateAudio(float* OutAudio, int32 NumSampl
 		return NumSamples;
 	}
 
-	const bool bTargetReady = bRequestedReady.load();
 	if (!bStarted.load())
 	{
+		const bool bTargetReady = bRequestedReady.load();
 		bPlayingReady = Loops[bTargetReady].Samples.load() ? bTargetReady : !bTargetReady;
 		bStarted.store(true);
 	}
 
 	const uint8* Main = Loops[bPlayingReady].Samples.load();
-	const uint8* Target = Loops[bTargetReady].Samples.load();
 	constexpr int32 OverlayStart = SegmentFrames - HalfOverlayFrames;
 
 	if (NumSamples % 2 != 0)
@@ -125,14 +146,11 @@ int32 FArenaLobbyMusicGenerator::OnGenerateAudio(float* OutAudio, int32 NumSampl
 	for (int32 Sample = 0; Sample + 1 < NumSamples; Sample += 2)
 	{
 		const int32 SegmentFrame = LoopFrame % SegmentFrames;
-		// Before the first audible overlay frame the latest request wins. Once committed, even a
-		// reversal must wait for the next segment's overlay window.
-		if (SegmentFrame >= OverlayStart && !bSwitchCommitted && bTargetReady != bPlayingReady && Target)
+		// Recheck each buffer in the lead-in and both timing boundaries even inside a buffer.
+		if (SegmentFrame == 0 || SegmentFrame == OverlayStart || (Sample == 0 && SegmentFrame > OverlayStart))
 		{
-			Overlay = Overlays[bPlayingReady][LoopFrame / SegmentFrames].Samples.load();
-			OverlayFrame = SegmentFrame - OverlayStart;
-			FadeFramesRemaining = OverlayFrame > 0 ? LateFadeFrames : 0;
-			bSwitchCommitted = true;
+			UpdateTransition(SegmentFrame);
+			Main = Loops[bPlayingReady].Samples.load();
 		}
 
 		const uint8* Stereo = Main + LoopFrame * 6;
@@ -141,23 +159,19 @@ int32 FArenaLobbyMusicGenerator::OnGenerateAudio(float* OutAudio, int32 NumSampl
 		if (Overlay)
 		{
 			const float Gain = 1.0f - static_cast<float>(FadeFramesRemaining) / LateFadeFrames;
-			FadeFramesRemaining = FMath::Max(0, FadeFramesRemaining - 1);
 			const uint8* Extra = Overlay + OverlayFrame * 6;
 			OutAudio[Sample] += Gain * ArenaLobbyMusic::ReadPCM24(Extra);
 			OutAudio[Sample + 1] += Gain * ArenaLobbyMusic::ReadPCM24(Extra + 3);
-			if (++OverlayFrame == 2 * HalfOverlayFrames)
+			// A renewed request during release reverses the ramp without losing phase.
+			FadeFramesRemaining = FMath::Max(0, FadeFramesRemaining + (bFadingOutOverlay ? 1 : -1));
+			++OverlayFrame;
+			if (OverlayFrame == 2 * HalfOverlayFrames || FadeFramesRemaining >= LateFadeFrames)
 			{
 				Overlay = nullptr;
 			}
 		}
 
 		LoopFrame = (LoopFrame + 1) % LoopFrames;
-		if (SegmentFrame == SegmentFrames - 1 && bSwitchCommitted)
-		{
-			bPlayingReady = !bPlayingReady;
-			Main = Loops[bPlayingReady].Samples.load();
-			bSwitchCommitted = false;
-		}
 	}
 	return NumSamples;
 }

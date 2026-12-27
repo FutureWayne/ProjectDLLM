@@ -24,7 +24,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Arena|Menu")
 	void SetBusy(bool bInBusy, const FText& InBusyText);
 
-	/** Sent after a confirmed action change, never for an initial state or a refresh. */
+	/** Sent for an accepted local action or a host start transition, never for a snapshot refresh. */
 	UFUNCTION(BlueprintImplementableEvent, Category = "Arena|Menu")
 	void BP_OnActionStateChanged();
 

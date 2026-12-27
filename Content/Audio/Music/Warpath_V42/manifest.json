@@ -40,9 +40,9 @@
     "overlayTailFrames": 120000,
     "lateRequestPolicy": "seek_overlay_to_elapsed_frame",
     "lateFadeInFrames": 240,
-    "requestPolicy": "latest_before_overlay_start_then_queue_for_next_segment",
+    "requestPolicy": "latest_at_segment_boundary",
     "cancelBeforeTransition": true,
-    "transitionInterruptible": false,
+    "transitionInterruptible": true,
     "minimumTargetSegments": 1
   },
   "segments": [

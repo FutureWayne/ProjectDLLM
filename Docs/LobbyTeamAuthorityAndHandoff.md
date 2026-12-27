@@ -32,23 +32,35 @@
 
 大厅保留 6 个席位。房主计入人数，无需单独准备。至少有一名已入座访客且每名已入座访客都准备好时，`AArenaLobbyGameState::AreAllPlayersReady()` 返回真。该条件只按有效席位判断，正在加载的连接占用名额，但不计入开局人数。倒计时锁定操作后，准备条件仍然成立。
 
-访客调用 `AArenaPlayerState::RequestLobbyReady(bool)` 上报目标状态。服务器确认控制器与玩家身份，`AArenaLobbyGameMode::TrySetLobbyReady` 校验大厅阶段、席位与玩家资格。`AArenaLobbyGameState::ReadyPlayers` 复制已准备访客的玩家引用，同队或跨队换位保留准备。离厅即移除该引用，后来者不会继承。
+访客调用 `AArenaPlayerState::RequestLobbyReady(bool)` 上报目标状态。服务器确认控制器与玩家身份，`AArenaLobbyGameMode::TrySetLobbyReady` 校验大厅阶段、席位与玩家资格。`AArenaLobbyGameState::ReadyPlayers` 复制已准备访客的玩家引用，访客准备后锁定当前席位，取消准备得到确认后才可换位。离厅即移除该引用，后来者不会继承。
 
 房主开始后，服务器锁定席位、准备与新加入请求，复制 10 秒倒计时的截止时间 `CountdownEndServerTime`。客户端通过 `GetCountdownSecondsRemaining()` 按服务器时钟向上取整显示。`OnLobbyStateChanged` 通知准备和阶段变化。准备与换座请求同时携带 `CountdownGeneration`，开始和取消时更新，用于拒绝上一阶段迟到的请求。
 
 倒计时开始时断开已通过 `PreLogin` 但仍在加载的 `Welcomed` 连接。`PreLogin`、`Login` 与 `PostLogin` 也检查加入限制。`UArenaLobbySessionSubsystem` 将此类拒绝识别为 `LobbyStarting`，先于房主掉线兜底逻辑处理。尚未入座的连接断开不会取消倒计时。
 
-任何已入座的访客退出或掉线都会清除倒计时和定时器，重新开放准备、换位和加入。即使仍有两人且所有访客均已准备，也要由房主重新发起 10 秒倒计时。房主在倒计时内仍可主动退出，沿用关房流程。
+任何已入座的访客退出或掉线都会清除倒计时和定时器，重新开放准备、未准备玩家换位和加入。即使仍有两人且所有访客均已准备，也要由房主重新发起 10 秒倒计时。房主在倒计时内仍可主动退出，沿用关房流程。
 
 归零时 `AArenaLobbyGameMode::FinishCountdown` 复核开局条件，随后 `TryTravelToMatch` 才设置 `bStartGameRequested` 并提交切图。切图被拒绝时同样取消倒计时，保留在场访客的准备。对局地图的热身、开战倒计时和局间重开不受影响。
 
-自动化入口 `Arena.UI.Lobby.ReadinessAndCountdown` 使用服务器定时器验证进出房、准备状态、开局锁定、取消重试与切图拒绝回滚。`Arena.UI.Lobby.ReadinessNetwork` 在大厅地图启动一台 PIE 监听服与一名远端玩家，检查准备请求、倒计时同步和迟到操作。该测试临时启用单进程无缝切图和完整对局流程，在对局地图检查双方保队、热身与开战。Steam 多账号仍需另行验证。
+自动化入口 `Arena.UI.Lobby.ReadinessAndCountdown` 使用服务器定时器验证进出房、准备状态、开局锁定、取消重试与切图拒绝回滚。`Arena.UI.Lobby.ReadyRoster` 在单进程 PIE 中通过两位访客的实际按钮交替准备和取消，核对房主与两端访客的席位快照、重复输入限制和开局资格。`Arena.UI.Lobby.ReadinessNetwork` 在大厅地图启动一台 PIE 监听服与一名远端玩家，检查准备请求、倒计时同步和迟到操作。该测试临时启用单进程无缝切图和完整对局流程，在对局地图检查双方保队、热身与开战。Steam 多账号仍需另行验证。
+
+### 单人 PIE 验证访客操作
+
+将 PIE 玩家数设为 1，在编辑器内从主菜单创建房间，或直接在 `/Game/Maps/Lobby` 开始游戏。等大厅显示自己为房主后，按 `~` 打开游戏控制台，输入 `Arena.UI.Lobby.Guest` 并回车。仅运行一个 PIE 实例时，也可在编辑器输出日志的命令栏执行。对面阵营会出现临时房主 `Nova-01`，本地玩家保留席位，显示未准备，可通过原有按钮准备和取消准备。准备后点击同队或对面的空位会短暂显示换座提示，可直接取消准备后点击空位换座。
+
+再次执行同一指令会移除临时房主，本地玩家在当前席位恢复房主身份并清除个人准备。单人时开始游戏按钮不可用。结束 PIE 后不会保留模拟状态。
+
+主菜单建房通过 `Lobby?listen` 进入监听服，即使 PIE 启动时选择了 `Play Standalone`。指令仅允许单人 PIE 的本地房主启用模拟。已有客户端连接或正在加入时不会启用。模拟期间若有真实客户端通过登录预检，编辑器会在分配席位和同步名单前恢复本地房主。单人准备请求立即确认，网络延迟与多端同步仍需多人 PIE 验证。
+
+`Arena.UI.Lobby.SoloGuest` 与 `Arena.UI.Lobby.HostedSoloGuest` 分别覆盖直开地图和使用主菜单建房地址切图后的控制台切换、准备与取消、换位及恢复身份。`Arena.UI.Lobby.ReadyRoster` 覆盖模拟期间加入客户端、恢复房主、多人模式拒绝模拟和三端准备同步。
 
 ### 大厅席位与换位
 
 每队有三席，行号从 0 开始。`AArenaLobbyGameState::Seats` 保存六个玩家引用，前半段为橙队，后半段为青队。新玩家进入人数较少的队伍并占用第一个空位。离开或换位仅释放原席位，其他玩家的行号保持不变。房主身份跟随玩家，和席位无关。
 
-房主与访客均可点击同队或另一队的空行。`AArenaPlayerState::RequestLobbySlot` 通过 `ServerRequestLobbySlot` 提交目标队号、行号和本地请求序号。服务器按连接所属的控制器核实请求者。`AArenaLobbyGameMode::TryMoveToLobbySlot` 校验大厅阶段、有效队伍和当前席位。`AArenaLobbyGameState::TrySeatPlayer` 在释放原位前检查成员资格、观察者状态和目标空闲情况。多人同时请求同一空位时只接受最先处理的有效请求，其他玩家留在原位。开局或切图期间锁定席位。
+房主与未准备的访客可点击同队或另一队的空行换位。提交准备或取消准备后，空位在等待确认期间暂停交互。已准备访客悬停或聚焦空位时显示座位锁定，点击时复用抢位冲突的 `BP_OnSlotConflict` 和 `SlotConflictLayer`，在状态行短暂提示先取消准备。提示不占用焦点，不发送换座请求。重复点击只刷新同一条提示，取消准备或开始倒计时后立即清除。
+
+`AArenaPlayerState::RequestLobbySlot` 通过 `ServerRequestLobbySlot` 提交目标队号、行号和本地请求序号。服务器按连接所属的控制器核实请求者。`AArenaLobbyGameMode::TryMoveToLobbySlot` 校验大厅阶段、有效队伍和当前席位。`AArenaLobbyGameState::TrySeatPlayer` 在释放原位前检查成员资格、观察者状态、个人准备状态和目标空闲情况。已准备时直接返回 `Rejected`，即使客户端尚未收到准备确认也不能换座。多人同时请求同一空位时只接受最先处理的有效请求，其他玩家留在原位。开局或切图期间锁定席位。
 
 换位结果由 `EArenaLobbySeatResult` 区分。成功时通过 `Seats` 复制结果。只有有效请求的目标已被其他玩家占用时，服务器才通过 `ClientLobbySlotTaken` 通知请求者。序号只用于过滤迟到的回执，不参与服务器的席位分配。重复请求本人席位、无效目标和开局锁定均不会触发抢位提示。客户端可以先收到回执，再收到席位表。大厅按本次点击的席位显示提示，改选、离开或重开界面时清理旧请求。
 
@@ -72,7 +84,9 @@
 - **权威状态消费与回退**：`UArenaLobbyWidget` 根据同一份复制席位表读取队伍和行号。`OnRep_Seats` 触发名单及人数刷新。尚未收到席位的玩家显示在中性 `UnassignedSlots` / `UnassignedStatusText` 区域，避免按房主身份或本地顺序猜测座位。
 - **监听绑定与解绑**：`NativeOnActivated` 绑定 `AArenaLobbyGameState::OnLobbyStateChanged`、每个 `AArenaPlayerState::GetOnTeamIndexChangedDelegate()`、`UCommonInputSubsystem::OnInputMethodChangedNative` 以及延迟/兜底刷新定时器；`NativeOnDeactivated` 与 `NativeDestruct` 完整解绑全部委托与定时器；`NativeConstruct` 在激活态重建 Slate 时自动恢复监听，防止失活泄漏或重激活重复回调。
 - **通用控件复用与安全焦点**：
-  - 大厅主按钮 `StartGameButton` 使用 `W_ArenaMenuNavBlade` 的子蓝图 `W_ArenaLobbyReadyButton`。访客点击或通过键盘激活时，`HandleLobbyAction` 提交准备或取消准备请求。房主通过同一入口调用 `RequestStartGame`。服务器确认状态后先更新按钮文字，再由子蓝图响应 `BP_OnActionStateChanged`。首次同步、界面重建与重复快照不会重播动画。
+  - 大厅主按钮 `StartGameButton` 使用 `W_ArenaMenuNavBlade` 的子蓝图 `W_ArenaLobbyReadyButton`。访客点击或通过键盘激活时，`HandleLobbyAction` 提交准备或取消准备请求。房主通过同一入口调用 `RequestStartGame`。访客有效输入立即触发按钮的 `BP_OnActionStateChanged` 和大厅的 `BP_OnReadyRequested`。访客关闭默认点击声，后者按操作方向播放一次 UI 类声音。复制回调只更新文案和条目，不再触发点击反馈。
+  - 等待准备请求确认时复用按钮 Busy 锁，保留当前文案。准备 RPC 没有单独的拒绝回执。个人状态变化、请求者变化、失去资格、倒计时阶段变化或界面解绑时清除等待。3 秒未确认则允许重试，迟到的复制仍按服务器状态显示。
+  - `FArenaLobbySlotSnapshot` 仅在席位和房主身份都已确定时标记访客。`W_LobbyPlayerSlot` 通过 `BP_OnSlotSnapshotUpdated` 控制访客状态区显隐，房主只显示身份。`BP_OnGuestReadinessUpdated` 提供已确认的“未准备”或“已准备”文本。初次同步、换人或身份改变时重置表现，同一访客的确认状态改变时才正向或反向播放整行流光。等待确认和同值刷新不触发该动画。换位与出入席仍由 `BP_OnOccupantChanged` 驱动。
   - 倒计时期间，`W_LobbyPlayerList` 隐藏 `CenterCountRow`、`VsRow` 与 `PlayersCaptionText`，在原位显示 `CountdownText`。数字取自服务器截止时间。离开页面时清理刷新定时器，重新激活后读取当前进度。大厅音乐随玩家准备状态切换，详见[菜单音乐](Music/MenuMusic.md)。
   - 底部动作栏复用 `W_BottomActionBar` / `W_BoundActionButton`（父类扩展为兼容子类 `UArenaBoundActionButton`），通过 `/Game/UI/Menu/Lobby/DT_LobbyActions` 注册 CommonUI 动作（`LobbyControls`：`F1` / 手柄 `Y`；`LobbyLeave`：`ESC` / 手柄 `B`，标记为破坏性警示红；操作说明打开时切换为非破坏性 `LobbyCloseControls`）。
   - 操作说明页签复用 `W_HorizontalTabList`（`UArenaTabListWidgetBase`）与 `W_ArenaButtonTab`（`UArenaTabButtonBase`），并随 `UCommonInputSubsystem` 输入设备切换同步页签。

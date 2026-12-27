@@ -278,7 +278,7 @@ bool FArenaLobbyMusicTimingTest::RunTest(const FString& Parameters)
 	CheckFrame(9 * Rate, false, nullptr, 0);
 	CheckFrame(10 * Rate + 37, false, nullptr, 0);
 
-	// Late first request at 19.5 s. A reversal after the audible attack queues for 30 s.
+	// A late attack can still be cancelled before the cut.
 	constexpr int32 Late = 19 * Rate + Rate / 2;
 	const TCHAR* Forward = TEXT("Transitions/Standby_to_Ready_02.wav");
 	AdvanceTo(Late);
@@ -287,11 +287,45 @@ bool FArenaLobbyMusicTimingTest::RunTest(const FString& Parameters)
 	CheckFrame(Late + 120, false, Forward, 96120, 0.5f);
 	CheckFrame(Late + 240, false, Forward, 96240);
 	Generator.RequestReady(false);
-	CheckFrame(20 * Rate - 1, false, Forward, 119999);
-	CheckFrame(20 * Rate, true, Forward, 120000);
-	CheckFrame(22 * Rate + Rate / 2, true, nullptr, 0);
-	CheckFrame(29 * Rate, true, TEXT("Transitions/Ready_to_Standby_03.wav"), 72000);
-	CheckFrame(30 * Rate, false, TEXT("Transitions/Ready_to_Standby_03.wav"), 120000);
+	CheckFrame(Late + 361, false, Forward, 96361, 0.5f);
+	CheckFrame(20 * Rate - 1, false, nullptr, 0);
+	CheckFrame(20 * Rate, false, nullptr, 0);
+	CheckFrame(22 * Rate, false, nullptr, 0);
+
+	// A change between rendering the last frame and the downbeat still counts.
+	AdvanceTo(30 * Rate);
+	Generator.RequestReady(true);
+	const TCHAR* Downbeat = TEXT("Transitions/Standby_to_Ready_03.wav");
+	CheckFrame(30 * Rate, true, Downbeat, 120000, 0.0f);
+	CheckFrame(30 * Rate + 240, true, Downbeat, 120240);
+
+	// Unready during the tail, then ready again while the reverse overlay is audible.
+	Generator.RequestReady(false);
+	CheckFrame(31 * Rate, true, Downbeat, 168000);
+	CheckFrame(39 * Rate, true, TEXT("Transitions/Ready_to_Standby_04.wav"), 72000);
+	Generator.RequestReady(true);
+	CheckFrame(40 * Rate, true, nullptr, 0);
+	CheckFrame(49 * Rate, true, nullptr, 0);
+
+	// Cancel exactly on the cut. Only a short release of the old overlay remains.
+	Generator.RequestReady(false);
+	const TCHAR* Reverse = TEXT("Transitions/Ready_to_Standby_05.wav");
+	CheckFrame(50 * Rate - 1, true, Reverse, 119999);
+	Generator.RequestReady(true);
+	CheckFrame(50 * Rate, true, Reverse, 120000);
+	CheckFrame(50 * Rate + 120, true, Reverse, 120120, 0.5f);
+	CheckFrame(50 * Rate + 240, true, nullptr, 0);
+
+	// Reversing a fade resumes at the matching frame and gain, without replaying the attack.
+	Generator.RequestReady(false);
+	const TCHAR* Resume = TEXT("Transitions/Ready_to_Standby_06.wav");
+	CheckFrame(58 * Rate, true, Resume, 24000);
+	Generator.RequestReady(true);
+	AdvanceTo(58 * Rate + 121);
+	Generator.RequestReady(false);
+	CheckFrame(58 * Rate + 121, true, Resume, 24121, 0.5f);
+	CheckFrame(60 * Rate, false, Resume, 120000);
+	CheckFrame(62 * Rate + Rate / 2, false, nullptr, 0);
 
 	AdvanceTo(73 * Rate);
 	Generator.RequestReady(true);
@@ -300,6 +334,16 @@ bool FArenaLobbyMusicTimingTest::RunTest(const FString& Parameters)
 	CheckFrame(80 * Rate, true, Wrap, 120000);
 	CheckFrame(80 * Rate + 800, true, Wrap, 120800);
 	CheckFrame(83 * Rate, true, nullptr, 0);
+
+	// Re-entering the same window after a full release must seek to the current route position.
+	Generator.RequestReady(false);
+	const TCHAR* Restart = TEXT("Transitions/Ready_to_Standby_01.wav");
+	CheckFrame(88 * Rate, true, Restart, 24000);
+	Generator.RequestReady(true);
+	CheckFrame(89 * Rate, true, nullptr, 0);
+	Generator.RequestReady(false);
+	CheckFrame(89 * Rate + 1, true, Restart, 72001, 0.0f);
+	CheckFrame(90 * Rate, false, Restart, 120000);
 	return true;
 }
 

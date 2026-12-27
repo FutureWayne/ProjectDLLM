@@ -38,6 +38,8 @@ private:
 		std::atomic<const uint8*> Samples = nullptr;
 	};
 
+	void UpdateTransition(int32 SegmentFrame);
+
 	FClip Loops[2];
 	FClip Overlays[2][SegmentCount];
 	std::atomic<bool> bLoaded = false;
@@ -46,7 +48,7 @@ private:
 
 	// Render thread only. The overlay outlives the segment that triggered it.
 	bool bPlayingReady = false;
-	bool bSwitchCommitted = false;
+	bool bFadingOutOverlay = false;
 	int32 LoopFrame = 0;
 	const uint8* Overlay = nullptr;
 	int32 OverlayFrame = 0;

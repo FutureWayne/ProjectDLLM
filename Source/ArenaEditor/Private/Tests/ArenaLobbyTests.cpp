@@ -2,7 +2,10 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
+#include "ActiveSound.h"
 #include "Animation/WidgetAnimation.h"
+#include "AudioDevice.h"
+#include "AudioThread.h"
 #include "AssetCompilingManager.h"
 #include "Blueprint/WidgetBlueprintGeneratedClass.h"
 #include "Blueprint/WidgetTree.h"
@@ -34,9 +37,11 @@
 #include "GameState/ArenaLobbyGameState.h"
 #include "GameplayTagContainer.h"
 #include "HAL/FileManager.h"
+#include "HAL/IConsoleManager.h"
 #include "ImageUtils.h"
 #include "Input/CommonBoundActionBar.h"
 #include "InputCoreTypes.h"
+#include "Internationalization/TextLocalizationManager.h"
 #include "IpConnection.h"
 #include "IpNetDriver.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -44,6 +49,7 @@
 #include "Misc/App.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/FileHelper.h"
+#include "Misc/OutputDeviceNull.h"
 #include "Misc/Paths.h"
 #include "Misc/ScopeExit.h"
 #include "MovieScene.h"
@@ -59,14 +65,18 @@
 #include "ShaderCompiler.h"
 #include "Slate/SceneViewport.h"
 #include "Slate/WidgetRenderer.h"
+#include "Sound/SoundBase.h"
+#include "Sound/SoundClass.h"
 #include "System/ArenaLobbySessionSubsystem.h"
 #include "Teams/ArenaTeamCreationComponent.h"
 #include "Tests/ArenaLobbyTestPlayerState.h"
 #include "Tests/AutomationEditorCommon.h"
+#include "TimerManager.h"
 #include "UI/ArenaBoundActionButton.h"
 #include "UI/ArenaConfirmationScreen.h"
 #include "UI/ArenaLobbySlotWidget.h"
 #include "UI/ArenaLobbyWidget.h"
+#include "UI/ArenaMainMenuWidget.h"
 #include "UI/ArenaMenuNavButton.h"
 #include "UI/ArenaTabButtonBase.h"
 #include "UI/ArenaTabListWidgetBase.h"
@@ -94,6 +104,23 @@ namespace ArenaLobbyTests
 	{
 		UWidgetAnimation* Animation = FindAnimation(Row, Name);
 		return Animation && Row->IsAnimationPlaying(Animation);
+	}
+
+	bool ShowsGuestStatus(UArenaLobbySlotWidget* Row, bool bReady)
+	{
+		const UWidget* Badge = Row ? Row->GetWidgetFromName(TEXT("ReadyBadge")) : nullptr;
+		const UTextBlock* Label = Row ? Cast<UTextBlock>(Row->GetWidgetFromName(TEXT("ReadyLabel"))) : nullptr;
+		const FText Expected = bReady ? NSLOCTEXT("ArenaLobbySlot", "GuestReady", "READY")
+			: NSLOCTEXT("ArenaLobbySlot", "GuestNotReady", "NOT READY");
+		return Badge && Badge->IsVisible() && Label && Label->IsVisible() && Label->GetText().EqualTo(Expected);
+	}
+
+	float GetReadyPhase(UArenaLobbySlotWidget* Row)
+	{
+		const UImage* Card = Cast<UImage>(Row->GetWidgetFromName(TEXT("CardBackground")));
+		const UMaterialInstanceDynamic* Material = Card ? Cast<UMaterialInstanceDynamic>(Card->GetBrush().GetResourceObject()) : nullptr;
+		float Phase = -1.0f;
+		return Material && Material->GetScalarParameterValue(TEXT("ReadyPhase"), Phase) ? Phase : -1.0f;
 	}
 
 	struct FLobbyTestContext
@@ -276,6 +303,38 @@ namespace ArenaLobbyTests
 			return nullptr;
 		}
 		return PlayerState;
+	}
+
+	USoundBase* LoadReadyFeedback(bool bReady)
+	{
+		return LoadObject<USoundBase>(nullptr, bReady
+			? TEXT("/Game/Audio/Sounds/UI/S_UI_Lobby_Select.S_UI_Lobby_Select")
+			: TEXT("/Game/Audio/Sounds/UI/S_UI_SubMenu_Back.S_UI_SubMenu_Back"));
+	}
+
+	int32 CountLocalUISounds(UWorld* World, const USoundBase* Sound)
+	{
+		FAudioDeviceHandle Device = World->GetAudioDevice();
+		if (!Device || !Sound)
+		{
+			return 0;
+		}
+
+		int32 Count = 0;
+		FAudioThread::RunCommandOnAudioThread([&Device, &Count, Sound, WorldId = World->GetUniqueID()]()
+		{
+			for (const FActiveSound* Playing : Device->GetActiveSounds())
+			{
+				if (Playing && Playing->GetWorldID() == WorldId && Playing->GetSound() == Sound && Playing->bIsUISound)
+				{
+					++Count;
+				}
+			}
+		});
+		FAudioCommandFence Fence;
+		Fence.BeginFence();
+		Fence.Wait();
+		return Count;
 	}
 
 	// Use the same UFUNCTION bound to the underlying Slate button for all CommonUI buttons.
@@ -947,6 +1006,10 @@ bool FArenaLobbyWidgetLifecycleAndVisualsTest::RunTest(const FString& Parameters
 	{
 		TestFalse(TEXT("Occupied rows are not actionable"), FirstOrange->IsInteractionEnabled());
 		TestFalse(TEXT("Initial roster does not replay player arrival"), FirstOrange->IsAnyAnimationPlaying());
+		UWidget* HostBadge = FirstOrange->GetWidgetFromName(TEXT("HostBadge"));
+		UWidget* HostReady = FirstOrange->GetWidgetFromName(TEXT("ReadyBadge"));
+		TestTrue(TEXT("The host only has a role badge"), HostBadge && HostBadge->IsVisible()
+			&& HostReady && !HostReady->IsVisible() && !FirstOrange->GetSlotSnapshot().bIsGuest);
 		HostPS->SetCompressedPing(9);
 		LobbyWidget->RefreshLobbySnapshot(false);
 		TestFalse(TEXT("Ping refresh does not animate an unchanged seat"), FirstOrange->IsAnyAnimationPlaying());
@@ -1023,7 +1086,56 @@ bool FArenaLobbyWidgetLifecycleAndVisualsTest::RunTest(const FString& Parameters
 		UWidgetAnimation* Transition = ArenaLobbyTests::FindAnimation(StartGameButton, TEXT("ActionStateChanged"));
 		TestNotNull(TEXT("Ready button inherits a title"), Title);
 		TestNotNull(TEXT("Ready button has a transition"), Transition);
+		UArenaLobbySlotWidget* GuestRow = Cast<UArenaLobbySlotWidget>(LobbyWidget->GetWidgetFromName(TEXT("Team2Slot1")));
+		if (!TestNotNull(TEXT("Guest seat exists"), GuestRow))
+		{
+			return false;
+		}
+		TestNull(TEXT("Guest status no longer uses a check or cross"), GuestRow->GetWidgetFromName(TEXT("ReadyIcon")));
+		UWidgetAnimation* Sweep = ArenaLobbyTests::FindAnimation(GuestRow, TEXT("ReadySweep"));
+		UTextBlock* ReadyLabel = Cast<UTextBlock>(GuestRow->GetWidgetFromName(TEXT("ReadyLabel")));
+		if (!TestNotNull(TEXT("The row has a readiness sweep"), Sweep) || !TestNotNull(TEXT("Guest label exists"), ReadyLabel))
+		{
+			return false;
+		}
+		TestTrue(TEXT("Guest starts with the unready label"), ArenaLobbyTests::ShowsGuestStatus(GuestRow, false));
+		TestTrue(TEXT("Unready label uses shared text"), ArenaLobbyTests::CheckColorClose(
+			ReadyLabel->GetColorAndOpacity().GetSpecifiedColor(), SharedPalette.Text));
+		TestFalse(TEXT("Initial sync does not sweep"), GuestRow->IsAnimationPlaying(Sweep));
+		TestEqual(TEXT("The card starts at rest"), ArenaLobbyTests::GetReadyPhase(GuestRow), 0.0f);
+		const FStructProperty* ClickSound = FindFProperty<FStructProperty>(StartGameButton->GetClass(), TEXT("ClickedSlateSoundOverride"));
+		TestTrue(TEXT("No inherited click sound on the guest action"), ClickSound
+			&& !ClickSound->ContainerPtrToValuePtr<FSlateSound>(StartGameButton)->GetResourceObject());
+
+		// The server silently rejects a request while a travel URL is pending.
+		{
+			TGuardValue<uint64> RestoreFrame(GFrameCounter, GFrameCounter);
+			++GFrameCounter;
+			Context.World->GetTimerManager().Tick(0.0f);
+			Context.World->NextURL = TEXT("/Game/Maps/BusyPlaceholder");
+			TestTrue(TEXT("Submit before server rejection"), ArenaLobbyTests::InvokeCommonButtonClick(StartGameButton));
+			Context.World->NextURL.Empty();
+			LobbyWidget->RefreshLobbySnapshot(false);
+			TestTrue(TEXT("Polling preserves the pending lock"), StartGameButton->GetIsBusy());
+			TestFalse(TEXT("Blocked during retry delay"), ArenaLobbyTests::InvokeCommonButtonClick(StartGameButton));
+			TestTrue(TEXT("Rejected request leaves the label unchanged"), !GuestRow->GetSlotSnapshot().bIsReady
+				&& ArenaLobbyTests::ShowsGuestStatus(GuestRow, false));
+			TestFalse(TEXT("Rejection does not start a sweep"), GuestRow->IsAnimationPlaying(Sweep));
+			++GFrameCounter;
+			Context.World->GetTimerManager().Tick(3.5f);
+			TestFalse(TEXT("Timeout clears the busy state"), StartGameButton->GetIsBusy());
+			// Advancing the timer alone leaves the rejected click playing in Slate.
+			StartGameButton->StopAnimation(Transition);
+			StartGameButton->FlushAnimations();
+		}
 		TestTrue(TEXT("Guest can click Ready"), ArenaLobbyTests::InvokeCommonButtonClick(StartGameButton));
+		TestTrue(TEXT("Confirmation switches the label immediately"), ArenaLobbyTests::ShowsGuestStatus(GuestRow, true));
+		TestTrue(TEXT("Confirmation starts a forward sweep"), GuestRow->IsAnimationPlaying(Sweep)
+			&& GuestRow->IsAnimationPlayingForward(Sweep));
+		TestTrue(TEXT("Ready label uses the guest team highlight"), ArenaLobbyTests::CheckColorClose(
+			ReadyLabel->GetColorAndOpacity().GetSpecifiedColor(), UArenaUIColorLibrary::GetTeamColor(2, EArenaFactionColorRole::Highlight)));
+		TestFalse(TEXT("Another guest does not sweep"), Team2Slot0 && Team2Slot0->IsAnimationPlaying(Sweep));
+		TestTrue(TEXT("The other guest stays unready"), ArenaLobbyTests::ShowsGuestStatus(Team2Slot0, false));
 		TestTrue(TEXT("Guest readiness reaches the server"), LobbyGameState->IsPlayerReady(GuestPS));
 		TestTrue(TEXT("Local snapshot follows confirmed readiness"), LobbyWidget->GetLobbySnapshot().bLocalPlayerReady);
 		TestFalse(TEXT("Ready feedback is still shown"), LobbyWidget->GetLobbySnapshot().StatusText.IsEmpty());
@@ -1034,14 +1146,59 @@ bool FArenaLobbyWidgetLifecycleAndVisualsTest::RunTest(const FString& Parameters
 		}
 		if (Transition)
 		{
-			TestTrue(TEXT("Confirmed readiness animates"), StartGameButton->IsAnimationPlaying(Transition));
+			TestTrue(TEXT("Ready click animates"), StartGameButton->IsAnimationPlaying(Transition));
 			StartGameButton->StopAnimation(Transition);
+			StartGameButton->FlushAnimations();
 			LobbyWidget->RefreshLobbySnapshot(false);
 			TestFalse(TEXT("Polling does not replay a transition"), StartGameButton->IsAnimationPlaying(Transition));
 		}
+		TestTrue(TEXT("A confirmed guest can immediately cancel"), StartGameButton->IsInteractionEnabled() && !StartGameButton->GetIsBusy());
+		FTextLocalizationManager& Localization = FTextLocalizationManager::Get();
+		if (!Localization.IsGameLocalizationPreviewEnabled() && Title)
+		{
+			Localization.EnableGameLocalizationPreview(TEXT("zh-Hans"));
+			Localization.WaitForAsyncTasks();
+			TestTrue(TEXT("Changing language updates the ready label"), ArenaLobbyTests::ShowsGuestStatus(GuestRow, true));
+			TestEqual(TEXT("Ready status refreshes in Chinese"), ReadyLabel->GetText().ToString(), FString(TEXT("\u5df2\u51c6\u5907")));
+			TestEqual(TEXT("Cancel action refreshes in Chinese"), Title->GetText().ToString(), FString(TEXT("\u53d6\u6d88\u51c6\u5907")));
+			ArenaLobbyTests::CapturePreviewIfRendering(LobbyWidget, TEXT("Lobby_GuestReady_zh.png"));
+			Localization.DisableGameLocalizationPreview();
+			Localization.WaitForAsyncTasks();
+		}
 		ArenaLobbyTests::CapturePreviewIfRendering(LobbyWidget, TEXT("Lobby_GuestReady_1080p.png"));
+		if (LastOrange)
+		{
+			TestTrue(TEXT("Ready locks the destination but keeps it clickable for help"),
+				LastOrange->GetSlotSnapshot().bIsReadyLocked && LastOrange->IsInteractionEnabled());
+			TestTrue(TEXT("Ready guest stays in the original row"), GuestRow->GetSlotSnapshot().bIsReady);
+		}
+		GuestRow->SetAnimationCurrentTime(Sweep, Sweep->GetEndTime() * 0.5f);
+		GuestRow->FlushAnimations();
+		const float SweepTime = GuestRow->GetAnimationCurrentTime(Sweep);
+		LobbyWidget->RefreshLobbySnapshot(false);
+		TestTrue(TEXT("An unchanged refresh keeps the sweep position"), SweepTime > 0.0f
+			&& FMath::IsNearlyEqual(SweepTime, GuestRow->GetAnimationCurrentTime(Sweep)));
 		TestTrue(TEXT("Guest cancels with the same button"), ArenaLobbyTests::InvokeCommonButtonClick(StartGameButton));
+		TestTrue(TEXT("Cancellation restores the unready label immediately"), ArenaLobbyTests::ShowsGuestStatus(GuestRow, false));
+		TestTrue(TEXT("Cancellation interrupts the sweep in reverse"), GuestRow->IsAnimationPlaying(Sweep)
+			&& !GuestRow->IsAnimationPlayingForward(Sweep));
+		LobbyWidget->RefreshLobbySnapshot(true);
+		LobbyWidget->RefreshLobbySnapshot(false);
+		TestTrue(TEXT("Resync and polling keep the same label"), ArenaLobbyTests::ShowsGuestStatus(GuestRow, false));
+		TestFalse(TEXT("Resync stops the sweep"), GuestRow->IsAnimationPlaying(Sweep));
+		TestEqual(TEXT("Resync clears the material phase"), ArenaLobbyTests::GetReadyPhase(GuestRow), 0.0f);
 		TestFalse(TEXT("Cancellation reaches the server"), LobbyGameState->IsPlayerReady(GuestPS));
+		if (LastOrange)
+		{
+			TestFalse(TEXT("Cancellation releases the destination"), LastOrange->GetSlotSnapshot().bIsReadyLocked);
+			TestTrue(TEXT("The guest can now move across teams"), ArenaLobbyTests::InvokeCommonButtonClick(LastOrange));
+			TestTrue(TEXT("The destination shows the unready label"), LastOrange->GetSlotSnapshot().bIsLocalPlayer
+				&& !LastOrange->GetSlotSnapshot().bIsReady && ArenaLobbyTests::ShowsGuestStatus(LastOrange, false));
+			TestFalse(TEXT("Changing seats does not start a readiness sweep"), LastOrange->IsAnimationPlaying(Sweep));
+			UWidget* OldBadge = GuestRow->GetWidgetFromName(TEXT("ReadyBadge"));
+			TestTrue(TEXT("Vacating the previous seat hides its label"), OldBadge && !OldBadge->IsVisible());
+			TestTrue(TEXT("Move back to the original seat"), ArenaLobbyTests::InvokeCommonButtonClick(GuestRow));
+		}
 		TestTrue(TEXT("Cancelling clears the status without showing a slot count"), LobbyWidget->GetLobbySnapshot().StatusText.IsEmpty());
 		if (Title)
 		{
@@ -1058,6 +1215,7 @@ bool FArenaLobbyWidgetLifecycleAndVisualsTest::RunTest(const FString& Parameters
 		TestTrue(TEXT("Guest can ready up"), LobbyGameMode->TrySetLobbyReady(Guest, true));
 	}
 	LobbyWidget->RefreshLobbySnapshot(false);
+	TestFalse(TEXT("All ready never sets a personal host flag"), LobbyWidget->GetLobbySnapshot().bLocalPlayerReady);
 	TestTrue(TEXT("The host can start without filling all seats"), LobbyWidget->GetLobbySnapshot().bCanUseLobbyAction);
 	TestTrue(TEXT("All ready enables Start and restores navigation"),
 		StartGameButton && StartGameButton->IsInteractionEnabled() && StartGameButton->GetIsFocusable());
@@ -1169,6 +1327,8 @@ bool FArenaLobbyWidgetLifecycleAndVisualsTest::RunTest(const FString& Parameters
 		AArenaPlayerState* NewGuest = ArenaLobbyTests::SpawnLobbyPlayer(Context.World, LobbyGameState, TEXT("Nova"), 2, 9, 6);
 		if (TestNotNull(TEXT("New guest reuses departing seat"), NewGuest))
 		{
+			TestTrue(TEXT("The new guest starts with the unready label"),
+				!MiddleCyan->GetSlotSnapshot().bIsReady && ArenaLobbyTests::ShowsGuestStatus(MiddleCyan, false));
 			TestTrue(TEXT("New arrival supersedes the exit"), ArenaLobbyTests::IsPlayingSeatAnimation(MiddleCyan, TEXT("JoinCyan")));
 			TestFalse(TEXT("Departure was interrupted"), ArenaLobbyTests::IsPlayingSeatAnimation(MiddleCyan, TEXT("LeaveCyan")));
 			TestEqual(TEXT("The new identity takes effect immediately"), MiddleCyan->GetSlotSnapshot().PlayerName.ToString(), FString(TEXT("Nova")));
@@ -1514,22 +1674,19 @@ namespace ArenaLobbyTests
 	};
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaLobbyEndToEndControlsAndLeaveFlowTest, "Arena.UI.Lobby.EndToEndControlsAndLeaveFlow",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
-
-bool FArenaLobbyEndToEndControlsAndLeaveFlowTest::RunTest(const FString& Parameters)
+static bool StartSoloLobbyPIE(FAutomationTestBase& Test, const TCHAR* MapName = TEXT("/Game/Maps/Lobby"))
 {
-	if (GEditor && GEditor->PlayWorld)
+	if (!GEditor || GEditor->PlayWorld)
 	{
-		AddError(TEXT("Run in an isolated editor without active PIE."));
+		Test.AddError(TEXT("Run in an isolated editor without active PIE."));
 		return false;
 	}
 
-	FAutomationEditorCommonUtils::LoadMap(TEXT("/Game/Maps/Lobby"));
-	const UWorld* EditorWorld = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
-	if (!EditorWorld || EditorWorld->GetOutermost()->GetName() != TEXT("/Game/Maps/Lobby"))
+	FAutomationEditorCommonUtils::LoadMap(MapName);
+	const UWorld* EditorWorld = GEditor->GetEditorWorldContext().World();
+	if (!EditorWorld || EditorWorld->GetOutermost()->GetName() != MapName)
 	{
-		AddError(TEXT("Failed to load /Game/Maps/Lobby for PIE E2E verification."));
+		Test.AddError(FString::Printf(TEXT("Failed to load %s for lobby PIE verification."), MapName));
 		return false;
 	}
 
@@ -1544,8 +1701,492 @@ bool FArenaLobbyEndToEndControlsAndLeaveFlowTest::RunTest(const FString& Paramet
 	Params.bAllowOnlineSubsystem = false;
 
 	GEditor->RequestPlaySession(Params);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaLobbyEndToEndControlsAndLeaveFlowTest, "Arena.UI.Lobby.EndToEndControlsAndLeaveFlow",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FArenaLobbyEndToEndControlsAndLeaveFlowTest::RunTest(const FString& Parameters)
+{
+	if (!StartSoloLobbyPIE(*this))
+	{
+		return false;
+	}
 	ADD_LATENT_AUTOMATION_COMMAND(ArenaLobbyTests::FArenaLobbyEndToEndFlowCommand(this));
 	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+	return true;
+}
+
+static bool RunSoloGuestTest(FAutomationTestBase& Test, bool bHostFromMenu)
+{
+	if (!StartSoloLobbyPIE(Test, bHostFromMenu ? TEXT("/Game/Maps/GameStartupMap") : TEXT("/Game/Maps/Lobby")))
+	{
+		return false;
+	}
+
+	enum class EStep : uint8 { Ready, TryMove, Notice, WaitForDismissal, Cancel, Move };
+	auto CheckGuest = [&Test, bHostFromMenu, bTravelRequested = false, Step = EStep::Ready,
+		Deadline = FPlatformTime::Seconds() + 45.0]() mutable
+	{
+		if (FPlatformTime::Seconds() > Deadline)
+		{
+			Test.AddError(TEXT("Timed out waiting for the solo lobby or its seat lock notice."));
+			return true;
+		}
+		UWorld* World = ArenaLobbyTests::FindActivePieWorld();
+		APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
+		if (bHostFromMenu && !bTravelRequested)
+		{
+			if (!PC || !World->HasBegunPlay())
+			{
+				return false;
+			}
+
+			// Use Host Game's travel URL without advertising a session or signing in.
+			UClass* MenuClass = LoadClass<UArenaMainMenuWidget>(nullptr, TEXT("/Game/UI/Menu/W_MainMenu.W_MainMenu_C"));
+			UArenaMainMenuWidget* Menu = MenuClass ? CreateWidget<UArenaMainMenuWidget>(PC, MenuClass) : nullptr;
+			UCommonSession_HostSessionRequest* Request = Menu ? Menu->CreateHostSessionRequest() : nullptr;
+			if (!Test.TestTrue(TEXT("Standalone PIE can travel using the menu host request"),
+				World->GetNetMode() == NM_Standalone && Request && World->ServerTravel(Request->ConstructTravelURL())))
+			{
+				return true;
+			}
+			bTravelRequested = true;
+			return false;
+		}
+
+		UPrimaryGameLayout* Root = PC && PC->GetLocalPlayer() ? UPrimaryGameLayout::GetPrimaryGameLayout(PC) : nullptr;
+		UCommonActivatableWidgetContainerBase* Layer = Root
+			? Root->GetLayerWidget(FGameplayTag::RequestGameplayTag(TEXT("UI.Layer.Menu"))) : nullptr;
+		UArenaLobbyWidget* View = Layer ? Cast<UArenaLobbyWidget>(Layer->GetActiveWidget()) : nullptr;
+		if (!View || !View->IsActivated())
+		{
+			return false;
+		}
+
+		AArenaLobbyGameState* Lobby = World->GetGameState<AArenaLobbyGameState>();
+		AArenaLobbyGameMode* Mode = World->GetAuthGameMode<AArenaLobbyGameMode>();
+		APlayerState* Local = PC->PlayerState;
+		UArenaMenuNavButton* Action = Cast<UArenaMenuNavButton>(View->GetWidgetFromName(TEXT("StartGameButton")));
+		UArenaLobbySlotWidget* Row = Cast<UArenaLobbySlotWidget>(View->GetWidgetFromName(TEXT("Team1Slot0")));
+		if (!Test.TestTrue(TEXT("Solo lobby has its local player and controls"), Lobby && Mode && Local && Action && Row))
+		{
+			return true;
+		}
+
+		const FArenaLobbySnapshot& Snapshot = View->GetLobbySnapshot();
+		const TCHAR* Command = TEXT("Arena.UI.Lobby.Guest");
+		auto CheckClick = [&Test, Action, Row, World](bool bReady)
+		{
+			UWidgetAnimation* Click = ArenaLobbyTests::FindAnimation(Action, TEXT("ActionStateChanged"));
+			Test.TestTrue(TEXT("Local click animates the action button"), Click && Action->IsAnimationPlaying(Click));
+			UWidgetAnimation* Sweep = ArenaLobbyTests::FindAnimation(Row, TEXT("ReadySweep"));
+			Test.TestTrue(TEXT("Only confirmed changes sweep in the corresponding direction"),
+				Sweep && Row->IsAnimationPlaying(Sweep) && Row->IsAnimationPlayingForward(Sweep) == bReady);
+			Test.TestTrue(TEXT("The label follows the confirmed state immediately"), ArenaLobbyTests::ShowsGuestStatus(Row, bReady));
+			if (FApp::CanEverRenderAudio())
+			{
+				Test.TestEqual(bReady ? TEXT("One ready sound") : TEXT("One cancel sound"),
+					ArenaLobbyTests::CountLocalUISounds(World, ArenaLobbyTests::LoadReadyFeedback(bReady)), 1);
+			}
+		};
+
+		if (Step == EStep::Ready)
+		{
+			Test.TestTrue(TEXT("The lobby uses the expected net mode"),
+				World->GetNetMode() == (bHostFromMenu ? NM_ListenServer : NM_Standalone));
+			Test.TestTrue(TEXT("Solo player starts as host"), Snapshot.bLocalPlayerIsHost && Snapshot.TotalPlayers == 1);
+			PC->ConsoleCommand(Command);
+			const FArenaLobbySlotSnapshot* HostSeat = Snapshot.FindSeat(Lobby->GetHostPlayerState());
+			if (!Test.TestTrue(TEXT("Command seats a separate host"), HostSeat && HostSeat->bIsHost && !HostSeat->bIsLocalPlayer
+				&& !HostSeat->bIsGuest && Snapshot.TotalPlayers == 2 && Snapshot.UnassignedCount == 0))
+			{
+				return true;
+			}
+			Test.TestTrue(TEXT("Local row becomes an unready guest"), Row->GetSlotSnapshot().bIsGuest
+				&& Row->GetSlotSnapshot().bIsLocalPlayer && !Row->GetSlotSnapshot().bIsReady && !Snapshot.bLocalPlayerIsHost);
+			Test.TestTrue(TEXT("Switching to guest shows the unready label"), ArenaLobbyTests::ShowsGuestStatus(Row, false));
+			Test.TestTrue(TEXT("Click Ready in the live lobby"), ArenaLobbyTests::InvokeCommonButtonClick(Action));
+			Test.TestTrue(TEXT("Guest readiness reaches the authority and row"), Lobby->IsPlayerReady(Local)
+				&& Snapshot.bLocalPlayerReady && Row->GetSlotSnapshot().bIsReady);
+			Test.TestFalse(TEXT("A ready local guest still cannot start the match"), Mode->TryStartGame(PC));
+			CheckClick(true);
+			Step = EStep::TryMove;
+			return false;
+		}
+
+		auto Capture = [View, &Deadline](const TCHAR* FileName, const FVector2D& Size = FVector2D(1920, 1080))
+		{
+			// Synchronous shader compilation during capture blocks PIE and cannot advance the lobby.
+			const double StartedAt = FPlatformTime::Seconds();
+			ArenaLobbyTests::CapturePreviewIfRendering(View, FileName, Size);
+			Deadline += FPlatformTime::Seconds() - StartedAt;
+		};
+		UArenaLobbySlotWidget* Destination = Cast<UArenaLobbySlotWidget>(View->GetWidgetFromName(TEXT("Team2Slot2")));
+		// NullRHI starts UMG animations but does not advance Slate playback.
+		if (FApp::CanEverRender() && (Step == EStep::TryMove || Step == EStep::Move))
+		{
+			UWidgetAnimation* Sweep = ArenaLobbyTests::FindAnimation(Row, TEXT("ReadySweep"));
+			if (Sweep && Row->IsAnimationPlaying(Sweep))
+			{
+				const float Phase = Row->GetAnimationCurrentTime(Sweep) / Sweep->GetEndTime();
+				const float Progress = Step == EStep::TryMove ? Phase : 1.0f - Phase;
+				if (Progress < 0.4f)
+				{
+					return false;
+				}
+				Test.TestTrue(TEXT("The whole card follows sweep playback"),
+					FMath::IsNearlyEqual(ArenaLobbyTests::GetReadyPhase(Row), Phase, 0.05f));
+			}
+		}
+		if (Step == EStep::TryMove)
+		{
+			Capture(bHostFromMenu ? TEXT("Lobby_HostedGuestReady.png") : TEXT("Lobby_SoloGuestReady.png"));
+			UArenaLobbySlotWidget* Target = bHostFromMenu
+				? Cast<UArenaLobbySlotWidget>(View->GetWidgetFromName(TEXT("Team1Slot2"))) : Destination;
+			if (!Test.TestTrue(TEXT("A ready guest can click an empty row for help"), ArenaLobbyTests::InvokeCommonButtonClick(Target)))
+			{
+				return true;
+			}
+			Test.TestTrue(TEXT("Repeat the same locked seat click"), ArenaLobbyTests::InvokeCommonButtonClick(Target));
+			Step = EStep::Notice;
+			return false;
+		}
+
+		const UCommonActivatableWidgetContainerBase* Modal = Root->GetLayerWidget(FGameplayTag::RequestGameplayTag(TEXT("UI.Layer.Modal")));
+		UWidgetAnimation* Notice = ArenaLobbyTests::FindAnimation(View, TEXT("SlotTaken"));
+		UWidget* Bubble = View->GetWidgetFromName(TEXT("SlotConflictLayer"));
+		if (!Test.TestTrue(TEXT("Seat help uses the existing non-interactive layer"), Notice && Bubble
+			&& Bubble->GetVisibility() == ESlateVisibility::HitTestInvisible && Modal && Modal->GetNumWidgets() == 0))
+		{
+			return true;
+		}
+		if (Step == EStep::Notice)
+		{
+			if (!Test.TestTrue(TEXT("Repeated clicks play the seat notice"), View->IsAnimationPlaying(Notice)))
+			{
+				return true;
+			}
+			if (FApp::CanEverRender() && Bubble->GetRenderOpacity() < 0.95f)
+			{
+				return false;
+			}
+			UTextBlock* Message = Cast<UTextBlock>(View->GetWidgetFromName(TEXT("SlotConflictText")));
+			Test.TestTrue(TEXT("The bubble explains how to unlock seats"), Message
+				&& Message->GetText().EqualTo(NSLOCTEXT("ArenaLobbyWidget", "ReadySeatLockedBody", "Select CANCEL READY to change seats.")));
+			Capture(bHostFromMenu ? TEXT("Lobby_LockedSameTeam.png") : TEXT("Lobby_LockedCrossTeam.png"),
+				bHostFromMenu ? FVector2D(1280, 720) : FVector2D(1920, 1080));
+			// Exercise both natural dismissal and cancellation while the bubble is still visible.
+			Step = !bHostFromMenu && FApp::CanEverRender() ? EStep::WaitForDismissal : EStep::Cancel;
+			return false;
+		}
+		if (Step == EStep::WaitForDismissal)
+		{
+			if (View->IsAnimationPlaying(Notice))
+			{
+				return false;
+			}
+			Test.TestEqual(TEXT("The ready sweep ends with no residual light"), ArenaLobbyTests::GetReadyPhase(Row), 0.0f);
+			UWidget* Status = View->GetWidgetFromName(TEXT("StatusText"));
+			Test.TestTrue(TEXT("Lobby status returns without acknowledgement"), FMath::IsNearlyZero(Bubble->GetRenderOpacity())
+				&& Status && FMath::IsNearlyEqual(Status->GetRenderOpacity(), 1.0f));
+		}
+		if (Step != EStep::Move)
+		{
+			Test.TestTrue(TEXT("Seat help preserves readiness and position"), Lobby->GetSlotOccupant(1, 0) == Local
+				&& Snapshot.bLocalPlayerReady && Row->GetSlotSnapshot().bIsReady && Lobby->AreAllPlayersReady());
+			Test.TestEqual(TEXT("Cancel Ready remains the default action"), View->GetDesiredFocusTarget(), Cast<UWidget>(Action));
+			Test.TestTrue(TEXT("Click Cancel Ready directly"), ArenaLobbyTests::InvokeCommonButtonClick(Action));
+			Test.TestFalse(TEXT("Cancellation clears seat help"), View->IsAnimationPlaying(Notice));
+			Test.TestTrue(TEXT("Cancellation updates the authority and row"), !Lobby->IsPlayerReady(Local)
+				&& !Snapshot.bLocalPlayerReady && !Row->GetSlotSnapshot().bIsReady);
+			CheckClick(false);
+			Step = EStep::Move;
+			return false;
+		}
+
+		Capture(bHostFromMenu ? TEXT("Lobby_HostedGuestCancel.png") : TEXT("Lobby_SoloGuestCancel.png"));
+		Test.TestTrue(TEXT("Move after cancelling"), ArenaLobbyTests::InvokeCommonButtonClick(Destination));
+		Test.TestFalse(TEXT("Vacating a seat interrupts its sweep"), ArenaLobbyTests::IsPlayingSeatAnimation(Row, TEXT("ReadySweep")));
+		Test.TestEqual(TEXT("Vacating a seat clears its sweep"), ArenaLobbyTests::GetReadyPhase(Row), 0.0f);
+		Test.TestTrue(TEXT("Guest moves while unready"), Lobby->GetSlotOccupant(2, 2) == Local && !Lobby->IsPlayerReady(Local));
+		Test.TestTrue(TEXT("Ready up again in the new seat"), ArenaLobbyTests::InvokeCommonButtonClick(Action) && Lobby->IsPlayerReady(Local));
+
+		PC->ConsoleCommand(Command);
+		Test.TestTrue(TEXT("Restoring the host removes only the temporary player"), Lobby->GetHostPlayerState() == Local
+			&& Lobby->GetSlotOccupant(2, 2) == Local && Lobby->PlayerArray.Num() == 1 && Lobby->GetOccupiedSeatCount() == 1);
+		UWidget* GuestBadge = Destination ? Destination->GetWidgetFromName(TEXT("ReadyBadge")) : nullptr;
+		Test.TestFalse(TEXT("Role change stops the guest sweep"), Destination && ArenaLobbyTests::IsPlayingSeatAnimation(Destination, TEXT("ReadySweep")));
+		Test.TestTrue(TEXT("Returning to host hides the guest label"), GuestBadge && !GuestBadge->IsVisible());
+		Test.TestTrue(TEXT("Solo host cannot start"), Snapshot.bLocalPlayerIsHost && !Action->IsInteractionEnabled() && !Action->GetIsBusy());
+		FOutputDeviceNull Output;
+		Test.TestTrue(TEXT("The editor console accepts the guest command"),
+			IConsoleManager::Get().ProcessUserConsoleInput(Command, Output, GEditor->GetEditorWorldContext().World()));
+		Test.TestTrue(TEXT("Re-entry starts unready opposite the new host"), !Snapshot.bLocalPlayerIsHost && !Lobby->IsPlayerReady(Local)
+			&& Lobby->GetSlotOccupant(1, 0) == Lobby->GetHostPlayerState() && Action->IsInteractionEnabled());
+		Test.TestTrue(TEXT("Re-entry does not retain the previous ready state"), ArenaLobbyTests::ShowsGuestStatus(Destination, false));
+		PC->ConsoleCommand(Command);
+		Test.TestEqual(TEXT("Repeated toggles leave a single player"), Snapshot.TotalPlayers, 1);
+		return true;
+	};
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(MoveTemp(CheckGuest)));
+	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaLobbySoloGuestTest, "Arena.UI.Lobby.SoloGuest",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FArenaLobbySoloGuestTest::RunTest(const FString& Parameters)
+{
+	return RunSoloGuestTest(*this, false);
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaLobbyHostedSoloGuestTest, "Arena.UI.Lobby.HostedSoloGuest",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FArenaLobbyHostedSoloGuestTest::RunTest(const FString& Parameters)
+{
+	return RunSoloGuestTest(*this, true);
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaLobbyReadyRosterTest, "Arena.UI.Lobby.ReadyRoster",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FArenaLobbyReadyRosterTest::RunTest(const FString& Parameters)
+{
+	if (!GEditor || GEditor->PlayWorld)
+	{
+		AddError(TEXT("Run in an isolated editor without active PIE."));
+		return false;
+	}
+
+	FAutomationEditorCommonUtils::LoadMap(TEXT("/Game/Maps/Lobby"));
+	const TArray<FNetDriverDefinition> SavedDrivers = GEngine->NetDriverDefinitions;
+	FNetDriverDefinition Driver;
+	Driver.DefName = NAME_GameNetDriver;
+	Driver.DriverClassName = TEXT("/Script/OnlineSubsystemUtils.IpNetDriver");
+	Driver.DriverClassNameFallback = Driver.DriverClassName;
+	GEngine->NetDriverDefinitions.RemoveAll([](const FNetDriverDefinition& Item) { return Item.DefName == NAME_GameNetDriver; });
+	GEngine->NetDriverDefinitions.Add(Driver);
+
+	ULevelEditorPlaySettings* Settings = NewObject<ULevelEditorPlaySettings>();
+	Settings->SetPlayNetMode(PIE_ListenServer);
+	Settings->SetPlayNumberOfClients(1);
+	Settings->SetRunUnderOneProcess(true);
+	Settings->SetServerPort(17958);
+	Settings->SetClientWindowSize(FIntPoint(1280, 720));
+	FRequestPlaySessionParams Request;
+	Request.EditorPlaySettings = Settings;
+	Request.bAllowOnlineSubsystem = false;
+	GEditor->RequestPlaySession(Request);
+
+	auto CheckRoster =
+		[this, RequestedGuests = 0, Step = 0, CheckedPeers = TSet<TWeakObjectPtr<UArenaLobbyWidget>>(),
+			Deadline = FPlatformTime::Seconds() + 60.0]() mutable
+		{
+			if (FPlatformTime::Seconds() > Deadline)
+			{
+				AddError(FString::Printf(TEXT("Timed out waiting for %d lobby guests at step %d"), RequestedGuests, Step));
+				return true;
+			}
+
+			UArenaLobbyWidget* Host = nullptr;
+			TArray<UArenaLobbyWidget*> Guests;
+			for (const FWorldContext& Context : GEngine->GetWorldContexts())
+			{
+				UWorld* World = Context.World();
+				if (Context.WorldType != EWorldType::PIE || !World || !World->HasBegunPlay())
+				{
+					continue;
+				}
+				APlayerController* PC = World->GetGameInstance()->GetFirstLocalPlayerController();
+				UPrimaryGameLayout* Root = PC ? UPrimaryGameLayout::GetPrimaryGameLayout(PC) : nullptr;
+				UCommonActivatableWidgetContainerBase* Layer = Root
+					? Root->GetLayerWidget(FGameplayTag::RequestGameplayTag(TEXT("UI.Layer.Menu"))) : nullptr;
+				UArenaLobbyWidget* View = Layer ? Cast<UArenaLobbyWidget>(Layer->GetActiveWidget()) : nullptr;
+				const FArenaLobbySlotSnapshot* LocalSeat = View ? View->GetLobbySnapshot().FindSeat(PC->PlayerState) : nullptr;
+				if (!View || !View->IsActivated() || !LocalSeat || !LocalSeat->bIsLocalPlayer)
+				{
+					return false;
+				}
+				if (World->GetNetMode() == NM_ListenServer)
+				{
+					Host = View;
+				}
+				else if (World->GetNetMode() == NM_Client)
+				{
+					Guests.Add(View);
+				}
+			}
+			if (!Host || Guests.Num() != RequestedGuests)
+			{
+				return false;
+			}
+			if (RequestedGuests == 0)
+			{
+				// A real client can arrive while the solo host is previewing the ready button.
+				Host->GetOwningPlayer()->ConsoleCommand(TEXT("Arena.UI.Lobby.Guest"));
+				UArenaMenuNavButton* Action = Cast<UArenaMenuNavButton>(Host->GetWidgetFromName(TEXT("StartGameButton")));
+				if (!TestTrue(TEXT("Solo listen host can preview readiness"), !Host->GetLobbySnapshot().bLocalPlayerIsHost
+					&& ArenaLobbyTests::InvokeCommonButtonClick(Action) && Host->GetLobbySnapshot().bLocalPlayerReady))
+				{
+					return true;
+				}
+				GEditor->RequestLateJoin();
+				++RequestedGuests;
+				return false;
+			}
+			if (RequestedGuests == 1)
+			{
+				const FArenaLobbySnapshot& Local = Host->GetLobbySnapshot();
+				if (!TestTrue(TEXT("The first real guest restores the host and releases the temporary seat"),
+					Local.bLocalPlayerIsHost && !Local.bLocalPlayerReady && Local.TotalPlayers == 2 && Local.UnassignedCount == 0))
+				{
+					return true;
+				}
+				GEditor->RequestLateJoin();
+				++RequestedGuests;
+				return false;
+			}
+			Guests.Sort([](const UArenaLobbyWidget& A, const UArenaLobbyWidget& B)
+			{
+				return A.GetOwningPlayerState()->GetPlayerId() < B.GetOwningPlayerState()->GetPlayerId();
+			});
+
+			// Wait for each actual view to converge before the next click. PlayerState pointers are world-local.
+			const bool Expected[][2] = { {false, false}, {true, false}, {true, true}, {false, true}, {false, false} };
+			UArenaLobbySlotWidget* ActingRow = nullptr;
+			for (UArenaLobbyWidget* View : { Host, Guests[0], Guests[1] })
+			{
+				const FArenaLobbySnapshot& Snapshot = View->GetLobbySnapshot();
+				if (Snapshot.TotalPlayers != 3 || Snapshot.bLocalPlayerIsHost != (View == Host)
+					|| (View != Host && !Snapshot.bCanUseLobbyAction))
+				{
+					return false;
+				}
+				if (Step > 0 && !TestFalse(TEXT("No peer applies the move sent immediately after Ready"),
+					Snapshot.Team2Slots[2].bIsOccupied))
+				{
+					return true;
+				}
+				for (int32 Index = 0; Index < Guests.Num(); ++Index)
+				{
+					const int32 PlayerId = Guests[Index]->GetOwningPlayerState()->GetPlayerId();
+					const auto MatchesGuest = [PlayerId](const FArenaLobbySlotSnapshot& Seat)
+					{
+						return Seat.bIsGuest && Seat.PlayerState.IsValid() && Seat.PlayerState->GetPlayerId() == PlayerId;
+					};
+					const FArenaLobbySlotSnapshot* Seat = Snapshot.Team1Slots.FindByPredicate(MatchesGuest);
+					if (!Seat)
+					{
+						Seat = Snapshot.Team2Slots.FindByPredicate(MatchesGuest);
+					}
+					if (!Seat || Seat->bIsReady != Expected[Step][Index])
+					{
+						return false;
+					}
+					const FName RowName(*FString::Printf(TEXT("Team%dSlot%d"), Seat->TeamId, Seat->SlotIndex));
+					UArenaLobbySlotWidget* Row = Cast<UArenaLobbySlotWidget>(View->GetWidgetFromName(RowName));
+					if (View == Guests[Step % 2] && Seat->bIsLocalPlayer)
+					{
+						ActingRow = Row;
+					}
+					if (!TestTrue(TEXT("Each guest label matches the replicated seat without waiting for animation"),
+						ArenaLobbyTests::ShowsGuestStatus(Row, Seat->bIsReady)))
+					{
+						return true;
+					}
+					if (Step > 0 && Index == (Step - 1) % 2 && !CheckedPeers.Contains(View))
+					{
+						UWidgetAnimation* Sweep = ArenaLobbyTests::FindAnimation(Row, TEXT("ReadySweep"));
+						TestTrue(TEXT("Each peer sweeps the changed row in the confirmed direction"),
+							Sweep && Row->IsAnimationPlaying(Sweep) && Row->IsAnimationPlayingForward(Sweep) == Seat->bIsReady);
+						CheckedPeers.Add(View);
+					}
+				}
+			}
+
+			if (Step == 0)
+			{
+				Host->GetOwningPlayer()->ConsoleCommand(TEXT("Arena.UI.Lobby.Guest"));
+				Guests[0]->GetOwningPlayer()->ConsoleCommand(TEXT("Arena.UI.Lobby.Guest"));
+				TestTrue(TEXT("Guest simulation leaves a networked host unchanged"),
+					Host->GetLobbySnapshot().bLocalPlayerIsHost && Host->GetLobbySnapshot().TotalPlayers == 3);
+			}
+			if (Step == 1 && FApp::CanEverRender())
+			{
+				UArenaMenuNavButton* Button = Cast<UArenaMenuNavButton>(Guests[0]->GetWidgetFromName(TEXT("StartGameButton")));
+				UWidgetAnimation* Transition = Button ? ArenaLobbyTests::FindAnimation(Button, TEXT("ActionStateChanged")) : nullptr;
+				if (Transition && Button->IsAnimationPlaying(Transition))
+				{
+					return false;
+				}
+				UWidget* Label = Button ? Button->GetWidgetFromName(TEXT("TitleText")) : nullptr;
+				TestTrue(TEXT("The cancel action returns to full opacity"), Label && FMath::IsNearlyEqual(Label->GetRenderOpacity(), 1.0f));
+				ArenaLobbyTests::CapturePreviewIfRendering(Guests[0], TEXT("Lobby_ConfirmedReady.png"));
+			}
+			if (Step == 2)
+			{
+				ArenaLobbyTests::CapturePreviewIfRendering(Host, TEXT("Lobby_BothReady.png"), FVector2D(2560, 1080));
+			}
+			TestEqual(TEXT("Only both ready guests enable Start"), Host->GetLobbySnapshot().bCanUseLobbyAction, Step == 2);
+			if (Step == UE_ARRAY_COUNT(Expected) - 1)
+			{
+				return true;
+			}
+			UArenaLobbyWidget* Guest = Guests[Step % 2];
+#if DO_ENABLE_NET_TEST
+			UNetDriver* NetDriver = Guest->GetWorld()->GetNetDriver();
+			FPacketSimulationSettings Simulation = NetDriver->PacketSimulationSettings;
+			Simulation.PktLag = 150;
+			NetDriver->SetPacketSimulationSettings(Simulation);
+#endif
+			USoundBase* Feedback = ArenaLobbyTests::LoadReadyFeedback(!Expected[Step][Step % 2]);
+			TestTrue(TEXT("Feedback uses the UI volume route"), Feedback
+				&& GetPathNameSafe(Feedback->GetSoundClass()) == TEXT("/Game/Audio/Classes/UI.UI"));
+			UArenaMenuNavButton* Action = Cast<UArenaMenuNavButton>(Guest->GetWidgetFromName(TEXT("StartGameButton")));
+			if (!TestTrue(FString::Printf(TEXT("Guest clicks the lobby action at step %d"), Step),
+				ArenaLobbyTests::InvokeCommonButtonClick(Action)))
+			{
+				return true;
+			}
+			TestTrue(TEXT("Request is pending until replication"), Action->GetIsBusy());
+			TestFalse(TEXT("Double click is blocked"), ArenaLobbyTests::InvokeCommonButtonClick(Action));
+			UArenaLobbySlotWidget* OpenSeat = Cast<UArenaLobbySlotWidget>(Guest->GetWidgetFromName(TEXT("Team2Slot2")));
+			TestTrue(TEXT("An empty seat cannot race a pending ready change"),
+				OpenSeat && !OpenSeat->GetSlotSnapshot().bIsOccupied && !OpenSeat->IsInteractionEnabled());
+			if (Step == 0)
+			{
+				// Bypass the disabled row. Both reliable requests arrive in order on the same actor.
+				Guest->GetOwningPlayerState<AArenaPlayerState>()->RequestLobbySlot(2, 2);
+			}
+			if (FApp::CanEverRenderAudio())
+			{
+				TestEqual(TEXT("Only one local UI sound plays for the accepted click"),
+					ArenaLobbyTests::CountLocalUISounds(Guest->GetWorld(), Feedback), 1);
+			}
+			TestEqual(TEXT("No predicted guest state"), Guest->GetLobbySnapshot().bLocalPlayerReady, Expected[Step][Step % 2]);
+			if (Step < 2 && ActingRow)
+			{
+				TestFalse(TEXT("No sweep before first confirmation"), ArenaLobbyTests::IsPlayingSeatAnimation(ActingRow, TEXT("ReadySweep")));
+			}
+			TestTrue(TEXT("The pending click keeps the last confirmed label"),
+				ArenaLobbyTests::ShowsGuestStatus(ActingRow, Expected[Step][Step % 2]));
+			UWidgetAnimation* Click = ArenaLobbyTests::FindAnimation(Action, TEXT("ActionStateChanged"));
+			TestTrue(TEXT("Local feedback starts before replication"), Click && Action->IsAnimationPlaying(Click));
+			CheckedPeers.Reset();
+			++Step;
+			return false;
+		};
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(MoveTemp(CheckRoster)));
+	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([SavedDrivers]()
+	{
+		GEngine->NetDriverDefinitions = SavedDrivers;
+		return true;
+	}));
 	return true;
 }
 
