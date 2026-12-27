@@ -14,7 +14,11 @@ bool UArenaLobbySlotWidget::IsMoveTarget() const
 
 FText UArenaLobbySlotWidget::GetOpenSlotPrompt() const
 {
-	return IsMoveTarget() ? LOCTEXT("MoveHere", "MOVE HERE") : LOCTEXT("OpenSlot", "OPEN SLOT");
+	if (!IsMoveTarget())
+	{
+		return LOCTEXT("OpenSlot", "OPEN SLOT");
+	}
+	return SlotSnapshot.bIsReadyLocked ? LOCTEXT("SeatLocked", "SEAT LOCKED") : LOCTEXT("MoveHere", "MOVE HERE");
 }
 
 void UArenaLobbySlotWidget::SetMoveEnabled(bool bEnabled)
@@ -91,8 +95,20 @@ void UArenaLobbySlotWidget::SetSlotSnapshot(const FArenaLobbySlotSnapshot& InSna
 {
 	const bool bChanged = SlotSnapshot.bIsOccupied != InSnapshot.bIsOccupied
 		|| SlotSnapshot.PlayerState != InSnapshot.PlayerState;
+	const bool bInitialReadiness = bIsInitialSnapshot || bChanged || SlotSnapshot.bIsGuest != InSnapshot.bIsGuest;
+	const bool bReadinessChanged = InSnapshot.bIsGuest && SlotSnapshot.bIsReady != InSnapshot.bIsReady;
 	SlotSnapshot = InSnapshot;
 	BP_OnSlotSnapshotUpdated(SlotSnapshot, bIsInitialSnapshot);
+
+	if (bInitialReadiness || bReadinessChanged)
+	{
+		FText StatusText;
+		if (SlotSnapshot.bIsGuest)
+		{
+			StatusText = SlotSnapshot.bIsReady ? LOCTEXT("GuestReady", "READY") : LOCTEXT("GuestNotReady", "NOT READY");
+		}
+		BP_OnGuestReadinessUpdated(StatusText, SlotSnapshot.bIsReady, bInitialReadiness);
+	}
 
 	if (bIsInitialSnapshot || bChanged)
 	{

@@ -16,6 +16,10 @@ struct ARENA_API FArenaLobbySlotSnapshot
 	UPROPERTY(BlueprintReadOnly, Category = "Arena|Lobby")
 	bool bIsOccupied = false;
 
+	/** Empty seats can explain the ready lock without offering a move. */
+	UPROPERTY(BlueprintReadOnly, Category = "Arena|Lobby")
+	bool bIsReadyLocked = false;
+
 	/** Authoritative team id: 1 = Orange, 2 = Cyan, INDEX_NONE = unassigned neutral fallback. */
 	UPROPERTY(BlueprintReadOnly, Category = "Arena|Lobby")
 	int32 TeamId = INDEX_NONE;
@@ -37,6 +41,13 @@ struct ARENA_API FArenaLobbySlotSnapshot
 
 	UPROPERTY(BlueprintReadOnly, Category = "Arena|Lobby")
 	bool bIsHost = false;
+
+	/** False until both the seat and host identity have resolved. */
+	UPROPERTY(BlueprintReadOnly, Category = "Arena|Lobby")
+	bool bIsGuest = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Arena|Lobby")
+	bool bIsReady = false;
 
 	UPROPERTY(BlueprintReadOnly, Category = "Arena|Lobby")
 	bool bIsLocalPlayer = false;
@@ -101,6 +112,10 @@ protected:
 
 	UFUNCTION(BlueprintImplementableEvent, Category = "Arena|Lobby")
 	void BP_OnSlotSnapshotUpdated(const FArenaLobbySlotSnapshot& InSnapshot, bool bIsInitialSnapshot);
+
+	/** Initial sync, a new occupant or a role change establishes a new baseline. */
+	UFUNCTION(BlueprintImplementableEvent, Category = "Arena|Lobby")
+	void BP_OnGuestReadinessUpdated(const FText& StatusText, bool bReady, bool bInitial);
 
 	/** Sent on initial sync or a change of occupant. RowDelta is destination minus source for a move. */
 	UFUNCTION(BlueprintImplementableEvent, Category = "Arena|Lobby")

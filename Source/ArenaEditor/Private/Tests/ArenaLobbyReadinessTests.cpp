@@ -125,9 +125,19 @@ bool FArenaLobbyReadinessTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Unready removes eligibility"), Lobby->AreAllPlayersReady());
 	Guest->RequestLobbyReady(true);
 	Guest->RequestLobbySlot(1, 2);
-	TestTrue(TEXT("A cross-team move retains readiness"), Lobby->GetSlotOccupant(1, 2) == Guest && Lobby->IsPlayerReady(Guest));
+	TestTrue(TEXT("A ready guest cannot change teams"), Lobby->GetSlotOccupant(2, 0) == Guest
+		&& !Lobby->GetSlotOccupant(1, 2) && Guest->GetTeamId() == 2);
+	Guest->RequestLobbySlot(2, 1);
+	TestTrue(TEXT("A ready guest cannot change rows"), Lobby->GetSlotOccupant(2, 0) == Guest
+		&& !Lobby->GetSlotOccupant(2, 1) && Lobby->AreAllPlayersReady());
+	TestTrue(TEXT("The seat authority also rejects a direct move"),
+		Lobby->TrySeatPlayer(Guest, 1, 1) == EArenaLobbySeatResult::Rejected);
+	Host->RequestLobbySlot(1, 2);
+	TestTrue(TEXT("A host can move while all guests are ready"), Lobby->GetSlotOccupant(1, 2) == Host);
+	Guest->RequestLobbyReady(false);
 	Guest->RequestLobbySlot(1, 1);
-	TestTrue(TEXT("A same-team move retains readiness"), Lobby->GetSlotOccupant(1, 1) == Guest && Lobby->IsPlayerReady(Guest));
+	TestTrue(TEXT("Cancelling allows team changes"), Lobby->GetSlotOccupant(1, 1) == Guest && !Lobby->IsPlayerReady(Guest));
+	Guest->RequestLobbyReady(true);
 	AArenaPlayerState* Third = Join(false);
 	if (!TestNotNull(TEXT("Third player joined"), Third))
 	{
@@ -183,7 +193,11 @@ bool FArenaLobbyReadinessTest::RunTest(const FString& Parameters)
 	Mode->PreLogin(TEXT(""), TEXT("127.0.0.2"), FUniqueNetIdRepl(), Denial);
 	TestTrue(TEXT("Admission reopens after cancellation"), Denial.IsEmpty());
 	Guest->RequestLobbySlot(2, 0);
-	TestTrue(TEXT("Seat changes reopen"), Lobby->GetSlotOccupant(2, 0) == Guest);
+	TestTrue(TEXT("An aborted countdown keeps ready guests seated"), Lobby->GetSlotOccupant(1, 1) == Guest);
+	Guest->RequestLobbyReady(false);
+	Guest->RequestLobbySlot(2, 0);
+	TestTrue(TEXT("Seat changes reopen after cancelling readiness"), Lobby->GetSlotOccupant(2, 0) == Guest);
+	Guest->RequestLobbyReady(true);
 	TestTrue(TEXT("Host explicitly starts again"), Mode->TryStartGame(HostController));
 	Mode->Logout(Guest->GetPlayerController());
 	TestFalse(TEXT("Two to one cancels and removes eligibility"), Lobby->IsCountingDown() || Lobby->AreAllPlayersReady());
@@ -254,7 +268,7 @@ bool FArenaLobbyReadyNetworkTest::RunTest(const FString& Parameters)
 	Request.bAllowOnlineSubsystem = false;
 	GEditor->RequestPlaySession(Request);
 
-	enum class EStage : uint8 { Join, Ready, Countdown, Locked, Travel, Warmup };
+	enum class EStage : uint8 { Join, Ready, Cancel, ReadyAgain, Countdown, Locked, Travel, Warmup };
 	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(
 		[this, Stage = EStage::Join, Deadline = FPlatformTime::Seconds() + 150.0, HostTeam = 0, GuestTeam = 0]() mutable
 		{
@@ -349,9 +363,25 @@ bool FArenaLobbyReadyNetworkTest::RunTest(const FString& Parameters)
 				TestFalse(TEXT("Host waits for remote ready"), Server->AreAllPlayersReady());
 				CheckMusic(false);
 				Guest->RequestLobbyReady(true);
+				// Same actor, reliable order. Bypass the UI to exercise the authority before replication.
+				Guest->RequestLobbySlot(1, 2);
 				Stage = EStage::Ready;
 			}
 			else if (Stage == EStage::Ready && Server->AreAllPlayersReady() && Client->IsPlayerReady(Guest))
+			{
+				CheckMusic(true);
+				TestTrue(TEXT("A move sent immediately after ready is rejected on both peers"),
+					!Server->GetSlotOccupant(1, 2) && !Client->GetSlotOccupant(1, 2) && Client->GetSlotOccupant(2, 0) == Guest);
+				Guest->RequestLobbyReady(false);
+				Stage = EStage::Cancel;
+			}
+			else if (Stage == EStage::Cancel && !Server->AreAllPlayersReady() && !Client->IsPlayerReady(Guest))
+			{
+				CheckMusic(false);
+				Guest->RequestLobbyReady(true);
+				Stage = EStage::ReadyAgain;
+			}
+			else if (Stage == EStage::ReadyAgain && Server->AreAllPlayersReady() && Client->IsPlayerReady(Guest))
 			{
 				CheckMusic(true);
 				HostTeam = CastChecked<AArenaPlayerState>(Server->GetHostPlayerState())->GetTeamId();

@@ -90,7 +90,7 @@ EArenaLobbySeatResult AArenaLobbyGameState::TrySeatPlayer(AArenaPlayerState* Pla
 {
 	const int32 Target = GetSeatIndex(TeamId, SlotIndex);
 	if (!HasAuthority() || bLobbyClosed || IsCountingDown() || Target == INDEX_NONE || !IsValid(Player) || Player->IsInactive()
-		|| Player->IsOnlyASpectator() || !PlayerArray.Contains(Player))
+		|| Player->IsOnlyASpectator() || !PlayerArray.Contains(Player) || IsPlayerReady(Player))
 	{
 		return EArenaLobbySeatResult::Rejected;
 	}
