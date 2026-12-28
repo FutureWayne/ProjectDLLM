@@ -49,6 +49,7 @@ void AArenaShurikenTestGameMode::InitGame(const FString& MapName, const FString&
 #include "AbilitySystem/ArenaCombatSet.h"
 #include "AbilitySystem/ArenaHealthSet.h"
 #include "ArenaGameplayTags.h"
+#include "Blueprint/BlueprintExceptionInfo.h"
 #include "Components/BoxComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -64,12 +65,14 @@ void AArenaShurikenTestGameMode::InitGame(const FString& MapName, const FString&
 #include "Misc/AutomationTest.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
+#include "Misc/ScopeExit.h"
 #include "PlayInEditorDataTypes.h"
 #include "Player/ArenaProgressionComponent.h"
 #include "Settings/LevelEditorPlaySettings.h"
 #include "System/ArenaSystemStatics.h"
 #include "Tests/AutomationEditorCommon.h"
 #include "Tests/ArenaIncendiaryTestPawn.h"
+#include "UObject/Script.h"
 #include "Weapon/ArenaGrenadeDefinitionData.h"
 #include "Weapon/ArenaReturningShuriken.h"
 
@@ -242,6 +245,62 @@ bool FArenaReturningShurikenCatchTest::RunTest(const FString&)
 	TestFalse(TEXT("Catching the blade removes the attached cosmetic"), Cosmetic.IsValid());
 	TestEqual(TEXT("Catch cannot kill the thrower"), Scene.Thrower->Health->GetHealth(), 100.0f);
 	TestEqual(TEXT("Catch does not detonate beside the thrower"), Nearby->Health->GetHealth(), 100.0f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaDiscOwnerLifetimeTest, "Arena.Grenade.ReturningShuriken.DiscOwnerLifetime", ReturningShurikenFlags)
+
+bool FArenaDiscOwnerLifetimeTest::RunTest(const FString& Parameters)
+{
+	const uint64 InitialFrame = GFrameCounter;
+	ON_SCOPE_EXIT
+	{
+		GFrameCounter = InitialFrame;
+	};
+
+	FReturningShurikenWorld Scene;
+	AArenaReturningShuriken* Blade = FReturningShurikenWorld::Throw(Scene.Thrower);
+	if (!TestNotNull(TEXT("Returning shuriken spawns"), Blade))
+	{
+		return false;
+	}
+	AActor* Disc = FReturningShurikenWorld::FindAttachedBlade(Blade);
+	if (!TestNotNull(TEXT("The projectile carries its flight cosmetic"), Disc))
+	{
+		return false;
+	}
+
+	// A client can receive the projectile's destruction before the separate cosmetic actor channel closes.
+	FActorSpawnParameters Spawn;
+	Spawn.Owner = Blade;
+	Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	AActor* LateDisc = Scene.World->SpawnActor<AActor>(Disc->GetClass(), Blade->GetActorLocation(), Blade->GetActorRotation(), Spawn);
+	if (!TestNotNull(TEXT("Independent flight cosmetic spawns"), LateDisc))
+	{
+		return false;
+	}
+	LateDisc->AttachToActor(Blade, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+	Scene.Tick(2);
+
+	int32 InvalidReads = 0;
+	const FDelegateHandle Handle = FBlueprintCoreDelegates::OnScriptException.AddLambda(
+		[LateDisc, &InvalidReads](const UObject* Object, const FFrame&, const FBlueprintExceptionInfo& Info)
+		{
+			if (Object == LateDisc && Info.GetType() == EBlueprintExceptionType::AccessViolation)
+			{
+				++InvalidReads;
+			}
+		});
+	ON_SCOPE_EXIT
+	{
+		FBlueprintCoreDelegates::OnScriptException.Remove(Handle);
+	};
+
+	Blade->Destroy();
+	TestTrue(TEXT("The late disc still ticks with an invalid owner"),
+		IsValid(LateDisc) && LateDisc->IsActorTickEnabled() && !IsValid(LateDisc->GetOwner()));
+	Scene.Tick(3);
+	TestEqual(TEXT("Flight updates never read a destroyed projectile"), InvalidReads, 0);
 	return true;
 }
 
