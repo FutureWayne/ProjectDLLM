@@ -82,9 +82,15 @@ void AArenaEffectActor::ApplyEffectToTarget(AActor* Target, TSubclassOf<UGamepla
 	const FActiveGameplayEffectHandle ActiveEffectHandle = InstigatorASC->ApplyGameplayEffectSpecToTarget(*SpecHandle.Data.Get(), TargetASC);
 
 	const bool bIsInfinite = SpecHandle.Data.Get()->Def.Get()->DurationPolicy == EGameplayEffectDurationType::Infinite;
-	if (bIsInfinite && InfiniteEffectRemovalPolicy == EEffectRemovalPolicy::RemoveOnEndOverlap)
+	// Simulated overlaps (including the respawn room) can return an invalid non-authoritative handle.
+	if (bIsInfinite && ActiveEffectHandle.IsValid() && InfiniteEffectRemovalPolicy == EEffectRemovalPolicy::RemoveOnEndOverlap)
 	{
-		ActiveEffectHandles.Add(ActiveEffectHandle, TargetASC);
+		OverlapEffects.FindOrAdd(Target).AddUnique(ActiveEffectHandle);
+		Target->OnEndPlay.AddUniqueDynamic(this, &ThisClass::HandleTargetEndPlay);
+		if (APawn* Pawn = Cast<APawn>(Target))
+		{
+			Pawn->ReceiveControllerChangedDelegate.AddUniqueDynamic(this, &ThisClass::HandleControllerChanged);
+		}
 	}
 
 	if (!bIsInfinite)
@@ -128,27 +134,51 @@ void AArenaEffectActor::OnEndOverlap(AActor* TargetActor)
 		ApplyEffectToTarget(TargetActor, InfiniteGameplayEffectClass);
 	}
 
-	if (InfiniteEffectRemovalPolicy == EEffectRemovalPolicy::RemoveOnEndOverlap)
+	ReleaseOverlapEffects(TargetActor);
+}
+
+void AArenaEffectActor::HandleControllerChanged(APawn* Pawn, AController* OldController, AController* NewController)
+{
+	if (OldController && OldController != NewController)
 	{
-		UAbilitySystemComponent* TargetASC = UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(TargetActor);
-		if (!IsValid(TargetASC))
-		{
-			return;
-		}
+		ReleaseOverlapEffects(Pawn);
+	}
+}
 
-		TArray<FActiveGameplayEffectHandle> HandlesToRemove;
-		for (const TTuple<FActiveGameplayEffectHandle, UAbilitySystemComponent*> HandlePair : ActiveEffectHandles)
-		{
-			if (TargetASC == HandlePair.Value)
-			{
-				TargetASC->RemoveActiveGameplayEffect(HandlePair.Key, 1);
-				HandlesToRemove.Add(HandlePair.Key);
-			}
-		}
+void AArenaEffectActor::HandleTargetEndPlay(AActor* Target, EEndPlayReason::Type Reason)
+{
+	ReleaseOverlapEffects(Target);
+}
 
-		for (FActiveGameplayEffectHandle& Handle : HandlesToRemove)
+void AArenaEffectActor::ReleaseOverlapEffects(AActor* Target)
+{
+	TArray<FActiveGameplayEffectHandle> Handles;
+	if (!Target || !OverlapEffects.RemoveAndCopyValue(Target, Handles))
+	{
+		return;
+	}
+
+	Target->OnEndPlay.RemoveDynamic(this, &ThisClass::HandleTargetEndPlay);
+	if (APawn* Pawn = Cast<APawn>(Target))
+	{
+		Pawn->ReceiveControllerChangedDelegate.RemoveDynamic(this, &ThisClass::HandleControllerChanged);
+	}
+	for (const FActiveGameplayEffectHandle& Handle : Handles)
+	{
+		if (UAbilitySystemComponent* ASC = Handle.GetOwningAbilitySystemComponent())
 		{
-			ActiveEffectHandles.FindAndRemoveChecked(Handle);
+			ASC->RemoveActiveGameplayEffect(Handle, 1);
 		}
 	}
+}
+
+void AArenaEffectActor::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	TArray<TWeakObjectPtr<AActor>> Targets;
+	OverlapEffects.GetKeys(Targets);
+	for (const auto& Target : Targets)
+	{
+		ReleaseOverlapEffects(Target.Get());
+	}
+	Super::EndPlay(EndPlayReason);
 }

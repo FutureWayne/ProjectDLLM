@@ -4,12 +4,15 @@
 #include "Character/ArenaHealthComponent.h"
 
 #include "ArenaGameplayTags.h"
+#include "ArenaLogChannels.h"
 #include "AbilitySystem/ArenaAbilitySystemComponent.h"
 #include "AbilitySystem/ArenaHealthSet.h"
 #include "Actor/ArenaEffectActor.h"
+#include "Messages/ArenaEliminationMessage.h"
 #include "Messages/ArenaVerbMessage.h"
 #include "Messages/ArenaVerbMessageHelpers.h"
 #include "GameFramework/GameplayMessageSubsystem.h"
+#include "GameplayEffect.h"
 #include "GameFramework/PlayerState.h"
 #include "Player/ArenaPlayerController.h"
 #include "GameFramework/Pawn.h"
@@ -62,36 +65,43 @@ void UArenaHealthComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>
 	DOREPLIFETIME(UArenaHealthComponent, DeathState);
 }
 
+bool UArenaHealthComponent::IsCurrentAvatar() const
+{
+	return IsValid(GetOwner()) && IsValid(AbilitySystemComponent) && AbilitySystemComponent->GetAvatarActor() == GetOwner();
+}
+
 void UArenaHealthComponent::InitializeWithAbilitySystem(UArenaAbilitySystemComponent* InASC)
 {
 	AActor* Owner = GetOwner();
-	check(Owner);
-
-	if (AbilitySystemComponent)
+	if (!IsValid(Owner) || !IsValid(InASC) || InASC->GetAvatarActor() != Owner)
 	{
-		UE_LOG(LogTemp, Error, TEXT("ArenaHealthComponent: Health component for owner %s already initialized with an ability system component."), *Owner->GetName());
+		UE_LOG(LogArenaAbilitySystem, Error, TEXT("Cannot bind health for %s without its current ASC avatar."), *GetNameSafe(Owner));
+		return;
+	}
+
+	if (AbilitySystemComponent == InASC && HealthSet)
+	{
+		return;
+	}
+
+	UninitializeFromAbilitySystem();
+	HealthSet = InASC->GetSet<UArenaHealthSet>();
+	if (!HealthSet)
+	{
+		UE_LOG(LogArenaAbilitySystem, Error, TEXT("Cannot bind health for %s without a health set."), *GetNameSafe(Owner));
 		return;
 	}
 
 	AbilitySystemComponent = InASC;
-	if (!AbilitySystemComponent)
-	{
-		UE_LOG(LogTemp, Error, TEXT("ArenaHealthComponent: Cannot initialize health component for owner %s with a null ability system component."), *Owner->GetName());
-		return;
-	}
-
-	HealthSet = AbilitySystemComponent->GetSet<UArenaHealthSet>();
-	if (!HealthSet)
-	{
-		UE_LOG(LogTemp, Error, TEXT("ArenaHealthComponent: Cannot initialize health component for owner %s without a health set."), *Owner->GetName());
-		return;
-	}
-
 	HealthSet->OnHealthChanged.AddUObject(this, &UArenaHealthComponent::HandleHealthChanged);
 	HealthSet->OnMaxHealthChanged.AddUObject(this, &UArenaHealthComponent::HandleMaxHealthChanged);
 	HealthSet->OnOutOfHealth.AddUObject(this, &UArenaHealthComponent::HandleOutOfHealth);
 
-	AbilitySystemComponent->SetNumericAttributeBase(UArenaHealthSet::GetHealthAttribute(), HealthSet->GetMaxHealth());
+	// A late observer may already have received the current health on the player state.
+	if (Owner->HasAuthority())
+	{
+		AbilitySystemComponent->SetNumericAttributeBase(UArenaHealthSet::GetHealthAttribute(), HealthSet->GetMaxHealth());
+	}
 
 	ClearGameplayTags();
 	
@@ -116,65 +126,48 @@ void UArenaHealthComponent::UninitializeFromAbilitySystem()
 
 float UArenaHealthComponent::GetHealth() const
 {
-	return HealthSet ? HealthSet->GetHealth() : 0.0f;
+	return HealthSet && IsCurrentAvatar() ? HealthSet->GetHealth() : 0.0f;
 }
 
 float UArenaHealthComponent::GetMaxHealth() const
 {
-	return HealthSet ? HealthSet->GetMaxHealth() : 0.0f;
+	return HealthSet && IsCurrentAvatar() ? HealthSet->GetMaxHealth() : 0.0f;
 }
 
 float UArenaHealthComponent::GetHealthNormalized() const
 {
-	if (HealthSet)
-	{
-		const float Health = HealthSet->GetHealth();
-		const float MaxHealth = HealthSet->GetMaxHealth();
-
-		return (MaxHealth > 0.0f) ? (Health / MaxHealth) : 0.0f;
-	}
-
-	return 0.0f;
+	const float MaxHealth = GetMaxHealth();
+	return MaxHealth > 0.0f ? GetHealth() / MaxHealth : 0.0f;
 }
 
-void UArenaHealthComponent::BroadcastEliminationMessage(AActor* DamageInstigator, const AActor* DamageCauser,
-	const FGameplayEffectSpec& DamageEffectSpec, float DamageMagnitude) const
+FArenaVerbMessage UArenaHealthComponent::MakeEliminationMessage(AActor* DamageInstigator, const FGameplayEffectSpec& Damage) const
 {
-	const FGameplayEffectSpec* DamageEffectSpecPtr = &DamageEffectSpec;
 	FArenaVerbMessage Message;
 	Message.Verb = TAG_Arena_Elimination_Message;
 	Message.Instigator = DamageInstigator;
-	Message.InstigatorTags = *DamageEffectSpecPtr->CapturedSourceTags.GetAggregatedTags();
-	Message.Target = UArenaVerbMessageHelpers::GetPlayerStateFromObject(AbilitySystemComponent->GetAvatarActor());
-	Message.TargetTags = *DamageEffectSpecPtr->CapturedTargetTags.GetAggregatedTags();
-	Message.ContextObject = ArenaHealthComponent::FindSourceGrenadeDefinition(DamageEffectSpec);
-	//@TODO: Fill out context tags, and any non-ability-system source/instigator tags
-	
+	Message.InstigatorTags = *Damage.CapturedSourceTags.GetAggregatedTags();
+	Message.Target = UArenaVerbMessageHelpers::GetPlayerStateFromObject(GetOwner());
+	Message.TargetTags = *Damage.CapturedTargetTags.GetAggregatedTags();
+	Message.ContextObject = ArenaHealthComponent::FindSourceGrenadeDefinition(Damage);
+
 	if (DamageInstigator == Message.Target)
 	{
 		Message.ContextTags.AddTag(TAG_Gameplay_DamageSelfDestruct);
 	}
-
-	else if (UArenaTeamSubsystem* TeamSubsystem = GetWorld()->GetSubsystem<UArenaTeamSubsystem>())
+	else if (const UArenaTeamSubsystem* Teams = GetWorld()->GetSubsystem<UArenaTeamSubsystem>())
 	{
-		EArenaTeamComparison ComparisonResult = TeamSubsystem->CompareTeams(DamageInstigator, Message.Target);
-
-		if (ComparisonResult == EArenaTeamComparison::OnSameTeam)
+		const EArenaTeamComparison Comparison = Teams->CompareTeams(DamageInstigator, Message.Target);
+		if (Comparison == EArenaTeamComparison::OnSameTeam)
 		{
 			Message.ContextTags.AddTag(TAG_Gameplay_DamageFromAlly);
 		}
-		else if (ComparisonResult == EArenaTeamComparison::DifferentTeams)
+		else if (Comparison == EArenaTeamComparison::DifferentTeams || Comparison == EArenaTeamComparison::InvalidArgument)
 		{
 			Message.ContextTags.AddTag(TAG_Gameplay_DamageFromEnemy);
 		}
-		else if (ComparisonResult == EArenaTeamComparison::InvalidArgument)
-		{
-			Message.ContextTags.AddTag(TAG_Gameplay_DamageFromEnemy);
-		} 
 	}
-	
-	UGameplayMessageSubsystem& MessageSystem = UGameplayMessageSubsystem::Get(GetWorld());
-	MessageSystem.BroadcastMessage(Message.Verb, Message);
+
+	return Message;
 }
 
 void UArenaHealthComponent::StartDeath()
@@ -187,7 +180,7 @@ void UArenaHealthComponent::StartDeath()
 	DeathState = EArenaDeathState::DeathStarted;
 
 	// Apply dying tag
-	if (AbilitySystemComponent)
+	if (IsCurrentAvatar())
 	{
 		AbilitySystemComponent->SetLooseGameplayTagCount(ArenaGameplayTags::Status_Death_Dying, 1);
 	}
@@ -210,7 +203,7 @@ void UArenaHealthComponent::FinishDeath()
 	DeathState = EArenaDeathState::DeathFinished;
 
 	// Clear dying tag
-	if (AbilitySystemComponent)
+	if (IsCurrentAvatar())
 	{
 		AbilitySystemComponent->SetLooseGameplayTagCount(ArenaGameplayTags::Status_Death_Dead, 1);
 	}
@@ -225,7 +218,21 @@ void UArenaHealthComponent::FinishDeath()
 
 void UArenaHealthComponent::DamageSelfDestruct(bool bFellOutOfWorld)
 {
-	// TODO: Add Damage GE to owner
+	if (!GetOwner()->HasAuthority() || IsDeadOrDying() || !IsCurrentAvatar() ||
+		!SelfDestructEffect || GetHealth() <= 0.0f)
+	{
+		return;
+	}
+
+	// Fall deaths go through the same damage, death and respawn delegates as combat.
+	const UGameplayEffect* Effect = GetDefault<UGameplayEffect>(SelfDestructEffect);
+	FGameplayEffectSpec Spec(Effect, AbilitySystemComponent->MakeEffectContext(), 1.0f);
+	Spec.AddDynamicAssetTag(TAG_Gameplay_DamageSelfDestruct);
+	if (bFellOutOfWorld)
+	{
+		Spec.AddDynamicAssetTag(TAG_Gameplay_FellOutOfWorld);
+	}
+	AbilitySystemComponent->ApplyGameplayEffectSpecToSelf(Spec);
 }
 
 void UArenaHealthComponent::OnUnregister()
@@ -237,7 +244,8 @@ void UArenaHealthComponent::OnUnregister()
 
 void UArenaHealthComponent::ClearGameplayTags()
 {
-	if (AbilitySystemComponent)
+	// On clients an old pawn may unregister after the same ASC has switched to its replacement.
+	if (IsCurrentAvatar())
 	{
 		AbilitySystemComponent->SetLooseGameplayTagCount(ArenaGameplayTags::Status_Death_Dying, 0);
 		AbilitySystemComponent->SetLooseGameplayTagCount(ArenaGameplayTags::Status_Death_Dead, 0);
@@ -247,62 +255,71 @@ void UArenaHealthComponent::ClearGameplayTags()
 void UArenaHealthComponent::HandleHealthChanged(AActor* DamageInstigator, AActor* DamageCauser,
                                                 const FGameplayEffectSpec* DamageEffectSpec, float DamageMagnitude, float OldValue, float NewValue)
 {
-	OnHealthChanged.Broadcast(this, OldValue, NewValue, DamageInstigator);
+	if (IsCurrentAvatar())
+	{
+		OnHealthChanged.Broadcast(this, OldValue, NewValue, DamageInstigator);
+	}
 }
 
 void UArenaHealthComponent::HandleMaxHealthChanged(AActor* DamageInstigator, AActor* DamageCauser,
 	const FGameplayEffectSpec* DamageEffectSpec, float DamageMagnitude, float OldValue, float NewValue)
 {
-	OnMaxHealthChanged.Broadcast(this, OldValue, NewValue, DamageInstigator);
+	if (IsCurrentAvatar())
+	{
+		OnMaxHealthChanged.Broadcast(this, OldValue, NewValue, DamageInstigator);
+	}
 }
 
 void UArenaHealthComponent::HandleOutOfHealth(AActor* DamageInstigator, AActor* DamageCauser,
 	const FGameplayEffectSpec* DamageEffectSpec, float DamageMagnitude, float OldValue, float NewValue)
 {
-	if (AbilitySystemComponent && DamageEffectSpec)
+	if (!DamageEffectSpec || !IsCurrentAvatar() || bHandledFatalDamage || !GetOwner()->HasAuthority())
 	{
-		// Resolve the original killer before the death ability can unpossess either pawn.
-		APawn* Victim = Cast<APawn>(AbilitySystemComponent->GetAvatarActor());
-		if (GetOwner()->HasAuthority() && Victim)
-		{
-			if (AArenaPlayerController* VictimController = Cast<AArenaPlayerController>(Victim->GetController()))
-			{
-				APawn* Killer = Cast<APawn>(DamageInstigator);
-				if (const AController* InstigatorController = Cast<AController>(DamageInstigator))
-				{
-					Killer = InstigatorController->GetPawn();
-				}
-				else if (const APlayerState* InstigatorState = Cast<APlayerState>(DamageInstigator))
-				{
-					Killer = InstigatorState->GetPawn();
-				}
-				if (Killer == Victim)
-				{
-					Killer = nullptr;
-				}
-				VictimController->BeginKillCamera(Victim, Killer);
-			}
-		}
-
-		// Send the "GameplayEvent.Death" gameplay event through the owner's ability system.  This can be used to trigger a death gameplay ability.
-		{
-			FGameplayEventData Payload;
-			Payload.EventTag = ArenaGameplayTags::GameplayEvent_Death;
-			Payload.Instigator = DamageInstigator;
-			Payload.Target = AbilitySystemComponent->GetAvatarActor();
-			Payload.OptionalObject = DamageEffectSpec->Def;
-			Payload.ContextHandle = DamageEffectSpec->GetEffectContext();
-			Payload.InstigatorTags = *DamageEffectSpec->CapturedSourceTags.GetAggregatedTags();
-			Payload.TargetTags = *DamageEffectSpec->CapturedTargetTags.GetAggregatedTags();
-			Payload.EventMagnitude = DamageMagnitude;
-
-			FScopedPredictionWindow NewScopedWindow(AbilitySystemComponent, true);
-			AbilitySystemComponent->HandleGameplayEvent(Payload.EventTag, &Payload);
-		}
-
-		// Send a standardized verb message that other systems can observe
-		BroadcastEliminationMessage(DamageInstigator, DamageCauser, *DamageEffectSpec, DamageMagnitude);
+		return;
 	}
+
+	// A synchronous listener can re-enter the health set before its own out-of-health flag is updated.
+	bHandledFatalDamage = true;
+	UGameplayMessageSubsystem& Messages = UGameplayMessageSubsystem::Get(this);
+	const FArenaVerbMessage Elimination = MakeEliminationMessage(DamageInstigator, *DamageEffectSpec);
+	APawn* Victim = Cast<APawn>(GetOwner());
+	if (Victim)
+	{
+		FArenaEliminationMessage::Publish(Victim, DamageInstigator, *DamageEffectSpec);
+		if (AArenaPlayerController* VictimController = Cast<AArenaPlayerController>(Victim->GetController()))
+		{
+			APawn* Killer = Cast<APawn>(DamageInstigator);
+			if (const AController* InstigatorController = Cast<AController>(DamageInstigator))
+			{
+				Killer = InstigatorController->GetPawn();
+			}
+			else if (const APlayerState* InstigatorState = Cast<APlayerState>(DamageInstigator))
+			{
+				Killer = InstigatorState->GetPawn();
+			}
+			VictimController->BeginKillCamera(Victim, Killer == Victim ? nullptr : Killer);
+		}
+	}
+
+	// A settlement listener may have released the pawn. Never send its death to the next avatar.
+	if (IsCurrentAvatar())
+	{
+		FGameplayEventData Payload;
+		Payload.EventTag = ArenaGameplayTags::GameplayEvent_Death;
+		Payload.Instigator = DamageInstigator;
+		Payload.Target = GetOwner();
+		Payload.OptionalObject = DamageEffectSpec->Def;
+		Payload.ContextHandle = DamageEffectSpec->GetEffectContext();
+		Payload.InstigatorTags = Elimination.InstigatorTags;
+		Payload.TargetTags = Elimination.TargetTags;
+		Payload.EventMagnitude = DamageMagnitude;
+
+		FScopedPredictionWindow NewScopedWindow(AbilitySystemComponent, true);
+		AbilitySystemComponent->HandleGameplayEvent(Payload.EventTag, &Payload);
+	}
+
+	// Preserve the scoring/feed delivery order even when the death ability detached the pawn.
+	Messages.BroadcastMessage(Elimination.Verb, Elimination);
 }
 
 void UArenaHealthComponent::OnRep_DeathState(EArenaDeathState OldDeathState)

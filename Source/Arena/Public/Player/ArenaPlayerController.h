@@ -10,7 +10,6 @@
 #include "ArenaPlayerController.generated.h"
 
 struct FInputActionValue;
-class UArenaQuickBarComponent;
 class UArenaInventoryManagerComponent;
 class AArenaHUD;
 class UArenaInputConfig;
@@ -35,8 +34,14 @@ public:
 	UFUNCTION(Client, Reliable)
 	void ClientStartKillCamera(APawn* Victim, APawn* Killer);
 
+	/** Route the confirmed hit once. Only targets with an overhead readout need the extra payload. */
+	void NotifyEnemyHit(EArenaHitFeedbackType FeedbackType, AActor* Target, float HealthLost);
+
 	UFUNCTION(Client, Unreliable)
 	void ClientNotifyEnemyHit(EArenaHitFeedbackType FeedbackType);
+
+	UFUNCTION(Client, Unreliable)
+	void ClientNotifyTargetHit(EArenaHitFeedbackType FeedbackType, AActor* Target, float HealthLost);
 
 	/*
 	 * Ability Input
@@ -77,6 +82,8 @@ protected:
 	// ~APlayerController interface
 
 	//~AController interface
+	virtual void OnPossess(APawn* InPawn) override;
+	virtual void OnUnPossess() override;
 	virtual void InitPlayerState() override;
 	virtual void CleanupPlayerState() override;
 	virtual void OnRep_PlayerState() override;
@@ -101,9 +108,6 @@ private:
 
 	UPROPERTY(Replicated, BlueprintReadOnly, VisibleAnywhere, meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UArenaInventoryManagerComponent> InventoryManagerComponent;
-
-	UPROPERTY(Replicated, BlueprintReadOnly, VisibleAnywhere, meta = (AllowPrivateAccess = "true"))
-	TObjectPtr<UArenaQuickBarComponent> QuickBarComponent;
 
 	UPROPERTY()
 	FOnArenaTeamIndexChangedDelegate OnTeamChangedDelegate;

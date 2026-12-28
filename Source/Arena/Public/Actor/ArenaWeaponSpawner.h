@@ -76,7 +76,7 @@ public:
 	UFUNCTION(BlueprintNativeEvent)
 	void AttemptPickUpWeapon(APawn* Pawn);
 
-	UFUNCTION(BlueprintImplementableEvent, Category = "Arena|WeaponPickup")
+	UFUNCTION(BlueprintNativeEvent, Category = "Arena|WeaponPickup")
 	bool GiveWeapon(TSubclassOf<UArenaInventoryItemDefinition> WeaponItemClass, APawn* ReceivingPawn);
 
 	void StartCoolDown();

@@ -73,6 +73,15 @@ void UArenaAccoladeHostWidget::OnNotificationMessage(FGameplayTag Channel, const
 			}
 		}
 
+		UDataRegistrySubsystem* Registry = UDataRegistrySubsystem::Get();
+#if WITH_EDITOR
+		// The editor keeps weak registry references. Repeated PIE map changes can collect the accolade registry.
+		if (GIsEditor && Registry && !Registry->GetRegistryForType(NAME_AccoladeRegistryID))
+		{
+			Registry->LoadAllRegistries();
+		}
+#endif
+
 		// Reserve a queue entry before acquiring: registry completion can be synchronous or out of order.
 		const int32 NextID = AllocatedSequenceID++;
 		FPendingAccoladeEntry& PendingEntry = PendingAccoladeLoads.AddDefaulted_GetRef();
@@ -81,7 +90,6 @@ void UArenaAccoladeHostWidget::OnNotificationMessage(FGameplayTag Channel, const
 		PendingEntry.TargetPlayerName = Notification.TargetPlayer ? Notification.TargetPlayer->GetPlayerName() : TEXT("");
 
 		FDataRegistryId ItemID(NAME_AccoladeRegistryID, Notification.PayloadTag.GetTagName());
-		UDataRegistrySubsystem* Registry = UDataRegistrySubsystem::Get();
 		if (!Registry || !Registry->AcquireItem(ItemID, FDataRegistryItemAcquiredCallback::CreateUObject(this, &ThisClass::OnRegistryLoadCompleted, NextID, LoadGeneration)))
 		{
 			UE_LOG(LogArena, Warning, TEXT("Failed to acquire accolade %s; skipping this notification"), *Notification.PayloadTag.ToString());

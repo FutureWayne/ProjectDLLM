@@ -8,6 +8,11 @@ namespace ArenaGameplayTags
 {
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Ability_ActivateFail_ActivationGroup, "Ability.ActivateFail.ActivationGroup", "Ability failed to activate because of its activation group.");
 
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Ability_Type_Interface_OpenTalentTree, "Ability.Type.Interface.OpenTalentTree", "The local talent tree ability is active.");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Gameplay_Progression_CanRefund, "Gameplay.Progression.CanRefund", "Allows training pickups and refunds while the training effect is active.");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Gameplay_CombatInputBlocked, "Gameplay.CombatInputBlocked", "Suppress combat commands while a local menu owns input.");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Gameplay_Progression_CanShop, "Gameplay.Progression.CanShop", "Grants access to the talent tree while the gameplay effect is active.");
+
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(InputTag_Move, "InputTag.Move", "Move input.");
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(InputTag_Jump, "InputTag.Jump", "Jump input.");
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(InputTag_LookMouse, "InputTag.LookMouse", "Look input.");

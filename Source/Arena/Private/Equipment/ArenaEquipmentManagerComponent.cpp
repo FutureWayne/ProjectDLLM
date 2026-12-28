@@ -3,13 +3,9 @@
 
 #include "Equipment/ArenaEquipmentManagerComponent.h"
 
-#include "AbilitySystemGlobals.h"
-#include "ArenaLogChannels.h"
-#include "AbilitySystem/ArenaAbilitySystemComponent.h"
 #include "Engine/ActorChannel.h"
 #include "Equipment/ArenaEquipmentDefinition.h"
 #include "Equipment/ArenaEquipmentInstance.h"
-#include "Inventory/ArenaInventoryItemInstance.h"
 #include "Net/UnrealNetwork.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(ArenaEquipmentManagerComponent)
@@ -56,37 +52,24 @@ void FArenaEquipmentList::PostReplicatedChange(const TArrayView<int32> ChangedIn
 
 UArenaEquipmentInstance* FArenaEquipmentList::AddEntry(const TSubclassOf<UArenaEquipmentDefinition>& EquipmentDefinition)
 {
-	UArenaEquipmentInstance* Result = nullptr;
-	UArenaAbilitySystemComponent* ASC = GetAbilitySystemComponent();
-	
-	check(EquipmentDefinition != nullptr);
-	check(OwnerComponent);
-	check(OwnerComponent->GetOwner()->HasAuthority());
-	check(ASC);
-	
-	const UArenaEquipmentDefinition* EquipmentCDO = GetDefault<UArenaEquipmentDefinition>(EquipmentDefinition);
-
-	TSubclassOf<UArenaEquipmentInstance> InstanceType = EquipmentCDO->InstanceType;
-	if (InstanceType == nullptr)
+	AActor* Owner = OwnerComponent ? OwnerComponent->GetOwner() : nullptr;
+	if (!IsValid(Owner) || !Owner->HasAuthority() || !IsValid(EquipmentDefinition.Get()))
 	{
-		InstanceType = UArenaEquipmentInstance::StaticClass();
+		return nullptr;
 	}
 
+	const UArenaEquipmentDefinition* EquipmentCDO = EquipmentDefinition.GetDefaultObject();
+	UClass* InstanceType = EquipmentCDO->InstanceType.Get();
+	if (!IsValid(InstanceType) || InstanceType->HasAnyClassFlags(CLASS_Abstract | CLASS_Deprecated | CLASS_NewerVersionExists))
+	{
+		return nullptr;
+	}
+
+	auto* Result = NewObject<UArenaEquipmentInstance>(Owner, InstanceType);
+	Result->SpawnEquipmentActors(EquipmentCDO->ActorsToSpawn);
 	FArenaAppliedEquipmentEntry& NewEntry = Entries.AddDefaulted_GetRef();
 	NewEntry.EquipmentDefinition = EquipmentDefinition;
-	NewEntry.Instance = NewObject<UArenaEquipmentInstance>(OwnerComponent->GetOwner(), InstanceType);
-	Result = NewEntry.Instance;
-	
-	for (const TObjectPtr<const UArenaAbilitySet>& AbilitySet : EquipmentCDO->AbilitySetsToGrant)
-	{
-		if (AbilitySet)
-		{
-			AbilitySet->GiveToAbilitySystem(ASC, /*inout*/ &NewEntry.GrantedHandles, Result);
-		}
-	}
-
-	Result->SpawnEquipmentActors(EquipmentCDO->ActorsToSpawn);
-
+	NewEntry.Instance = Result;
 	MarkItemDirty(NewEntry);
 
 	return Result;
@@ -94,20 +77,11 @@ UArenaEquipmentInstance* FArenaEquipmentList::AddEntry(const TSubclassOf<UArenaE
 
 void FArenaEquipmentList::RemoveEntry(UArenaEquipmentInstance* EquipmentInstance)
 {
-	UArenaAbilitySystemComponent* ASC = GetAbilitySystemComponent();
-	if (!ensure(ASC))
-	{
-		UE_LOG(LogArena, Error, TEXT("FArenaEquipmentList::RemoveEntry: AbilitySystemComponent is null."));
-		return;
-	}	
-	
 	for (auto EntryIt = Entries.CreateIterator(); EntryIt; ++EntryIt)
 	{
 		FArenaAppliedEquipmentEntry& Entry = *EntryIt;
 		if (Entry.Instance == EquipmentInstance)
 		{
-			Entry.GrantedHandles.TakeFromAbilitySystem(ASC);
-
 			EquipmentInstance->DestroyEquipmentActors();
 
 			EntryIt.RemoveCurrent();
@@ -115,15 +89,6 @@ void FArenaEquipmentList::RemoveEntry(UArenaEquipmentInstance* EquipmentInstance
 		}
 	}
 }
-
-UArenaAbilitySystemComponent* FArenaEquipmentList::GetAbilitySystemComponent() const
-{
-	check(OwnerComponent);
-	AActor* OwningActor = OwnerComponent->GetOwner();
-	return Cast<UArenaAbilitySystemComponent>(UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(OwningActor));
-}
-
-
 
 //////////////////////////////////////////////////////////////////////
 // UArenaEquipmentManagerComponent
@@ -144,16 +109,15 @@ void UArenaEquipmentManagerComponent::GetLifetimeReplicatedProps(TArray<FLifetim
 }
 
 UArenaEquipmentInstance* UArenaEquipmentManagerComponent::EquipItem(
-	const TSubclassOf<UArenaEquipmentDefinition> EquipmentClass, UArenaInventoryItemInstance* Instigator)
+	const TSubclassOf<UArenaEquipmentDefinition> EquipmentClass)
 {
 	UArenaEquipmentInstance* Result = nullptr;
 
-	if (EquipmentClass != nullptr)
+	if (HasAuthority() && EquipmentClass != nullptr)
 	{
 		Result = EquipmentList.AddEntry(EquipmentClass);
 		if (Result != nullptr)
 		{
-			Result->SetInstigator(Instigator);
 			Result->OnEquipped();
 
 			if (IsUsingRegisteredSubObjectList() && IsReadyForReplication())
@@ -168,7 +132,7 @@ UArenaEquipmentInstance* UArenaEquipmentManagerComponent::EquipItem(
 
 void UArenaEquipmentManagerComponent::UnequipItem(UArenaEquipmentInstance* ItemInstance)
 {
-	if (ItemInstance != nullptr)
+	if (HasAuthority() && IsEquipped(ItemInstance))
 	{
 		if (IsUsingRegisteredSubObjectList())
 		{
@@ -203,22 +167,24 @@ void UArenaEquipmentManagerComponent::InitializeComponent()
 
 void UArenaEquipmentManagerComponent::UninitializeComponent()
 {
-	TArray<UArenaEquipmentInstance*> AllEquipmentInstances;
-
-	// gathering all instances before removal to avoid side effects affecting the equipment list iterator	
-	for (const FArenaAppliedEquipmentEntry& Entry : EquipmentList.Entries)
+	if (HasAuthority())
 	{
-		AllEquipmentInstances.Add(Entry.Instance);
+		UnequipAll();
 	}
-
-	for (UArenaEquipmentInstance* EquipInstance : AllEquipmentInstances)
+	else
 	{
-		if (EquipInstance)
+		// A destroyed proxy can precede both its PlayerState and the fast array removal.
+		// Mirror PreReplicatedRemove locally. Only the server destroys the spawned actors.
+		const TArray<FArenaAppliedEquipmentEntry> Remaining = MoveTemp(EquipmentList.Entries);
+		for (const FArenaAppliedEquipmentEntry& Entry : Remaining)
 		{
-			UnequipItem(EquipInstance);
+			if (IsValid(Entry.Instance))
+			{
+				Entry.Instance->OnUnequipped();
+			}
 		}
 	}
-	
+
 	Super::UninitializeComponent();
 }
 
@@ -241,12 +207,20 @@ void UArenaEquipmentManagerComponent::ReadyForReplication()
 	}
 }
 
+bool UArenaEquipmentManagerComponent::IsEquipped(const UArenaEquipmentInstance* Instance) const
+{
+	return IsValid(Instance) && EquipmentList.Entries.ContainsByPredicate([Instance](const FArenaAppliedEquipmentEntry& Entry)
+	{
+		return Entry.Instance == Instance;
+	});
+}
+
 UArenaEquipmentInstance* UArenaEquipmentManagerComponent::GetFirstInstanceOfType(
 	TSubclassOf<UArenaEquipmentInstance> InstanceType)
 {
 	for (FArenaAppliedEquipmentEntry& Entry : EquipmentList.Entries)
 	{
-		if (Entry.Instance->IsA(InstanceType))
+		if (IsValid(Entry.Instance) && Entry.Instance->IsA(InstanceType))
 		{
 			return Entry.Instance;
 		}
@@ -261,7 +235,7 @@ TArray<UArenaEquipmentInstance*> UArenaEquipmentManagerComponent::GetEquipmentIn
 	TArray<UArenaEquipmentInstance*> Result;
 	for (const FArenaAppliedEquipmentEntry& Entry : EquipmentList.Entries)
 	{
-		if (Entry.Instance->IsA(InstanceType))
+		if (IsValid(Entry.Instance) && Entry.Instance->IsA(InstanceType))
 		{
 			Result.Add(Entry.Instance);
 		}

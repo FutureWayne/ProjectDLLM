@@ -61,6 +61,11 @@ protected:
 	virtual void BeginPlay() override;
 	//~End of AActor interface
 
+	/** Called after the definition, initial velocity and shared cosmetic setup are ready. */
+	virtual void StartFlight();
+
+	void ApplyDamageToTarget(const AActor* Target, const FHitResult& HitResult, bool bIsDirectHit) const;
+
 	UFUNCTION(BlueprintCallable)
 	void SetupVFX();
 
@@ -88,15 +93,11 @@ private:
 	/** Dispatch SecondaryGrenadesToSpawn entries matching Policy to SpawnSecondaryGrenade. */
 	void ProcessSecondaryGrenadeEntries(const FTransform& SpawnTransform, ESpawnPolicy Policy);
 
-	void LaunchGrenade();
-
 	void PrepareExplosionCue();
 
 	void PostLaunchCleanup();
 
 	bool GetActorsWithinExplosionRadius(TArray<AActor*>& OutOverlappingActors) const;
-
-	void ApplyDamageToTarget(const AActor* Target, const FHitResult& HitResult, bool bIsDirectHit) const;
 
 	virtual void NotifyHit(UPrimitiveComponent* MyComp, AActor* Other, UPrimitiveComponent* OtherComp, bool bSelfMoved, FVector HitLocation, FVector HitNormal, FVector NormalImpulse, const FHitResult& Hit) override;
 

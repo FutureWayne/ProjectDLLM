@@ -6,7 +6,6 @@
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
-#include "Equipment/ArenaEquipmentInstance.h"
 #include "GameFramework/Pawn.h"
 #include "GameplayEffect.h"
 #include "Inventory/ArenaInventoryItemDefinition.h"
@@ -91,7 +90,7 @@ bool FArenaGrenadeCooldownSlotsTest::RunTest(const FString& Parameters)
 	const UArenaGrenadeDefinitionData* Definitions[2] = {};
 	const TCHAR* ItemPaths[] =
 	{
-		TEXT("/Game/Blueprints/Weapon/Grenade/PrimaryGrenade/RapidGrenade/ID_RapidGrenade.ID_RapidGrenade_C"),
+		TEXT("/Game/Blueprints/Weapon/Grenade/PrimaryGrenade/ShurikenGrenade/ID_ShurikenGrenade.ID_ShurikenGrenade_C"),
 		TEXT("/Game/Blueprints/Weapon/Grenade/SecondaryGrenade/NormalGrenade/ID_NormalGrenade.ID_NormalGrenade_C"),
 	};
 	for (int32 Slot = 0; Slot < 2; ++Slot)
@@ -109,9 +108,11 @@ bool FArenaGrenadeCooldownSlotsTest::RunTest(const FString& Parameters)
 		{
 			return false;
 		}
-		UArenaEquipmentInstance* Equipment = NewObject<UArenaEquipmentInstance>(Pawn);
-		Equipment->SetInstigator(Item);
-		Handles[Slot] = ASC->GiveAbility(FGameplayAbilitySpec(UArenaGameplayAbility_GrenadeFire::StaticClass(), 1, INDEX_NONE, Equipment));
+		if (!TestTrue(TEXT("Initialize the hand-built inventory instance from its fragment"), Item->SetCurrentGrenadeDef(Definitions[Slot])))
+		{
+			return false;
+		}
+		Handles[Slot] = ASC->GiveAbility(FGameplayAbilitySpec(UArenaGameplayAbility_GrenadeFire::StaticClass(), 1, INDEX_NONE, Item));
 		Abilities[Slot] = Cast<UArenaGameplayAbility_GrenadeFire>(ASC->FindAbilitySpecFromHandle(Handles[Slot])->GetPrimaryInstance());
 		if (!TestNotNull(TEXT("Granted grenade ability has an instance"), Abilities[Slot]))
 		{

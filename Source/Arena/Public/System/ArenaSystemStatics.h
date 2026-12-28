@@ -51,17 +51,5 @@ public:
 
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Arena|Inventory")
 	static UArenaInventoryItemInstance* GiveItemDefinitionToPlayer(AController* TargetController, TSubclassOf<UArenaInventoryItemDefinition> ItemDefinitionClass,
-																	int32 Count = 1, bool bAutoAddToQuickbar = false);
-
-	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Arena|Inventory")
-	static void EquipItemToQuickBar(AController* TargetController, UArenaInventoryItemInstance* ItemInstance);
-	
-	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Arena|Inventory")
-	static void ClearQuickBar(AController* TargetController);
-
-	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Arena|Inventory")
-	static void ClearInventory(AController* TargetController);
-
-	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Arena|Inventory")
-	static void AddLoadoutToInventory(AController* TargetController, const TArray<TSubclassOf<UArenaInventoryItemDefinition>>& LoadoutItemList);
+																	int32 Count = 1);
 };

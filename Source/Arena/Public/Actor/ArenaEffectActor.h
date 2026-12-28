@@ -60,6 +60,7 @@ public:
 protected:
 	// Called when the game starts or when spawned
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	UFUNCTION(BlueprintCallable)
 	void ApplyEffectToTarget(AActor* Target, TSubclassOf<UGameplayEffect> GameplayEffectClass);
@@ -107,5 +108,14 @@ protected:
 	UPROPERTY(Transient)
 	TObjectPtr<const UArenaGrenadeDefinitionData> SourceGrenadeDefinition;
 
-	TMap<FActiveGameplayEffectHandle, UAbilitySystemComponent*> ActiveEffectHandles;
+private:
+	// A PlayerState ASC can change avatars before the old pawn exits the volume.
+	TMap<TWeakObjectPtr<AActor>, TArray<FActiveGameplayEffectHandle>> OverlapEffects;
+	void ReleaseOverlapEffects(AActor* Target);
+
+	UFUNCTION()
+	void HandleControllerChanged(APawn* Pawn, AController* OldController, AController* NewController);
+
+	UFUNCTION()
+	void HandleTargetEndPlay(AActor* Target, EEndPlayReason::Type Reason);
 };

@@ -5,10 +5,16 @@
 
 #include "AbilitySystem/ArenaGameplayAbility.h"
 #include "AbilitySystem/ArenaGlobalAbilitySystem.h"
+#include "ArenaGameplayTags.h"
+#include "ArenaLogChannels.h"
+#include "Character/ArenaCharacter.h"
+#include "Character/ArenaHealthComponent.h"
 #include "Engine/World.h"
+#include "Inventory/ArenaInventoryItemInstance.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
 #include "GameState/ArenaGameState.h"
+#include "TimerManager.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(ArenaAbilitySystemComponent)
 
@@ -26,6 +32,14 @@ UArenaAbilitySystemComponent::UArenaAbilitySystemComponent(const FObjectInitiali
 
 void UArenaAbilitySystemComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	if (UWorld* World = GetWorld())
+	{
+		for (auto& Entry : PendingStartTimers)
+		{
+			World->GetTimerManager().ClearTimer(Entry.Value);
+		}
+	}
+	PendingStartTimers.Reset();
 	if (UArenaGlobalAbilitySystem* GlobalAbilitySystem = UWorld::GetSubsystem<UArenaGlobalAbilitySystem>(GetWorld()))
 	{
 		GlobalAbilitySystem->UnregisterASC(this);
@@ -92,6 +106,116 @@ PRAGMA_ENABLE_DEPRECATION_WARNINGS
 	}
 }
 
+void UArenaAbilitySystemComponent::OnGiveAbility(FGameplayAbilitySpec& Spec)
+{
+	// GiveAbility marks the spec after this callback. An on-spawn activation can open the owner's
+	// actor channel inside the callback, while the first spec still looks like an empty fast array.
+	const auto* Ability = Cast<UArenaGameplayAbility>(Spec.Ability);
+	if (IsOwnerActorAuthoritative() && Spec.ReplicationID == INDEX_NONE && Ability &&
+		Ability->GetActivationPolicy() == EArenaAbilityActivationPolicy::OnSpawn &&
+		Ability->GetNetExecutionPolicy() == EGameplayAbilityNetExecutionPolicy::ServerInitiated)
+	{
+		ActivatableAbilities.MarkItemDirty(Spec);
+	}
+	Super::OnGiveAbility(Spec);
+}
+
+void UArenaAbilitySystemComponent::OnRep_ActivateAbilities()
+{
+	// An unrelated fast array delta can arrive between a start RPC and its spec. GAS would spend
+	// its only retry on that delta. Keep plain server starts pending, never inputs or gameplay events.
+	TArray<FPendingAbilityInfo, TInlineAllocator<2>> Waiting;
+	UWorld* World = GetWorld();
+	if (World && !PendingServerActivatedAbilities.IsEmpty())
+	{
+		PendingServerActivatedAbilities.RemoveAll([this, World, &Waiting](const FPendingAbilityInfo& Pending)
+		{
+			if (!Pending.bPartiallyActivated || !Pending.PredictionKey.IsServerInitiatedKey() || Pending.TriggerEventData.EventTag.IsValid())
+			{
+				return false;
+			}
+			const FServerStart Start(Pending.Handle, Pending.PredictionKey);
+			if (FindAbilitySpecFromHandle(Pending.Handle))
+			{
+				ClearPendingStartTimer(Start);
+				return false;
+			}
+
+			// Match GAS's retry interval for an unresolved class, independently for each confirmation.
+			if (!PendingStartTimers.Contains(Start))
+			{
+				FTimerDelegate Retry = FTimerDelegate::CreateUObject(this, &ThisClass::RetryPendingStart, Start);
+				World->GetTimerManager().SetTimer(PendingStartTimers.Add(Start), Retry, 0.5f, false);
+			}
+			Waiting.Add(Pending);
+			return true;
+		});
+	}
+	Super::OnRep_ActivateAbilities();
+	PendingServerActivatedAbilities.Append(MoveTemp(Waiting));
+
+	// Owner-only commands may have arrived before the spec or its item reference.
+	OnCombatActionChanged.Broadcast();
+}
+
+void UArenaAbilitySystemComponent::ClearPendingStartTimer(const FServerStart& Start)
+{
+	FTimerHandle Timer;
+	if (PendingStartTimers.RemoveAndCopyValue(Start, Timer) && GetWorld())
+	{
+		GetWorld()->GetTimerManager().ClearTimer(Timer);
+	}
+}
+
+void UArenaAbilitySystemComponent::RetryPendingStart(FServerStart Start)
+{
+	PendingStartTimers.Remove(Start);
+	const int32 Index = PendingServerActivatedAbilities.IndexOfByPredicate([&Start](const FPendingAbilityInfo& Pending)
+	{
+		return Pending.Handle == Start.Key && Pending.PredictionKey == Start.Value;
+	});
+	if (Index != INDEX_NONE)
+	{
+		// Only this request has timed out. Let GAS perform its normal last attempt and report failures.
+		TArray<FPendingAbilityInfo> Others = MoveTemp(PendingServerActivatedAbilities);
+		PendingServerActivatedAbilities.Add(MoveTemp(Others[Index]));
+		Others.RemoveAt(Index);
+		Super::OnRep_ActivateAbilities();
+		PendingServerActivatedAbilities.Append(MoveTemp(Others));
+	}
+}
+
+void UArenaAbilitySystemComponent::ForgetPendingStart(FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActivationInfo& ActivationInfo)
+{
+	const FPredictionKey& Key = ActivationInfo.GetActivationPredictionKey();
+	if (!Key.IsServerInitiatedKey())
+	{
+		return;
+	}
+	ClearPendingStartTimer(FServerStart(Handle, Key));
+	const int32 Removed = PendingServerActivatedAbilities.RemoveAll([Handle, &Key](const FPendingAbilityInfo& Pending)
+	{
+		return Pending.bPartiallyActivated && !Pending.TriggerEventData.EventTag.IsValid() &&
+			Pending.Handle == Handle && Pending.PredictionKey == Key;
+	});
+	if (Removed > 0)
+	{
+		UE_LOG(LogArenaAbilitySystem, Verbose, TEXT("Server ended pending start %s for %s before replication"), *Key.ToString(), *Handle.ToString());
+	}
+}
+
+void UArenaAbilitySystemComponent::ClientEndAbility_Implementation(FGameplayAbilitySpecHandle Handle, FGameplayAbilityActivationInfo ActivationInfo)
+{
+	ForgetPendingStart(Handle, ActivationInfo);
+	Super::ClientEndAbility_Implementation(Handle, ActivationInfo);
+}
+
+void UArenaAbilitySystemComponent::ClientCancelAbility_Implementation(FGameplayAbilitySpecHandle Handle, FGameplayAbilityActivationInfo ActivationInfo)
+{
+	ForgetPendingStart(Handle, ActivationInfo);
+	Super::ClientCancelAbility_Implementation(Handle, ActivationInfo);
+}
+
 void UArenaAbilitySystemComponent::TryActivateAbilitiesOnSpawn()
 {
 	ABILITYLIST_SCOPE_LOCK();
@@ -115,6 +239,13 @@ void UArenaAbilitySystemComponent::AbilityInputTagPressed(const FGameplayTag& In
 	{
 		if (AbilitySpec.Ability && AbilitySpec.GetDynamicSpecSourceTags().HasTagExact(InputTag))
 		{
+			// An action or its target can change before PostProcessInput drains this frame's presses.
+			const auto* Ability = Cast<UArenaGameplayAbility>(AbilitySpec.Ability);
+			FGameplayEventData Input;
+			if (Ability && !PressedInputs.Contains(AbilitySpec.Handle) && Ability->BuildInputEvent(AbilitySpec, Input))
+			{
+				PressedInputs.Add(AbilitySpec.Handle, MoveTemp(Input));
+			}
 			InputPressedSpecHandles.AddUnique(AbilitySpec.Handle);
 			InputHeldSpecHandles.AddUnique(AbilitySpec.Handle);
 		}
@@ -150,6 +281,41 @@ bool UArenaAbilitySystemComponent::IsAbilityInputActive(const FGameplayTag& Inpu
 	}
 
 	return false;
+}
+
+bool UArenaAbilitySystemComponent::CanUsePlayerInput(const APawn* Pawn)
+{
+	const AArenaCharacter* Character = Cast<AArenaCharacter>(Pawn);
+	const AController* Controller = IsValid(Character) ? Character->GetController() : nullptr;
+	const UArenaAbilitySystemComponent* ASC = Character ? Character->GetArenaAbilitySystemComponent() : nullptr;
+	const UArenaHealthComponent* Health = UArenaHealthComponent::FindHealthComponent(Character);
+	const UWorld* World = Character ? Character->GetWorld() : nullptr;
+	const AArenaGameState* Game = World ? World->GetGameState<AArenaGameState>() : nullptr;
+
+	return IsValid(Controller) && Controller->GetPawn() == Pawn && Pawn->GetPlayerState() &&
+		Pawn->GetPlayerState() == Controller->PlayerState && ASC && ASC->GetOwnerActor() == Pawn->GetPlayerState() &&
+		ASC->GetAvatarActor() == Pawn && Health && !Health->IsDeadOrDying() && Health->GetHealth() > 0.0f &&
+		!ASC->HasMatchingGameplayTag(TAG_Gameplay_AbilityInputBlocked) && World && !World->IsInSeamlessTravel() &&
+		(!Game || (!Game->GetMatchFinaleData().bActive && Game->GetMatchFinaleStage() == EArenaMatchFinaleStage::None));
+}
+
+bool UArenaAbilitySystemComponent::CanUseCombatInput(const APawn* Pawn)
+{
+	if (!CanUsePlayerInput(Pawn))
+	{
+		return false;
+	}
+	const auto* ASC = CastChecked<AArenaCharacter>(Pawn)->GetArenaAbilitySystemComponent();
+	return !ASC->HasMatchingGameplayTag(ArenaGameplayTags::Gameplay_CombatInputBlocked);
+}
+
+bool UArenaAbilitySystemComponent::IsUsingItemAbility() const
+{
+	return GetActivatableAbilities().ContainsByPredicate([](const FGameplayAbilitySpec& Spec)
+	{
+		const UObject* Source = Spec.SourceObject.Get();
+		return Spec.IsActive() && Source && Source->IsA<UArenaInventoryItemInstance>();
+	});
 }
 
 void UArenaAbilitySystemComponent::ProcessAbilityInput(float DeltaTime, bool bGamePaused)
@@ -210,6 +376,15 @@ void UArenaAbilitySystemComponent::ProcessAbilityInput(float DeltaTime, bool bGa
 			{
 				Spec->InputPressed = true;
 
+				if (const FGameplayEventData* Input = PressedInputs.Find(SpecHandle))
+				{
+					auto* Instance = Cast<UArenaGameplayAbility>(Spec->GetPrimaryInstance());
+					if (Instance && Instance->HandleInputCommand(*Input))
+					{
+						continue;
+					}
+				}
+
 				if (Spec->IsActive())
 				{
 					AbilitySpecInputPressed(*Spec);
@@ -233,7 +408,23 @@ void UArenaAbilitySystemComponent::ProcessAbilityInput(float DeltaTime, bool bGa
 	//
 	for (const FGameplayAbilitySpecHandle& AbilitySpecHandle : AbilitiesToActivate)
 	{
-		TryActivateAbility(AbilitySpecHandle);
+		const FGameplayAbilitySpec* Spec = FindAbilitySpecFromHandle(AbilitySpecHandle);
+		const UArenaGameplayAbility* Ability = Spec ? Cast<UArenaGameplayAbility>(Spec->Ability) : nullptr;
+		FGameplayEventData HeldInput;
+		const FGameplayEventData* Input = PressedInputs.Find(AbilitySpecHandle);
+		if (!Input && Ability && Ability->GetActivationPolicy() == EArenaAbilityActivationPolicy::WhileInputActive &&
+			Ability->BuildInputEvent(*Spec, HeldInput))
+		{
+			Input = &HeldInput;
+		}
+		if (Input)
+		{
+			TriggerAbilityFromGameplayEvent(AbilitySpecHandle, AbilityActorInfo.Get(), Input->EventTag, Input, *this);
+		}
+		else
+		{
+			TryActivateAbility(AbilitySpecHandle);
+		}
 	}
 
 	//
@@ -259,12 +450,14 @@ void UArenaAbilitySystemComponent::ProcessAbilityInput(float DeltaTime, bool bGa
 	//
 	// Clear the cached ability handles.
 	//
+	PressedInputs.Reset();
 	InputPressedSpecHandles.Reset();
 	InputReleasedSpecHandles.Reset();
 }
 
 void UArenaAbilitySystemComponent::ClearAbilityInput()
 {
+	PressedInputs.Reset();
 	InputPressedSpecHandles.Reset();
 	InputReleasedSpecHandles.Reset();
 	InputHeldSpecHandles.Reset();

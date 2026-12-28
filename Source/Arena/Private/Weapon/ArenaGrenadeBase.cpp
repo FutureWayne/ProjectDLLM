@@ -5,6 +5,7 @@
 #include "AbilitySystemComponent.h"
 #include "ArenaGameplayTags.h"
 #include "AbilitySystemGlobals.h"
+#include "Character/ArenaHealthComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/ProjectileMovementComponent.h"
@@ -73,7 +74,9 @@ void AArenaGrenadeBase::SetGrenadeParameter_Implementation(const UArenaGrenadeDe
 		ProjectileMovementComponent->Velocity = GetActorForwardVector() * GrenadeDefinitionData->ProjectileSpeed;
 
 		SpawnCosmeticActor();
-		LaunchGrenade();
+		PrepareExplosionCue();
+		SetupVFX();
+		StartFlight();
 	}
 }
 
@@ -319,11 +322,8 @@ void AArenaGrenadeBase::SpawnSecondaryGrenade_Implementation(const FTransform& S
 	}
 }
 
-void AArenaGrenadeBase::LaunchGrenade()
+void AArenaGrenadeBase::StartFlight()
 {
-	PrepareExplosionCue();
-	SetupVFX();
-
 	if (GrenadeDefinitionData->TimeBeforeExplosion > 0.0f)
 	{
 		GetWorldTimerManager().SetTimer(ExplosionCountdownTimerHandle, this, &AArenaGrenadeBase::Detonate, GrenadeDefinitionData->TimeBeforeExplosion, false);
@@ -416,9 +416,26 @@ void AArenaGrenadeBase::ApplyDamageToTarget(const AActor* Target, const FHitResu
 	UAbilitySystemComponent* InstigatorASC = GetSourceAbilitySystem();
 	UAbilitySystemComponent* TargetASC = UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(Target);
 
-	if (!TargetASC || !InstigatorASC)
+	if (!TargetASC || !InstigatorASC || !GrenadeDefinitionData)
 	{
 		return;
+	}
+
+	const EArenaGrenadeDamagePolicy Policy = GrenadeDefinitionData->DamagePolicy;
+	if (Policy != EArenaGrenadeDamagePolicy::Unrestricted)
+	{
+		// A lethal contact can leave the old capsule inside the subsequent explosion.
+		// Never apply a second hit to that life or redirect it to a newly possessed avatar.
+		const UArenaHealthComponent* Health = UArenaHealthComponent::FindHealthComponent(Target);
+		if (Health && (Health->IsDeadOrDying() || Health->GetHealth() <= 0.0f || TargetASC->GetAvatarActor() != Target))
+		{
+			return;
+		}
+		const UArenaTeamSubsystem* Teams = GetWorld()->GetSubsystem<UArenaTeamSubsystem>();
+		if (!Teams || !Teams->CanCauseDamage(InstigatorASC->GetOwnerActor(), Target, Policy == EArenaGrenadeDamagePolicy::EnemiesAndSelf))
+		{
+			return;
+		}
 	}
 
 	FGameplayEffectContextHandle GameplayEffectContextHandle = InstigatorASC->MakeEffectContext();

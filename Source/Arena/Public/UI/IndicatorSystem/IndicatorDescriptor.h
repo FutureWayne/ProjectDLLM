@@ -178,6 +178,9 @@ public:
 	}
 
 public:
+	/** Canvas-local projection, before layout offsets or widget animations. */
+	const TOptional<FVector2D>& GetProjectedAnchor() const { return ProjectedAnchor; }
+
 	UArenaIndicatorManagerComponent* GetIndicatorManagerComponent() { return ManagerPtr.Get(); }
 	void SetIndicatorManagerComponent(UArenaIndicatorManagerComponent* InManager);
 
@@ -221,6 +224,8 @@ private:
 
 private:
 	friend class SActorCanvas;
+
+	TOptional<FVector2D> ProjectedAnchor;
 
 	UPROPERTY()
 	TObjectPtr<UObject> DataObject;

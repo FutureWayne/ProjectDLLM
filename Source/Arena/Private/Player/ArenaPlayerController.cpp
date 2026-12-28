@@ -4,13 +4,14 @@
 #include "Player/ArenaPlayerController.h"
 
 #include "UI/HUD/ArenaHUD.h"
+#include "UI/Widget/ArenaTargetPlate.h"
 #include "ArenaGameplayTags.h"
 #include "ArenaLogChannels.h"
 #include "AbilitySystem/ArenaAbilitySystemComponent.h"
 #include "EnhancedInputSubsystems.h"
 #include "Engine/World.h"
 #include "Camera/ArenaPlayerCameraManager.h"
-#include "Equipment/ArenaQuickBarComponent.h"
+#include "Character/ArenaCharacter.h"
 #include "Input/ArenaInputComponent.h"
 #include "GameState/ArenaGameState.h"
 #include "Inventory/ArenaInventoryManagerComponent.h"
@@ -27,7 +28,6 @@ UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_Input_GrenadeSpecial, "InputTag.Grenade.Specia
 AArenaPlayerController::AArenaPlayerController(const FObjectInitializer& ObjectInitializer)
 {
 	InventoryManagerComponent = CreateDefaultSubobject<UArenaInventoryManagerComponent>(TEXT("InventoryManagerComponent"));
-	QuickBarComponent = CreateDefaultSubobject<UArenaQuickBarComponent>(TEXT("QuickBarComponent"));
 
 	PlayerCameraManagerClass = AArenaPlayerCameraManager::StaticClass();
 }
@@ -49,6 +49,29 @@ void AArenaPlayerController::ClientStartKillCamera_Implementation(APawn* Victim,
 	{
 		CameraManager->StartKillCamera(Victim, Killer);
 	}
+}
+
+void AArenaPlayerController::NotifyEnemyHit(EArenaHitFeedbackType FeedbackType, AActor* Target, float HealthLost)
+{
+	if (!HasAuthority() || HealthLost <= 0.0f)
+	{
+		return;
+	}
+
+	if (UArenaTargetPlate::UsesTargetPlate(Target))
+	{
+		ClientNotifyTargetHit(FeedbackType, Target, HealthLost);
+	}
+	else
+	{
+		ClientNotifyEnemyHit(FeedbackType);
+	}
+}
+
+void AArenaPlayerController::ClientNotifyTargetHit_Implementation(EArenaHitFeedbackType FeedbackType, AActor* Target, float HealthLost)
+{
+	ClientNotifyEnemyHit_Implementation(FeedbackType);
+	UArenaTargetPlate::ShowConfirmedDamage(this, Target, HealthLost);
 }
 
 void AArenaPlayerController::ClientNotifyEnemyHit_Implementation(EArenaHitFeedbackType FeedbackType)
@@ -196,6 +219,25 @@ void AArenaPlayerController::PreInitializeComponents()
 	Super::PreInitializeComponents();
 }
 
+void AArenaPlayerController::OnPossess(APawn* InPawn)
+{
+	Super::OnPossess(InPawn);
+	if (AArenaCharacter* ArenaPawn = GetPawn<AArenaCharacter>())
+	{
+		InventoryManagerComponent->InitializeForPawn(ArenaPawn);
+	}
+}
+
+void AArenaPlayerController::OnUnPossess()
+{
+	// Item grants must be revoked while both the old pawn and its ASC are still bound.
+	if (AArenaCharacter* ArenaPawn = GetPawn<AArenaCharacter>())
+	{
+		InventoryManagerComponent->ReleasePawn(ArenaPawn);
+	}
+	Super::OnUnPossess();
+}
+
 void AArenaPlayerController::InitPlayerState()
 {
 	Super::InitPlayerState();
@@ -252,7 +294,6 @@ void AArenaPlayerController::GetLifetimeReplicatedProps(TArray<FLifetimeProperty
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	
 	DOREPLIFETIME(AArenaPlayerController, InventoryManagerComponent);
-	DOREPLIFETIME(AArenaPlayerController, QuickBarComponent);
 }
 
 void AArenaPlayerController::PreProcessInput(const float DeltaTime, const bool bGamePaused)

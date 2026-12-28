@@ -123,9 +123,18 @@ class ARENA_API UArenaAbilitySet : public UPrimaryDataAsset
 public:
 	UArenaAbilitySet(const FObjectInitializer& ObjectInitializer = FObjectInitializer::Get());
 
+	TConstArrayView<FArenaAbilitySet_GameplayAbility> GetAbilityGrants() const
+	{
+		return GrantedGameplayAbilities;
+	}
+
+	/** Inventory transactions may remove a grant before it becomes usable. Instant effects cannot be rolled back. */
+	bool GrantsOnlyAbilities() const { return GrantedGameplayEffects.IsEmpty() && GrantedAttributes.IsEmpty(); }
+
 	// Grants the ability set to the specified ability system component.
 	// The returned handles can be used later to take away anything that was granted.
-	void GiveToAbilitySystem(UArenaAbilitySystemComponent* ArenaASC, FArenaAbilitySet_GrantedHandles* OutGrantedHandles, UObject* SourceObject = nullptr) const;
+	void GiveToAbilitySystem(UArenaAbilitySystemComponent* ArenaASC, FArenaAbilitySet_GrantedHandles* OutGrantedHandles,
+		UObject* SourceObject = nullptr) const;
 
 protected:
 	// Gameplay abilities to grant when this ability set is granted.

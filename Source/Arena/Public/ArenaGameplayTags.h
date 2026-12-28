@@ -9,6 +9,10 @@ namespace ArenaGameplayTags
 	ARENA_API FGameplayTag FindTagByString(const FString& TagString, bool bMatchPartialString = false);
 
 	ARENA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Ability_ActivateFail_ActivationGroup);
+	ARENA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Ability_Type_Interface_OpenTalentTree);
+	ARENA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Gameplay_CombatInputBlocked);
+	ARENA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Gameplay_Progression_CanShop);
+	ARENA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Gameplay_Progression_CanRefund);
 
 	ARENA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(InputTag_Move);
 	ARENA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(InputTag_Jump);
