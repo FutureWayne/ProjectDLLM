@@ -13,6 +13,7 @@
 #include "CommonUserSubsystem.h"
 #include "Components/BackgroundBlur.h"
 #include "Components/Border.h"
+#include "Components/Button.h"
 #include "Components/DynamicEntryBox.h"
 #include "Components/EditableText.h"
 #include "Components/ListView.h"
@@ -1124,6 +1125,13 @@ bool FArenaNavBladeHoverTest::RunTest(const FString& Parameters)
 
 	TSharedRef<SWidget> FirstSlate = First->TakeWidget();
 	TSharedRef<SWidget> SecondSlate = Second->TakeWidget();
+	UImage* Frame = Cast<UImage>(First->GetWidgetFromName(TEXT("FrameImage")));
+	UMaterialInstanceDynamic* Surface = Frame ? Frame->GetDynamicMaterial() : nullptr;
+	float GlassValue = 0.0f;
+	TestTrue(TEXT("The shared blade keeps its original surface by default"),
+		Surface && Surface->GetScalarParameterValue(FMaterialParameterInfo(TEXT("SmokedGlass")), GlassValue)
+		&& FMath::IsNearlyZero(GlassValue));
+
 	auto FindAnimation = [BladeClass](FName Name) -> UWidgetAnimation*
 	{
 		for (UWidgetAnimation* Animation : BladeClass->Animations)
@@ -1421,8 +1429,12 @@ bool FArenaSessionBrowserTest::RunTest(const FString& Parameters)
 	const TSharedRef<SWidget> SlateBrowser = Browser->TakeWidget();
 	UListView* List = Cast<UListView>(Browser->GetWidgetFromName(TEXT("ListView")));
 	UEditableText* Search = Cast<UEditableText>(Browser->GetWidgetFromName(TEXT("SessionSearch")));
+	UButton* ClearSearch = Cast<UButton>(Browser->GetWidgetFromName(TEXT("ClearSearch")));
+	UWidget* FullNotice = Browser->GetWidgetFromName(TEXT("RoomFullNotice"));
 	FObjectProperty* SearchProperty = FindFProperty<FObjectProperty>(BrowserClass, TEXT("SearchRequest"));
 	if (!TestNotNull(TEXT("List available"), List) || !TestNotNull(TEXT("Search available"), Search)
+		|| !TestNotNull(TEXT("Clear search button available"), ClearSearch)
+		|| !TestNotNull(TEXT("Full room notice available"), FullNotice)
 		|| !TestNotNull(TEXT("Search model available"), SearchProperty))
 	{
 		return false;
@@ -1486,6 +1498,12 @@ bool FArenaSessionBrowserTest::RunTest(const FString& Parameters)
 			{
 				if (UMaterialInstanceDynamic* Mid = Frame->GetDynamicMaterial())
 				{
+					float GlassValue = 0.0f;
+					TestTrue(Name.ToString() + TEXT(" uses the translucent browser surface"),
+						Mid->GetScalarParameterValue(FMaterialParameterInfo(TEXT("SmokedGlass")), GlassValue) && GlassValue > 0.0f);
+					TestTrue(Name.ToString() + TEXT(" reserves idle reflections for the primary action"),
+						Mid->GetScalarParameterValue(FMaterialParameterInfo(TEXT("TipRefraction")), GlassValue)
+						&& (GlassValue > 0.0f) == (Name == TEXT("JoinSelectedAction")));
 					FLinearColor ColorValue = FLinearColor::Transparent;
 					TestTrue(Name.ToString() + TEXT(" LeftFilamentColor uses Team 1 Orange Primary"),
 						Mid->GetVectorParameterValue(FMaterialParameterInfo(TEXT("LeftFilamentColor")), ColorValue)
@@ -1613,6 +1631,8 @@ bool FArenaSessionBrowserTest::RunTest(const FString& Parameters)
 		Browser->ProcessEvent(FilterSessionsFunc, nullptr);
 	}
 	TestEqual(TEXT("All rooms"), List->GetNumItems(), 8);
+	TestEqual(TEXT("Initial room count"), ReadText(TEXT("RoomCountText")), FString(TEXT("8 ROOMS")));
+	TestFalse(TEXT("An empty query hides the clear button"), ClearSearch->IsVisible());
 	TestTrue(TEXT("Initial selection is the fastest room"), List->GetSelectedItem() == Prime);
 	TestEqual(TEXT("The briefing identifies the host"), ReadText(TEXT("RoomHostName")), FString(TEXT("Nova")));
 	TestEqual(TEXT("Online session network"), ReadText(TEXT("RoomNetwork")), FString(TEXT("ONLINE")));
@@ -1704,13 +1724,16 @@ bool FArenaSessionBrowserTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Selection updates invites"), ReadText(TEXT("RoomInvites")), FString(TEXT("ALLOWED")));
 	TestFalse(TEXT("Full room cannot be joined"), Button(TEXT("JoinSelectedAction"))->IsInteractionEnabled());
 	TestFalse(TEXT("A full room hides the footer shortcut"), JoinShortcut->IsVisible());
+	TestTrue(TEXT("A full room explains why joining is disabled"), FullNotice->IsVisible());
 	Click(TEXT("HideFullFilter"));
 	TestEqual(TEXT("Hide full"), List->GetNumItems(), 7);
+	TestFalse(TEXT("Returning to an open room clears the full notice"), FullNotice->IsVisible());
 	TestTrue(TEXT("Selection follows the filtered list"), List->GetSelectedItem() == Prime);
 	Click(TEXT("PublicFilter"));
 	TestEqual(TEXT("Friends only excluded"), List->GetNumItems(), 5);
 	Click(TEXT("PingFilter"));
 	TestEqual(TEXT("Strict latency cutoff"), List->GetNumItems(), 3);
+	TestEqual(TEXT("Filtered count preserves the original total"), ReadText(TEXT("RoomCountText")), FString(TEXT("3 OF 8")));
 	UTextBlock* TdmLabel = Cast<UTextBlock>(Button(TEXT("TdmTab"))->GetWidgetFromName(TEXT("ButtonTextBlock")));
 	if (TestNotNull(TEXT("TDM tab exposes the shared label"), TdmLabel))
 	{
@@ -1741,6 +1764,9 @@ bool FArenaSessionBrowserTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Search arena"), List->GetNumItems(), 1);
 	SlateSearch->SetText(FText::FromString(TEXT("no-match")));
 	TestEqual(TEXT("Empty results"), List->GetNumItems(), 0);
+	TestTrue(TEXT("A query with no matches can be cleared"), ClearSearch->IsVisible());
+	TestTrue(TEXT("No results clear the previous count"), ReadText(TEXT("RoomCountText")).IsEmpty());
+	TestTrue(TEXT("No matches point to the active filters"), ReadText(TEXT("NoGamesMessage")).Contains(TEXT("filters")));
 	TestFalse(TEXT("Empty results cannot join"), Button(TEXT("JoinSelectedAction"))->IsInteractionEnabled());
 	TestTrue(TEXT("Empty selection clears the previous host"), ReadText(TEXT("RoomHostName")).IsEmpty());
 	TestTrue(TEXT("Empty selection clears the previous network"), ReadText(TEXT("RoomNetwork")).IsEmpty());
@@ -1748,6 +1774,13 @@ bool FArenaSessionBrowserTest::RunTest(const FString& Parameters)
 	ArenaFrontEndMenuTests::CapturePreviewIfRendering(Browser, TEXT("browser-empty.png"), 0.0f, true);
 	SlateSearch->SetText(FText::GetEmpty());
 	TestEqual(TEXT("Clearing the query restores filtered rooms"), List->GetNumItems(), 3);
+	SlateSearch->SetText(FText::FromString(TEXT("Nova")));
+	TestEqual(TEXT("Search updates the filtered count"), ReadText(TEXT("RoomCountText")), FString(TEXT("1 OF 8")));
+	ClearSearch->OnClicked.Broadcast();
+	TestTrue(TEXT("Clear button empties the search field"), Search->GetText().IsEmpty());
+	TestFalse(TEXT("Clear button hides itself"), ClearSearch->IsVisible());
+	TestEqual(TEXT("Clear button preserves the other filters"), List->GetNumItems(), 3);
+	TestEqual(TEXT("Clear button restores the filtered count"), ReadText(TEXT("RoomCountText")), FString(TEXT("3 OF 8")));
 	CheckRoomOverview(TEXT("VECTOR PRIME"), TEXT("The Grid"), TEXT("TDM"), TEXT("3 / 6"), TEXT("18 ms"));
 
 	// Exercise the real click bindings in both directions, including every combination of the three filters.
@@ -1858,6 +1891,18 @@ bool FArenaSessionBrowserDebugCommandsTest::RunTest(const FString& Parameters)
 		CheckRoomRow(6, TEXT("FRIENDS ONLY"), TEXT("44 ms"));
 	}
 
+	UWidget* Preview = Browser->GetWidgetFromName(TEXT("ArenaPreview"));
+	UWidget* Diagram = Browser->GetWidgetFromName(TEXT("ArenaDiagram"));
+	if (TestNotNull(TEXT("Room map preview present"), Preview) && TestNotNull(TEXT("Fallback diagram present"), Diagram))
+	{
+		List->SetSelectedIndex(7);
+		TestTrue(TEXT("A room without map data hides the previous map"),
+			FMath::IsNearlyZero(Preview->GetRenderOpacity()) && Diagram->GetRenderOpacity() > 0.0f);
+		List->SetSelectedIndex(0);
+		TestTrue(TEXT("A known map replaces the diagram"),
+			Preview->GetRenderOpacity() > 0.0f && FMath::IsNearlyZero(Diagram->GetRenderOpacity()));
+	}
+
 	TestTrue(TEXT("full preset succeeds"), FArenaSessionBrowserDebugCommands::ApplyPreset(Browser, TEXT("full")));
 	TestEqual(TEXT("full preset populates 4 full rooms"), List->GetNumItems(), 4);
 	TestFalse(TEXT("full preset disables JoinSelectedAction"), JoinButton->IsInteractionEnabled());
@@ -1876,6 +1921,14 @@ bool FArenaSessionBrowserDebugCommandsTest::RunTest(const FString& Parameters)
 		CheckRoomRow(5, TEXT("OPEN"), TEXT("135 ms"));
 		CheckRoomRow(6, TEXT("LAST SLOT"), TEXT("240 ms"));
 		CheckRoomRow(7, TEXT("OPEN"), TEXT("—"));
+	}
+	UWidget* LatencyWarning = Browser->GetWidgetFromName(TEXT("LatencyWarning"));
+	if (TestNotNull(TEXT("Latency warning present in the details"), LatencyWarning))
+	{
+		List->SetSelectedIndex(6);
+		TestTrue(TEXT("High latency displays a warning in addition to the number"), LatencyWarning->IsVisible());
+		List->SetSelectedIndex(7);
+		TestFalse(TEXT("Unknown latency clears the preceding warning"), LatencyWarning->IsVisible());
 	}
 
 	TestTrue(TEXT("scroll preset succeeds"), FArenaSessionBrowserDebugCommands::ApplyPreset(Browser, TEXT("scroll"), 30));
