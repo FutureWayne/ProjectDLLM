@@ -30,6 +30,7 @@
 | 字段 | 用途 |
 | --- | --- |
 | `Radius` | 单片区域逻辑半径，cm，与数量和粒子缩放独立 |
+| `StripHalfWidth` | 默认为 0，使用原圆形扩散。正值按区域局部 Y 轴限制格心的横向距离，单位 cm。团队死斗设伏燃烧在生成时传入截断后绊线的中点、朝向、半长和火带半宽，其他火场不受影响 |
 | `Lifetime`、`DestroyDelay` | 生效时间、结束后的 Actor 清理延时 |
 | `GameplayEffect`、`EffectLevel` | GE 和等级，支持 Instant、Duration、Infinite |
 | `ApplicationInterval` | 区域检测和 Instant GE 施加间隔，默认 0.25 秒 |
