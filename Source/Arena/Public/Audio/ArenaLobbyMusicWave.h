@@ -12,10 +12,13 @@ class ARENA_API FArenaLobbyMusicGenerator final : public ISoundGenerator
 {
 public:
 	static constexpr int32 SampleRate = 48000;
-	static constexpr int32 SegmentFrames = SampleRate * 10;
+	// Warpath's files are routed by four-bar phrase, but either two-bar downbeat is a cut.
+	static constexpr int32 BarFrames = 4 * 60 * SampleRate / 96;
+	static constexpr int32 SwitchFrames = 2 * BarFrames;
+	static constexpr int32 SegmentFrames = 4 * BarFrames;
 	static constexpr int32 SegmentCount = 8;
 	static constexpr int32 LoopFrames = SegmentFrames * SegmentCount;
-	static constexpr int32 HalfOverlayFrames = SegmentFrames / 4;
+	static constexpr int32 HalfOverlayFrames = BarFrames;
 	static constexpr int32 LateFadeFrames = SampleRate / 200;
 
 	/** Call from a single loader thread. Missing clips can be retried without resetting playback. */
@@ -38,19 +41,22 @@ private:
 		std::atomic<const uint8*> Samples = nullptr;
 	};
 
-	void UpdateTransition(int32 SegmentFrame);
+	void UpdateTransition(int32 FrameInWindow);
 
 	FClip Loops[2];
 	FClip Overlays[2][SegmentCount];
+	float MidpointToReadyGain = 0.0f;
 	std::atomic<bool> bLoaded = false;
 	std::atomic<bool> bRequestedReady = false;
 	std::atomic<bool> bStarted = false;
 
-	// Render thread only. The overlay outlives the segment that triggered it.
+	// Render thread only. The overlay spans one bar on either side of the cut.
 	bool bPlayingReady = false;
 	bool bFadingOutOverlay = false;
+	bool bMidpointReturn = false;
 	int32 LoopFrame = 0;
 	const uint8* Overlay = nullptr;
+	float OverlayGain = 1.0f;
 	int32 OverlayFrame = 0;
 	int32 FadeFramesRemaining = 0;
 };

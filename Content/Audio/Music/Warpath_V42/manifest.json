@@ -26,24 +26,26 @@
   },
   "switching": {
     "entrySegment": 1,
-    "trigger": "end_of_current_segment",
-    "targetSegment": "next",
+    "trigger": "bar_interval",
+    "barsPerSwitch": 2,
+    "targetPosition": "same_loop_frame",
     "mode": "additive_overlay",
     "insertedFrames": 0,
     "advanceLoopDuringTransition": true,
     "loopClock": "continuous",
     "mainGain": 1.0,
     "overlayGain": 1.0,
+    "midpointToReadyGain": 0.5,
     "mainCrossfadeFrames": 0,
     "overlayOffsetFromSwitchFrames": -120000,
     "overlaySyncFrame": 120000,
     "overlayTailFrames": 120000,
     "lateRequestPolicy": "seek_overlay_to_elapsed_frame",
     "lateFadeInFrames": 240,
-    "requestPolicy": "latest_at_segment_boundary",
+    "requestPolicy": "latest_at_switch_boundary",
     "cancelBeforeTransition": true,
     "transitionInterruptible": true,
-    "minimumTargetSegments": 1
+    "minimumTargetBars": 2
   },
   "segments": [
     {

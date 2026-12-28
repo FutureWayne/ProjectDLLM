@@ -239,13 +239,18 @@ bool FArenaLobbyMusicTimingTest::RunTest(const FString& Parameters)
 	};
 
 	int32 Cursor = 0;
-	const auto AdvanceTo = [&Generator, &Cursor](int32 Frame)
+	float Peak = 0.0f;
+	const auto AdvanceTo = [&Generator, &Cursor, &Peak](int32 Frame)
 	{
 		float Block[1024];
 		while (Cursor < Frame)
 		{
 			const int32 Frames = FMath::Min(512, Frame - Cursor);
 			Generator.GetNextBuffer(Block, 2 * Frames);
+			for (int32 Index = 0; Index < 2 * Frames; ++Index)
+			{
+				Peak = FMath::Max(Peak, FMath::Abs(Block[Index]));
+			}
 			Cursor += Frames;
 		}
 	};
@@ -266,17 +271,28 @@ bool FArenaLobbyMusicTimingTest::RunTest(const FString& Parameters)
 		{
 			const FString Label = FString::Printf(TEXT("PCM frame %d channel %d"), Frame, Channel);
 			TestEqual(Label, Mixed[Channel], Main[Channel] + Extra[Channel] * Gain, 0.0f);
+			Peak = FMath::Max(Peak, FMath::Abs(Mixed[Channel]));
 		}
 	};
 
 	constexpr int32 Rate = 48000;
 	CheckFrame(0, false, nullptr, 0);
-	AdvanceTo(3 * Rate);
+	AdvanceTo(Rate);
 	Generator.RequestReady(true);
-	AdvanceTo(7 * Rate);
+	AdvanceTo(2 * Rate);
 	Generator.RequestReady(false);
-	CheckFrame(9 * Rate, false, nullptr, 0);
-	CheckFrame(10 * Rate + 37, false, nullptr, 0);
+	CheckFrame(4 * Rate, false, nullptr, 0);
+
+	// A request on the first two-bar downbeat starts midway through the first overlay.
+	const TCHAR* First = TEXT("Transitions/Standby_to_Ready_01.wav");
+	AdvanceTo(5 * Rate);
+	Generator.RequestReady(true);
+	CheckFrame(5 * Rate, true, First, 120000, 0.0f);
+	Generator.RequestReady(false);
+	CheckFrame(5 * Rate + 120, true, First, 120120, 0.25f);
+	CheckFrame(5 * Rate + 240, true, First, 120240, 0.5f);
+	CheckFrame(9 * Rate, true, TEXT("Transitions/Ready_to_Standby_01.wav"), 72000);
+	CheckFrame(10 * Rate, false, TEXT("Transitions/Ready_to_Standby_01.wav"), 120000);
 
 	// A late attack can still be cancelled before the cut.
 	constexpr int32 Late = 19 * Rate + Rate / 2;
@@ -302,8 +318,9 @@ bool FArenaLobbyMusicTimingTest::RunTest(const FString& Parameters)
 	// Unready during the tail, then ready again while the reverse overlay is audible.
 	Generator.RequestReady(false);
 	CheckFrame(31 * Rate, true, Downbeat, 168000);
-	CheckFrame(39 * Rate, true, TEXT("Transitions/Ready_to_Standby_04.wav"), 72000);
+	CheckFrame(34 * Rate, true, TEXT("Transitions/Ready_to_Standby_04.wav"), 72000);
 	Generator.RequestReady(true);
+	CheckFrame(35 * Rate, true, nullptr, 0);
 	CheckFrame(40 * Rate, true, nullptr, 0);
 	CheckFrame(49 * Rate, true, nullptr, 0);
 
@@ -317,6 +334,7 @@ bool FArenaLobbyMusicTimingTest::RunTest(const FString& Parameters)
 	CheckFrame(50 * Rate + 240, true, nullptr, 0);
 
 	// Reversing a fade resumes at the matching frame and gain, without replaying the attack.
+	AdvanceTo(56 * Rate);
 	Generator.RequestReady(false);
 	const TCHAR* Resume = TEXT("Transitions/Ready_to_Standby_06.wav");
 	CheckFrame(58 * Rate, true, Resume, 24000);
@@ -327,7 +345,7 @@ bool FArenaLobbyMusicTimingTest::RunTest(const FString& Parameters)
 	CheckFrame(60 * Rate, false, Resume, 120000);
 	CheckFrame(62 * Rate + Rate / 2, false, nullptr, 0);
 
-	AdvanceTo(73 * Rate);
+	AdvanceTo(76 * Rate);
 	Generator.RequestReady(true);
 	const TCHAR* Wrap = TEXT("Transitions/Standby_to_Ready_08.wav");
 	CheckFrame(79 * Rate, false, Wrap, 72000);
@@ -336,6 +354,7 @@ bool FArenaLobbyMusicTimingTest::RunTest(const FString& Parameters)
 	CheckFrame(83 * Rate, true, nullptr, 0);
 
 	// Re-entering the same window after a full release must seek to the current route position.
+	AdvanceTo(86 * Rate);
 	Generator.RequestReady(false);
 	const TCHAR* Restart = TEXT("Transitions/Ready_to_Standby_01.wav");
 	CheckFrame(88 * Rate, true, Restart, 24000);
@@ -344,6 +363,44 @@ bool FArenaLobbyMusicTimingTest::RunTest(const FString& Parameters)
 	Generator.RequestReady(false);
 	CheckFrame(89 * Rate + 1, true, Restart, 72001, 0.0f);
 	CheckFrame(90 * Rate, false, Restart, 120000);
+
+	// Exercise all 16 cuts in both directions. Repeat with each return requested at the
+	// downbeat, when only the second half of the transition is available.
+	constexpr int32 Loop = 80 * Rate;
+	constexpr int32 Interval = 5 * Rate;
+	for (int32 Pass = 0; Pass < 4; ++Pass)
+	{
+		bool bReady = Pass % 2 == 1;
+		const int32 Start = 2 * (Pass + 1) * Loop;
+		Generator.RequestReady(bReady);
+		CheckFrame(Start, bReady, nullptr, 0);
+		for (int32 Cut = 1; Cut <= 16; ++Cut)
+		{
+			const int32 Frame = Start + Cut * Interval;
+			const float Gain = !bReady && Cut % 2 == 1 ? 0.5f : 1.0f;
+			const FString Clip = FString::Printf(TEXT("Transitions/%s_%02d.wav"),
+				bReady ? TEXT("Ready_to_Standby") : TEXT("Standby_to_Ready"), (Cut + 1) / 2);
+			if (bReady && Pass >= 2)
+			{
+				CheckFrame(Frame - 1, true, nullptr, 0);
+				Generator.RequestReady(false);
+				CheckFrame(Frame, false, *Clip, 120000, 0.0f);
+				CheckFrame(Frame + 120, false, *Clip, 120120, 0.5f);
+			}
+			else
+			{
+				Generator.RequestReady(!bReady);
+				CheckFrame(Frame - Rate, bReady, *Clip, 72000, Gain);
+				CheckFrame(Frame - 1, bReady, *Clip, 119999, Gain);
+				CheckFrame(Frame, !bReady, *Clip, 120000, Gain);
+			}
+			bReady = !bReady;
+			CheckFrame(Frame + 240, bReady, *Clip, 120240, Gain);
+			CheckFrame(Frame + Rate / 8, bReady, *Clip, 126000, Gain);
+			CheckFrame(Frame + Rate, bReady, *Clip, 168000, Gain);
+		}
+	}
+	TestTrue(TEXT("Both directions stay within PCM full scale"), Peak <= 1.0f);
 	return true;
 }
 

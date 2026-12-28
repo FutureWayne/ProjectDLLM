@@ -304,6 +304,11 @@ void UArenaLobbyWidget::UpdateLobbyAction(const FArenaLobbySnapshot& Previous, b
 	const bool bRoleChanged = Previous.bLocalPlayerIsHost != LobbySnapshot.bLocalPlayerIsHost;
 	const bool bReadyChanged = Previous.bLocalPlayerReady != LobbySnapshot.bLocalPlayerReady;
 	const bool bLockChanged = Previous.bIsStartingMatch != LobbySnapshot.bIsStartingMatch;
+	const APlayerState* LocalPlayerState = GetOwningPlayerState();
+	const FArenaLobbySlotSnapshot* OldSeat = Previous.FindSeat(LocalPlayerState);
+	const FArenaLobbySlotSnapshot* NewSeat = LobbySnapshot.FindSeat(LocalPlayerState);
+	const bool bWasGuest = OldSeat && OldSeat->bIsLocalPlayer && OldSeat->bIsGuest;
+	const bool bIsGuest = NewSeat && NewSeat->bIsLocalPlayer && NewSeat->bIsGuest;
 	const bool bPending = ReadyRequester.IsValid();
 	const bool bRestoreFocus = !bPending && !LobbySnapshot.bCanUseLobbyAction && !bControlsOverlayOpen
 		&& (StartGameButton->HasAnyUserFocus() || StartGameButton->HasFocusedDescendants());
@@ -328,6 +333,10 @@ void UArenaLobbyWidget::UpdateLobbyAction(const FArenaLobbySnapshot& Previous, b
 	if (!bIsInitialSnapshot && !bRoleChanged && bLockChanged && LobbySnapshot.bLocalPlayerIsHost)
 	{
 		StartGameButton->BP_OnActionStateChanged();
+	}
+	if (bIsInitialSnapshot || bReadyChanged || bWasGuest != bIsGuest)
+	{
+		BP_OnLocalReadinessUpdated(bIsGuest && NewSeat->bIsReady, bIsInitialSnapshot || !bWasGuest || !bIsGuest);
 	}
 	if (bRestoreFocus)
 	{

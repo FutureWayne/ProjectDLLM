@@ -103,6 +103,7 @@ Content/Assets/
 !/Content/Audio/Sounds/UI/S_UI_SubMenu_Back.uasset
 !/Content/Audio/Sounds/UI/S_UI_Lobby_Highlight_0[12].uasset
 !/Content/Audio/Sounds/UI/S_UI_Lobby_Select.uasset
+!/Content/Audio/Sounds/UI/S_UI_Lobby_Ready.uasset
 !/Content/Audio/Sounds/UI/S_UI_Countdown.uasset
 !/Content/Audio/Sounds/UI/S_UI_Score.uasset
 !/Content/Audio/Sounds/UI/sfx_UI_MainMenu_Highlight_nl_meta_Preset.uasset

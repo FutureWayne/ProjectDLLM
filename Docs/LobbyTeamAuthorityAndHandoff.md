@@ -84,7 +84,9 @@
 - **权威状态消费与回退**：`UArenaLobbyWidget` 根据同一份复制席位表读取队伍和行号。`OnRep_Seats` 触发名单及人数刷新。尚未收到席位的玩家显示在中性 `UnassignedSlots` / `UnassignedStatusText` 区域，避免按房主身份或本地顺序猜测座位。
 - **监听绑定与解绑**：`NativeOnActivated` 绑定 `AArenaLobbyGameState::OnLobbyStateChanged`、每个 `AArenaPlayerState::GetOnTeamIndexChangedDelegate()`、`UCommonInputSubsystem::OnInputMethodChangedNative` 以及延迟/兜底刷新定时器；`NativeOnDeactivated` 与 `NativeDestruct` 完整解绑全部委托与定时器；`NativeConstruct` 在激活态重建 Slate 时自动恢复监听，防止失活泄漏或重激活重复回调。
 - **通用控件复用与安全焦点**：
-  - 大厅主按钮 `StartGameButton` 使用 `W_ArenaMenuNavBlade` 的子蓝图 `W_ArenaLobbyReadyButton`。访客点击或通过键盘激活时，`HandleLobbyAction` 提交准备或取消准备请求。房主通过同一入口调用 `RequestStartGame`。访客有效输入立即触发按钮的 `BP_OnActionStateChanged` 和大厅的 `BP_OnReadyRequested`。访客关闭默认点击声，后者按操作方向播放一次 UI 类声音。复制回调只更新文案和条目，不再触发点击反馈。
+  - 大厅主按钮 `StartGameButton` 使用 `W_ArenaMenuNavBlade` 的子蓝图 `W_ArenaLobbyReadyButton`。访客点击或通过键盘激活时，`HandleLobbyAction` 提交准备或取消准备请求。房主通过同一入口调用 `RequestStartGame`。访客有效输入立即触发按钮的 `BP_OnActionStateChanged` 和大厅的 `BP_OnReadyRequested`。访客关闭默认点击声，后者按操作方向播放一次 UI 类声音，复制回调不重复播放点击声。
+  - `BP_OnReadyRequested(true)` 在本地点击准备时立即播放一次 UI 鼓组 `S_UI_Lobby_Ready`，无需等待服务器确认或音乐切点。取消准备不触发鼓组。大厅音乐仍按已确认状态和原有切点播放过门。
+  - `BP_OnLocalReadinessUpdated` 传递本地访客已确认的准备状态。仅当同一位本地访客从未准备变为已准备时，`W_LobbyPlayerList` 播放一次 `ReadyBurst`，不会重播鼓组。初始同步、身份变化或取消准备会重置反馈，其他玩家的状态变化和同值刷新不会重播。
   - 等待准备请求确认时复用按钮 Busy 锁，保留当前文案。准备 RPC 没有单独的拒绝回执。个人状态变化、请求者变化、失去资格、倒计时阶段变化或界面解绑时清除等待。3 秒未确认则允许重试，迟到的复制仍按服务器状态显示。
   - `FArenaLobbySlotSnapshot` 仅在席位和房主身份都已确定时标记访客。`W_LobbyPlayerSlot` 通过 `BP_OnSlotSnapshotUpdated` 控制访客状态区显隐，房主只显示身份。`BP_OnGuestReadinessUpdated` 提供已确认的“未准备”或“已准备”文本。初次同步、换人或身份改变时重置表现，同一访客的确认状态改变时才正向或反向播放整行流光。等待确认和同值刷新不触发该动画。换位与出入席仍由 `BP_OnOccupantChanged` 驱动。
   - 倒计时期间，`W_LobbyPlayerList` 隐藏 `CenterCountRow`、`VsRow` 与 `PlayersCaptionText`，在原位显示 `CountdownText`。数字取自服务器截止时间。离开页面时清理刷新定时器，重新激活后读取当前进度。大厅音乐随玩家准备状态切换，详见[菜单音乐](Music/MenuMusic.md)。
