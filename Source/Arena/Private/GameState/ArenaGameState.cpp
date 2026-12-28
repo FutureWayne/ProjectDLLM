@@ -98,6 +98,28 @@ void AArenaGameState::HandleGameplayCue(UObject* Self, FGameplayTag GameplayCueT
 	}
 }
 
+void AArenaGameState::NotifyLocalPlayPhaseStarted()
+{
+	if (!bLocalPlayPhaseStarted)
+	{
+		bLocalPlayPhaseStarted = true;
+		LocalPlayPhaseStarted.Broadcast();
+		LocalPlayPhaseStarted.Clear();
+	}
+}
+
+void AArenaGameState::WhenLocalPlayPhaseStarts(FSimpleDelegate Callback)
+{
+	if (bLocalPlayPhaseStarted)
+	{
+		Callback.ExecuteIfBound();
+	}
+	else
+	{
+		LocalPlayPhaseStarted.Add(MoveTemp(Callback));
+	}
+}
+
 void AArenaGameState::SetMatchFinaleData(const FArenaMatchFinaleData& NewData)
 {
 	if (!HasAuthority())
@@ -229,6 +251,7 @@ void AArenaGameState::MulticastReliableMessageToClients_Implementation(const FAr
 
 void AArenaGameState::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	LocalPlayPhaseStarted.Clear();
 	OnMatchFinaleStageChanged.Clear();
 
 	Super::EndPlay(EndPlayReason);

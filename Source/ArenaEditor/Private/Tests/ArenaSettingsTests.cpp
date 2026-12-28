@@ -384,6 +384,11 @@ bool FArenaSettingsListRowGenerationTest::RunTest(const FString& Parameters)
 	Filter.AddSettingToRootList(Resolution);
 	Panel->SetFilterState(Filter);
 	const TSharedRef<SWidget> SlateList = List->TakeWidget();
+	ON_SCOPE_EXIT
+	{
+		// Clearing the selection cancels pending detail extensions before the test world is destroyed.
+		List->ClearSelection();
+	};
 	FTSTicker::GetCoreTicker().Tick(0.016f);
 	List->CancelScrollIntoView();
 

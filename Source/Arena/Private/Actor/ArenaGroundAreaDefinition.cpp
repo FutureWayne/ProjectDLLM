@@ -11,6 +11,7 @@ void FArenaGroundAreaSettings::Sanitize()
 {
 	CellSize = FMath::Clamp(CellSize, 10.f, 600.f);
 	Radius = FMath::Clamp(Radius, CellSize, 20.f * CellSize);
+	StripHalfWidth = FMath::Clamp(StripHalfWidth, 0.0f, Radius);
 	CellsPerFrame = FMath::Clamp(CellsPerFrame, 1, 512);
 	Lifetime = FMath::Max(0.1f, Lifetime);
 	DestroyDelay = FMath::Max(0.f, DestroyDelay);

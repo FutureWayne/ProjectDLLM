@@ -18,6 +18,10 @@ struct ARENA_API FArenaGroundAreaSettings
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Area", meta = (ClampMin = "10"))
 	float Radius = 300.f;
 
+	/** If nonzero, clip the radial flood to a strip along local X. Overlapping cells still share one damage pass. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Area", meta = (ClampMin = "0.0"))
+	float StripHalfWidth = 0.0f;
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Area", meta = (ClampMin = "10"))
 	float CellSize = 30.f;
 

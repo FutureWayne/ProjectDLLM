@@ -14,9 +14,11 @@
 #include "Messages/ArenaVerbMessage.h"
 #include "Net/UnrealNetwork.h"
 #include "Player/ArenaPlayerController.h"
+#include "Player/ArenaProgressionComponent.h"
 
 AArenaPlayerState::AArenaPlayerState()
 {
+	Progression = CreateOptionalDefaultSubobject<UArenaProgressionComponent>(TEXT("Progression"));
 	AbilitySystemComponent = CreateDefaultSubobject<UArenaAbilitySystemComponent>(TEXT("AbilitySystemComponent"));
 	AbilitySystemComponent->SetIsReplicated(true);
 	AbilitySystemComponent->SetReplicationMode(EGameplayEffectReplicationMode::Mixed);
@@ -151,6 +153,11 @@ AArenaPlayerController* AArenaPlayerState::GetArenaPlayerController() const
 	return Cast<AArenaPlayerController>(GetOwner());
 }
 
+UArenaProgressionComponent* AArenaPlayerState::GetProgression() const
+{
+	return IsValid(Progression) ? Progression.Get() : nullptr;
+}
+
 void AArenaPlayerState::AddAbilitySet(const UArenaAbilitySet* AbilitySet)
 {
 	if (!AbilitySystemComponent)
@@ -223,4 +230,3 @@ void AArenaPlayerState::OnRep_MyTeamID(FGenericTeamId OldTeamID)
 {
 	ConditionalBroadcastTeamChanged(this, OldTeamID, MyTeamID);
 }
-

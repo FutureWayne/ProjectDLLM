@@ -4,7 +4,9 @@
 #include "Equipment/ArenaEquipmentInstance.h"
 
 #include "NativeGameplayTags.h"
-#include "Character/DEPRECATED_ABlasterCharacter.h"
+#include "Character/ArenaCharacter.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Engine/World.h"
 #include "Equipment/ArenaEquipmentDefinition.h"
 #include "GameFramework/GameplayMessageSubsystem.h"
 #include "Net/UnrealNetwork.h"
@@ -33,20 +35,7 @@ void UArenaEquipmentInstance::GetLifetimeReplicatedProps(TArray<FLifetimePropert
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 
-	DOREPLIFETIME(ThisClass, Instigator);
 	DOREPLIFETIME(ThisClass, SpawnedActors);
-}
-
-void UArenaEquipmentInstance::SetInstigator(UObject* InInstigator)
-{
-	Instigator = InInstigator;
-
-	FArenaEquipmentChangedMessage Message;
-	Message.Owner = GetPawn();
-	Message.EquipmentInstance = this;
-	
-	UGameplayMessageSubsystem& MessageSystem = UGameplayMessageSubsystem::Get(GetPawn());
-	MessageSystem.BroadcastMessage(TAG_Arena_Equipment_Message_EquipmentChanged, Message);
 }
 
 APawn* UArenaEquipmentInstance::GetPawn() const
@@ -78,13 +67,34 @@ void UArenaEquipmentInstance::SpawnEquipmentActors(const TArray<FArenaEquipmentA
 			AttachTarget = Char->GetDisplayMesh();
 		}
 
+		if (!OwningPawn->HasAuthority() || !IsValid(AttachTarget) || !GetWorld())
+		{
+			return;
+		}
 		for (const FArenaEquipmentActorToSpawn& SpawnInfo : ActorsToSpawn)
 		{
-			AActor* NewActor = GetWorld()->SpawnActorDeferred<AActor>(SpawnInfo.ActorToSpawn, FTransform::Identity, OwningPawn);
-			NewActor->FinishSpawning(FTransform::Identity, true);
-			NewActor->SetActorRelativeTransform(SpawnInfo.AttachTransform);
-			NewActor->AttachToComponent(AttachTarget, FAttachmentTransformRules::KeepRelativeTransform, SpawnInfo.AttachSocket);
+			const UClass* ActorType = SpawnInfo.ActorToSpawn.Get();
+			if (!IsValid(ActorType) || ActorType->HasAnyClassFlags(CLASS_Abstract | CLASS_Deprecated | CLASS_NewerVersionExists))
+			{
+				continue;
+			}
 
+			AActor* NewActor = GetWorld()->SpawnActorDeferred<AActor>(SpawnInfo.ActorToSpawn, FTransform::Identity, OwningPawn);
+			if (!IsValid(NewActor))
+			{
+				continue;
+			}
+			NewActor->FinishSpawning(FTransform::Identity, true);
+			if (!IsValid(NewActor))
+			{
+				continue;
+			}
+			NewActor->SetActorRelativeTransform(SpawnInfo.AttachTransform);
+			if (!NewActor->AttachToComponent(AttachTarget, FAttachmentTransformRules::KeepRelativeTransform, SpawnInfo.AttachSocket))
+			{
+				NewActor->Destroy();
+				continue;
+			}
 			SpawnedActors.Add(NewActor);
 		}
 	}
@@ -94,16 +104,18 @@ void UArenaEquipmentInstance::DestroyEquipmentActors()
 {
 	for (AActor* Actor : SpawnedActors)
 	{
-		if (Actor)
+		if (IsValid(Actor))
 		{
 			Actor->Destroy();
 		}
 	}
+	SpawnedActors.Reset();
 }
 
 void UArenaEquipmentInstance::OnEquipped()
 {
 	K2_OnEquipped();
+	NotifyEquipmentChanged();
 }
 
 void UArenaEquipmentInstance::OnUnequipped()
@@ -111,8 +123,12 @@ void UArenaEquipmentInstance::OnUnequipped()
 	K2_OnUnequipped();
 }
 
-void UArenaEquipmentInstance::OnRep_Instigator()
+void UArenaEquipmentInstance::NotifyEquipmentChanged()
 {
+	if (!UGameplayMessageSubsystem::HasInstance(GetPawn()))
+	{
+		return;
+	}
 	FArenaEquipmentChangedMessage Message;
 	Message.Owner = GetPawn();
 	Message.EquipmentInstance = this;

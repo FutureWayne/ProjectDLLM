@@ -3,6 +3,9 @@
 
 #include "UI/ArenaUIMessaging.h"
 
+#include "Blueprint/UserWidget.h"
+#include "Engine/World.h"
+#include "GameState/ArenaGameState.h"
 #include "Messaging/CommonGameDialog.h"
 #include "NativeGameplayTags.h"
 #include "CommonLocalPlayer.h"
@@ -22,7 +25,44 @@ void UArenaUIMessaging::Initialize(FSubsystemCollectionBase& Collection)
 	ErrorDialogClassPtr = ErrorDialogClass.LoadSynchronous();
 }
 
+void UArenaUIMessaging::ExpireAtPlayPhase(UUserWidget* Message)
+{
+	if (!IsValid(Message) || !Message->IsInViewport())
+	{
+		return;
+	}
+
+	UWorld* World = Message->GetWorld();
+	if (AArenaGameState* State = World ? World->GetGameState<AArenaGameState>() : nullptr)
+	{
+		State->WhenLocalPlayPhaseStarts(FSimpleDelegate::CreateWeakLambda(Message, [Message]()
+		{
+			if (Message->IsInViewport())
+			{
+				Message->RemoveFromParent();
+			}
+		}));
+	}
+	else if (World && !World->GetGameState())
+	{
+		// A remote ASC and its cue may arrive before the GameState actor channel.
+		World->GameStateSetEvent.AddWeakLambda(Message, [Message](AGameStateBase* Game)
+		{
+			if (Game)
+			{
+				UArenaUIMessaging::ExpireAtPlayPhase(Message);
+			}
+		});
+	}
+}
+
 void UArenaUIMessaging::ShowConfirmation(UCommonGameDialogDescriptor* DialogDescriptor,
+	FCommonMessagingResultDelegate ResultCallback)
+{
+	ShowTrackedConfirmation(DialogDescriptor, ResultCallback);
+}
+
+UCommonGameDialog* UArenaUIMessaging::ShowTrackedConfirmation(UCommonGameDialogDescriptor* DialogDescriptor,
 	FCommonMessagingResultDelegate ResultCallback)
 {
 	UCommonLocalPlayer* LocalPlayer = GetLocalPlayer<UCommonLocalPlayer>();
@@ -36,12 +76,13 @@ void UArenaUIMessaging::ShowConfirmation(UCommonGameDialogDescriptor* DialogDesc
 			});
 		if (Dialog)
 		{
-			return;
+			return Dialog;
 		}
 	}
 
 	// Match CommonGame's result for a confirmation that could not be created.
 	ResultCallback.ExecuteIfBound(ECommonMessagingResult::Unknown);
+	return nullptr;
 }
 
 void UArenaUIMessaging::ShowError(UCommonGameDialogDescriptor* DialogDescriptor,

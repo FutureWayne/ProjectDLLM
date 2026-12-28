@@ -28,6 +28,14 @@ public:
 	virtual void InitAbilityActorInfo(AActor* InOwnerActor, AActor* InAvatarActor) override;
 	virtual void DestroyActiveState() override;
 
+	/** Shared by initial activations, follow-up inputs and server-side command handlers. */
+	static bool CanUsePlayerInput(const APawn* Pawn);
+	static bool CanUseCombatInput(const APawn* Pawn);
+	bool IsUsingItemAbility() const;
+
+	/** Invalidates local observers. The inventory items and ability instances own their actions. */
+	FSimpleMulticastDelegate OnCombatActionChanged;
+
 	void AbilityInputTagPressed(const FGameplayTag& InputTag);
 	void AbilityInputTagReleased(const FGameplayTag& InputTag);
 
@@ -47,6 +55,10 @@ public:
 
 protected:
 	virtual void OnUnregister() override;
+	virtual void OnGiveAbility(FGameplayAbilitySpec& Spec) override;
+	virtual void OnRep_ActivateAbilities() override;
+	virtual void ClientEndAbility_Implementation(FGameplayAbilitySpecHandle Handle, FGameplayAbilityActivationInfo ActivationInfo) override;
+	virtual void ClientCancelAbility_Implementation(FGameplayAbilitySpecHandle Handle, FGameplayAbilityActivationInfo ActivationInfo) override;
 
 	void TryActivateAbilitiesOnSpawn();
 	
@@ -71,5 +83,15 @@ protected:
 	int32 ActivationGroupCounts[static_cast<uint8>(EArenaAbilityActivationGroup::MAX)];
 
 private:
+	using FServerStart = TPair<FGameplayAbilitySpecHandle, FPredictionKey>;
+	void ForgetPendingStart(FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActivationInfo& ActivationInfo);
+	void ClearPendingStartTimer(const FServerStart& Start);
+	void RetryPendingStart(FServerStart Start);
+
+	TMap<FServerStart, FTimerHandle> PendingStartTimers;
+
+	UPROPERTY(Transient)
+	TMap<FGameplayAbilitySpecHandle, FGameplayEventData> PressedInputs;
+
 	bool bPreserveActiveStateOnUnregister = false;
 };

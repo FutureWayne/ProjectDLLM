@@ -207,16 +207,13 @@ void UArenaTeamSubsystem::FindTeamFromObject(const UObject* Agent, bool& bIsPart
 
 FLinearColor UArenaTeamSubsystem::FindTeamColorFromActor(const UObject* TestObject) const
 {
-	int32 TeamId = FindTeamFromObject(TestObject);
-	if (TeamId != INDEX_NONE)
-	{
-		if (const FLinearColor* TeamColor = TeamColorMap.Find(TeamId))
-		{
-			return *TeamColor;
-		}
-	}
+	return FindTeamColorFromId(FindTeamFromObject(TestObject));
+}
 
-	return FLinearColor::White;
+FLinearColor UArenaTeamSubsystem::FindTeamColorFromId(int32 TeamId)
+{
+	const FLinearColor* TeamColor = TeamColorMap.Find(TeamId);
+	return TeamColor ? *TeamColor : FLinearColor::White;
 }
 
 bool UArenaTeamSubsystem::CanCauseDamage(const UObject* Instigator, const UObject* Target,

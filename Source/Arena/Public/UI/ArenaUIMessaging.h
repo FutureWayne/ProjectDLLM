@@ -12,6 +12,7 @@ class FSubsystemCollectionBase;
 class UCommonGameDialog;
 class UCommonGameDialogDescriptor;
 class UObject;
+class UUserWidget;
 
 /**
  * 
@@ -26,7 +27,14 @@ public:
 
 	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
 
+	/** A warmup cue can outlive its target when play begins and the server replaces the pawns. */
+	UFUNCTION(BlueprintCallable, Category = "Arena|Messages")
+	static void ExpireAtPlayPhase(UUserWidget* Message);
+
 	virtual void ShowConfirmation(UCommonGameDialogDescriptor* DialogDescriptor, FCommonMessagingResultDelegate ResultCallback = FCommonMessagingResultDelegate()) override;
+	/** Lets a transient screen dismiss only its own dialog when its gameplay context expires. */
+	UCommonGameDialog* ShowTrackedConfirmation(UCommonGameDialogDescriptor* DialogDescriptor, FCommonMessagingResultDelegate ResultCallback);
+
 	virtual void ShowError(UCommonGameDialogDescriptor* DialogDescriptor, FCommonMessagingResultDelegate ResultCallback = FCommonMessagingResultDelegate()) override;
 
 private:

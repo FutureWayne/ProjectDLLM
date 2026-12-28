@@ -11,6 +11,7 @@
 | UI 配色规范 | [UI 配色与共享阵营调色板](.agents/skills/project-mayhem-umg/references/ui-color-palette.md) | 查阅 21 色值与语义、`UArenaUIColorLibrary` 接口、调色板缓存与新 UI 接入约定，或处理 UI 配色、材质和状态表现之前 |
 | UI 视觉风格与通用控件规范 | `Docs/MenuUIDesignSpec.md` | 设计、新增、修改或审查任何界面美术风格、通用控件（含通用按钮 UMG 实际路径与接入规范、底栏、页签、弹窗、加载环、表单）及共享 UI 材质之前；须同时遵守 UMG 制作与 UI 配色规范 |
 | UI 文本本地化 | [语言设置与本地化](Docs/Settings.md#ui-文本本地化) | 新增、修改或审查玩家可见文本，以及接入显示名称、提示、状态、错误消息或格式化数据之前 |
+| 战斗配装 | [战斗配装硬性验收标准](Docs/InMatchProgressionArchitecturePlan.md#战斗配装硬性验收标准) | 新增、修改或审查主雷、副雷、位移、部署的配装、授予、施放或天赋联动前必须阅读，涵盖 C++、蓝图与数据资产。验收时必须逐条核对，任一条不满足即不通过。 |
 | 功能设计与维护说明 | `Docs/*.md` | 修改对应功能（如 `GroundAreaEffects`、`HealthBar`、`RoundRestartNetworking` 等）之前 |
 | 插件补丁说明 | `Plugins/OnlineSubsystemSteam/README.md`、`Plugins/SteamSockets/README.md`、`Plugins/CommonUser/Tests/README.md` | 修改或升级对应插件之前 |
 

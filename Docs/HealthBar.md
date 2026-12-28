@@ -7,6 +7,12 @@ The C++ widget observes its owning controller's possessed pawn and subscribes to
 subscriptions when the pawn changes or the widget is destructed, and refreshes
 from the current pawn whenever the widget is constructed again.
 
+The default `BindHealthSource` follows possession. The [Combat Gym](CombatGym.md)
+indicator `UArenaTargetPlate` overrides it to track the indicated pawn instead.
+The indicator detaches its health and team listeners when returned to the pool.
+Only the server initializes a new pawn to maximum health. Client setup must
+preserve any current value already replicated on the player state.
+
 C++ computes health percentages from the current maximum health, clamps progress
 to [0, 1], and classifies healing and zero health. A missing pawn/component
 produces a zero snapshot. Initialization and maximum-health notifications refresh

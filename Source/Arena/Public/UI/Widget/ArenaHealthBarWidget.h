@@ -31,9 +31,12 @@ protected:
 	UFUNCTION(BlueprintNativeEvent, Category = "Arena|Health|Presentation")
 	void PresentHealthbarChange(float OldHealth, float NewHealth, float OldNormalizedHealth, float NewNormalizedHealth, bool bHealing, bool bOutOfHealth);
 
-private:
+	/** Default HUD follows possession. Pooled indicators supply the pawn they represent instead. */
+	virtual void BindHealthSource();
 	void SetHealthSource(APawn* Pawn);
 	void UnbindHealthSource();
+
+private:
 	void RefreshHealthSnapshot();
 
 	UFUNCTION()

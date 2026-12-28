@@ -330,6 +330,7 @@ void AArenaGroundAreaEffect::TickDiffusion()
 		{
 			const FIntPoint Next = Pending.Coordinate + Direction;
 			if (FMath::Abs(Next.X) > MaxCellLen || FMath::Abs(Next.Y) > MaxCellLen ||
+				(Settings.StripHalfWidth > 0.0f && FMath::Abs(Next.Y * Settings.CellSize) > Settings.StripHalfWidth) ||
 				FMath::Square(Next.X * Settings.CellSize) + FMath::Square(Next.Y * Settings.CellSize) >= FMath::Square(Settings.Radius))
 			{
 				continue;

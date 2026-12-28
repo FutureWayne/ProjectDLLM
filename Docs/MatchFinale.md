@@ -26,6 +26,12 @@ WBP 在普通界面 Tick 中校准活动阶段动画的播放位置，避免 Sla
 
 首次直接进入 `FinalScore`、`PlayerStats` 或 `NextMatch` 的客户端，需要用服务器阶段开始时间扣除已经过去的秒数。`FArenaMatchFinaleData.TimingStage` 标识时间戳所属阶段，防止 Cue 与数据分开到达时使用上一阶段的时间戳。GameState 必须收到首个服务器时间样本及匹配阶段的数据后才执行一次校准；Cue、数据和时间 RepNotify 的到达顺序不构成前置条件。下一阶段或结束结算会撤销未完成的校准。
 
+## 团队死斗成长
+
+结算数据生效、离开正式战斗阶段或开始旅行后，服务端拒绝天赋购买。`UArenaTalentScreen` 与 `UArenaCombatHint` 各自监听 `OnMatchFinaleStageChanged`。天赋界面停用时关闭购买确认，通用菜单 GA 结束并移除 `Gameplay.CombatInputBlocked`。战斗提示在结算期保持隐藏。比分与阶段时钟仍由原计分组件和 `Phase_PostGame` 决定。无声模式下 `B_ArenaGameState.OnRep_PostGameStartTime` 先检查 BattleSoundComponent 有效性，再停止战斗音乐。
+
+`Arena.Progression.Network.PurchasedCombat` 检查最后一次有效击杀的成长奖励、双方冻结比分和胜方，以及阶段结束后自动重开的基础双雷、零余额和空购买记录。详见[局内成长技术方案](InMatchProgressionTechnicalDesign.md)。
+
 ## 结束和取消
 
 `FinalScore` 展示结束、进入 `PlayerStats` 后，`AArenaGameState::IsMatchFinaleGameplayInputBlocked` 在本机屏蔽移动、视角和游戏技能输入，并持续到 `NextMatch` 结束。输入限制直接读取阶段状态，不依赖结算控件是否已经构建；取消结算后自动恢复。ASC 丢弃已缓存的游戏按下/持续输入，并为此前按住的输入发送释放事件，避免遮挡后继续开火或恢复时重放。`InputTag.ShowScoreboard` 保留原来的按下/松开链路。

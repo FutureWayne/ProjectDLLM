@@ -140,7 +140,7 @@ void UArenaHealthSet::PostGameplayEffectExecute(const FGameplayEffectModCallback
 					const EArenaHitFeedbackType FeedbackType = bKilled
 						? (bDirectHit ? EArenaHitFeedbackType::InstantKill : EArenaHitFeedbackType::Kill)
 						: EArenaHitFeedbackType::Hit;
-					Attacker->ClientNotifyEnemyHit(FeedbackType);
+					Attacker->NotifyEnemyHit(FeedbackType, Data.Target.GetAvatarActor(), HealthBeforeAttributeChange - GetHealth());
 				}
 			}
 		}

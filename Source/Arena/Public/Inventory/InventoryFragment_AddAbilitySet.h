@@ -20,6 +20,8 @@ public:
 	virtual void OnInstanceCreated(UArenaInventoryItemInstance* Instance, AActor* OwnerActor) override;
 	virtual void OnInstanceRemoved(UArenaInventoryItemInstance* Instance, AActor* OwnerActor) override;
 
+	const UArenaAbilitySet* GetAbilitySetToApply() const { return AbilitySetToApply; }
+
 protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Ability Set")
 	TObjectPtr<UArenaAbilitySet> AbilitySetToApply;

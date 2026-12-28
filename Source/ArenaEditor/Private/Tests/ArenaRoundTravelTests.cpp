@@ -27,6 +27,8 @@ void AArenaRoundTravelTestGameMode::RestartPlayer(AController* NewPlayer)
 #include "GameMapsSettings.h"
 #include "HAL/IConsoleManager.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Misc/ScopeExit.h"
 #include "IpConnection.h"
 #include "IpNetDriver.h"
@@ -519,7 +521,9 @@ static bool ScheduleRoundTravel(FAutomationTestBase* Test, bool bScoreboardSoak)
 	PlaySettings->SetPlayNetMode(PIE_ListenServer);
 	PlaySettings->SetPlayNumberOfClients(3);
 	PlaySettings->SetRunUnderOneProcess(true);
-	PlaySettings->SetServerPort(17949);
+	int32 Port = 17949;
+	FParse::Value(FCommandLine::Get(), TEXT("ArenaTestPort="), Port);
+	PlaySettings->SetServerPort(Port);
 	PlaySettings->SetClientWindowSize(FIntPoint(320, 240));
 	FRequestPlaySessionParams Params;
 	Params.EditorPlaySettings = PlaySettings;

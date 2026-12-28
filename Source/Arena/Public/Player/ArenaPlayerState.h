@@ -12,7 +12,10 @@
 #include "ArenaPlayerState.generated.h"
 
 struct FArenaVerbMessage;
+
+DECLARE_MULTICAST_DELEGATE_OneParam(FArenaLoadoutChanged, APawn*);
 class UArenaCombatSet;
+class UArenaProgressionComponent;
 class UArenaHealthSet;
 
 /**
@@ -43,6 +46,14 @@ public:
 	UArenaCombatSet* GetArenaCombatSet() const { return ArenaCombatSet; }
 
 	void AddAbilitySet(const UArenaAbilitySet* AbilitySet);
+
+	UArenaProgressionComponent* GetProgression() const;
+
+	/** Authority broadcasts a ready pawn after base grants, or null before teardown. */
+	FArenaLoadoutChanged OnLoadoutChanged;
+
+	/** Authority revalidates the current life after a combat slot change, outside the inventory write guard. */
+	FArenaLoadoutChanged OnLoadoutEdited;
 
 	//~IArenaTeamAgentInterface interface
 	virtual void SetGenericTeamId(const FGenericTeamId& NewTeamID) override;
@@ -103,6 +114,9 @@ protected:
 	TObjectPtr<UArenaCombatSet> ArenaCombatSet;
 	
 private:
+	UPROPERTY(VisibleAnywhere)
+	TObjectPtr<UArenaProgressionComponent> Progression;
+
 	UFUNCTION(Server, Reliable)
 	void ServerRequestLobbySlot(int32 TeamId, int32 SlotIndex, uint32 RequestId, uint32 CountdownGeneration);
 

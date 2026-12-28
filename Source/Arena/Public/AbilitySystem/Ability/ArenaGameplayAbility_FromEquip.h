@@ -6,11 +6,8 @@
 #include "ArenaGameplayAbility_FromEquip.generated.h"
 
 class UArenaInventoryItemInstance;
-class UArenaEquipmentInstance;
 
-/**
- * 
- */
+/** Legacy Blueprint parent. Only direct inventory sources are supported. */
 UCLASS()
 class ARENA_API UArenaGameplayAbility_FromEquip : public UArenaGameplayAbility
 {
@@ -19,9 +16,6 @@ class ARENA_API UArenaGameplayAbility_FromEquip : public UArenaGameplayAbility
 public:
 	UArenaGameplayAbility_FromEquip(const FObjectInitializer& ObjectInitializer = FObjectInitializer::Get());
 	
-	UFUNCTION(BlueprintCallable, Category="Arena|Ability")
-	UArenaEquipmentInstance* GetAssociatedEquipment() const;
-
 	UFUNCTION(BlueprintCallable, Category = "Arena|Ability")
 	UArenaInventoryItemInstance* GetAssociatedItem() const;
 

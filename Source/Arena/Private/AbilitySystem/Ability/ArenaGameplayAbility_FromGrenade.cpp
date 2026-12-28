@@ -7,21 +7,29 @@
 #include "ArenaLogChannels.h"
 #include "Character/ArenaCharacter.h"
 #include "Inventory/ArenaInventoryItemInstance.h"
-#include "Inventory/InventoryFragment_GrenadeDef.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Player/ArenaPlayerController.h"
 #include "Weapon/ArenaGrenadeDefinitionData.h"
 
 UArenaGameplayAbility_FromGrenade::UArenaGameplayAbility_FromGrenade(const FObjectInitializer& ObjectInitializer)
+	: Super(ObjectInitializer)
 {
 	ReplicationPolicy = EGameplayAbilityReplicationPolicy::ReplicateYes;
+}
+
+UArenaInventoryItemInstance* UArenaGameplayAbility_FromGrenade::GetAssociatedItem() const
+{
+	// Replicated removal may clear the actor info before other abilities finish notifying the HUD.
+	return Cast<UArenaInventoryItemInstance>(GetSourceObject(CurrentSpecHandle, CurrentActorInfo));
 }
 
 void UArenaGameplayAbility_FromGrenade::ActivateAbility(const FGameplayAbilitySpecHandle Handle,
 	const FGameplayAbilityActorInfo* ActorInfo, const FGameplayAbilityActivationInfo ActivationInfo,
 	const FGameplayEventData* TriggerEventData)
 {
-	if (GetGrenadeDefinitionData() == nullptr)
+	const UArenaInventoryItemInstance* Item = GetAssociatedItem();
+	CastDefinition = Item ? Item->GetCurrentGrenadeDef() : nullptr;
+	if (!CastDefinition)
 	{
 		UE_LOG(LogArenaAbilitySystem, Error, TEXT("UArenaGameplayAbility_Grenade::ActivateAbility: GrenadeDefinitionData is nullptr."));
 		EndAbility(Handle, ActorInfo, ActivationInfo, true, false);
@@ -29,6 +37,16 @@ void UArenaGameplayAbility_FromGrenade::ActivateAbility(const FGameplayAbilitySp
 	}
 	
 	Super::ActivateAbility(Handle, ActorInfo, ActivationInfo, TriggerEventData);
+}
+
+void UArenaGameplayAbility_FromGrenade::EndAbility(const FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo,
+	const FGameplayAbilityActivationInfo ActivationInfo, bool bReplicateEndAbility, bool bWasCancelled)
+{
+	Super::EndAbility(Handle, ActorInfo, ActivationInfo, bReplicateEndAbility, bWasCancelled);
+	if (!IsActive())
+	{
+		CastDefinition = nullptr;
+	}
 }
 
 FVector UArenaGameplayAbility_FromGrenade::GetSpawnLocation()
@@ -167,20 +185,10 @@ FRotator UArenaGameplayAbility_FromGrenade::CalculateLaunchRotation(const UWorld
 
 const UArenaGrenadeDefinitionData* UArenaGameplayAbility_FromGrenade::GetGrenadeDefinitionData() const
 {
-	const UArenaInventoryItemInstance* ItemInstance = GetAssociatedItem();
-	if (!ItemInstance)
+	if (CastDefinition)
 	{
-		UE_LOG(LogArenaAbilitySystem, Error, TEXT("UArenaGameplayAbility_Grenade::ActivateAbility: ItemInstance is nullptr."));
-		return nullptr;
+		return CastDefinition;
 	}
-
-	const UInventoryFragment_GrenadeDef* GrenadeDef = ItemInstance->FindFragmentByClass<UInventoryFragment_GrenadeDef>();
-	if (!GrenadeDef)
-	{
-		UE_LOG(LogArenaAbilitySystem, Error, TEXT("UArenaGameplayAbility_Grenade::ActivateAbility: GrenadeDef is nullptr."));
-		return nullptr;
-	}
-	
-	return GrenadeDef->GetGrenadeDefinitionData();
+	const UArenaInventoryItemInstance* Item = GetAssociatedItem();
+	return Item ? Item->GetCurrentGrenadeDef() : nullptr;
 }
-

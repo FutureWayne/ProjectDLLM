@@ -96,6 +96,8 @@ namespace
 					return true;
 				}
 
+				// First-use Niagara compilation can otherwise advance over the entire flash in a single PIE tick.
+				World->GetWorldSettings()->MaxUndilatedFrameTime = 1.0f / 30.0f;
 				const FTransform Transform(FVector(137, -93, 1500));
 				AArenaGrenadeBase* Projectile = UArenaSystemStatics::SpawnGrenadeByGrenadeDefinition(World, Transform, Grenade, nullptr, nullptr);
 				if (!Test->TestNotNull(TEXT("Production grenade spawns for full visual sequence"), Projectile))
@@ -152,8 +154,8 @@ namespace
 				}
 			}
 
-			// Allow the first Niagara simulation/render frames after a cold editor load.
-			if (!bBurstCaptured && World->GetTimeSeconds() - StartedAt > 0.6f)
+			// Sample the flash after several render frames and before the smoke-only phase.
+			if (!bBurstCaptured && World->GetTimeSeconds() - StartedAt > 0.35f)
 			{
 				int32 Bursts = 0;
 				for (TObjectIterator<UNiagaraComponent> It; It; ++It)

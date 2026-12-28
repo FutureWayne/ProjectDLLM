@@ -33,7 +33,9 @@ flowchart TD
 
 ### 第一步：服务端生成结果
 
-`UArenaHealthComponent` 在玩家 B 死亡时生成 `FArenaVerbMessage`，以 `Arena.Elimination.Message` 在服务端分发。
+`UArenaHealthComponent::HandleOutOfHealth` 在玩家 B 死亡时生成 `FArenaVerbMessage`，保留原施放者、受害者和来源定义。触发 GAS 死亡事件后，按既有顺序通过 `Arena.Elimination.Message` 在服务端分发这份消息，供计分和击杀通知使用。
+
+正式战斗阶段，生命组件还会在 GAS 死亡事件前调用 [`FArenaEliminationMessage::Publish`](../Source/Arena/Private/Messages/ArenaEliminationMessage.cpp)，通过 `Arena.Elimination.Settled` 在服务器本地发布受害角色、受害者 PlayerState 和可空的击杀者。个人成长发点与训练靶机计分分别订阅该消息。击杀通知继续使用 `Arena.Elimination.Message`，避免重复显示。
 `UElimStreakProcessor` 接收后判定敌杀、友杀或自杀，更新权威计数，再发布 `Arena.Elimination.Feed`。
 这条消息携带 A、B 的 PlayerState、击杀分类、计数，以及可选的手雷定义资产引用。
 
@@ -80,6 +82,7 @@ C++ 负责条数上限、到期移除，以及销毁时清理监听和计时器�
 
 `FArenaNotificationMessage` 用于适配播报 UI：保留播报标签和玩家，发布到本地 `Arena.AddNotification.Message`。
 Host 用标签查询 `DT_Accolades`，加载图标和音效、排队，再调用 WBP 展示。
+在编辑器内反复启动 PIE 或切图后，若弱引用持有的 `Accolades` 注册表已被回收，Host 会在接收通知时重新加载配置的注册表。该恢复分支仅用于编辑器。
 这次转换不产生额外网络传输；killfeed 则直接消费 `FArenaVerbMessage`。
 
 播报队列会跳过查表失败的条目，同类播报只替换同一玩家的条目，控件重建后会忽略旧回调。
