@@ -1,12 +1,8 @@
 # 团队死斗局内成长技术方案
 
-[交互式流程与节点解析](GrenadeLoadoutArchitecture.html) · [H 键执行追踪](GrenadeLoadoutArchitecture.html#talent-input) · [玩法与费用](InMatchProgression.md)
+[玩法与费用](InMatchProgression.md) · [训练场](CombatGym.md) · [配装架构与硬性验收标准](InMatchProgressionArchitecturePlan.md#战斗配装硬性验收标准) · [验证入口](#8-验证入口)
 
-旧版[成长总图](InMatchProgressionArchitecture.html)、[组件图](ProgressionComponentArchitecture.html)和[购买时序](TalentPurchaseSequence.html)保留了迁移前源码。涉及授予来源、装备职责和二次输入时，以本文和[配装流程](GrenadeLoadoutArchitecture.html)为准。
-
-本文提供引擎资产、接口约定和复测方法。`/Game` 表示工程的 `Content`，源码相对 `Source/Arena`，同名头文件在 `Public`，实现在 `Private`。时间单位为秒，距离为厘米。[五项架构决策及验收用例](InMatchProgressionArchitecturePlan.md) 可与本文对照阅读。
-
-**开发与评审必读**　[战斗配装硬性验收标准](InMatchProgressionArchitecturePlan.md#战斗配装硬性验收标准)。四个战斗槽位由背包决定。购买、退点和重生恢复只有通过背包改变实际物品或配置，才能改变战斗配装。
+下文用 `/Game` 表示工程的 `Content`。源码路径相对 `Source/Arena`，头文件在 `Public`，实现在 `Private`。时间单位为秒，距离为厘米。按键均以默认绑定为例。
 
 | 要查的问题 | 先看哪里 | 谁负责写入 |
 | --- | --- | --- |
@@ -49,7 +45,7 @@
 | Q | `IA_Deploy` · `InputTag.Deploy` | `Abilities/Progression/DA_TDM_Deploy` → `GA_TDM_Deploy` |
 | H | `IA_OpenLoadoutMenu` · `InputTag.OpenLoadoutMenu` | `Data/DA_PlayerAbilitySet` → `Abilities/Interface/GA_OpenTalentTree` → 通用 `OpenMenu` 父类 |
 
-#### H 从输入到关闭的调用链
+#### 天赋键从输入到关闭的调用链
 
 1. **服务器**通过默认技能集 `DA_PlayerAbilitySet` 授予一份 `GA_OpenTalentTree`，把 `InputTag.OpenLoadoutMenu` 写入它的 Spec。该技能不占四个战斗槽。首次出生时已经持有该技能。
 2. **进入重生室**时，[`AArenaEffectActor::OnOverlap`](../Source/Arena/Private/Actor/ArenaEffectActor.cpp) 施加 `GE_RespawnChamber`。它的 `TargetTags` 同时授予 `Gameplay.DamageImmunity` 和 `Gameplay.Progression.CanShop`。`OnEndOverlap` 根据保存的句柄移除该效果，两项标签随效果撤销。首次出生、阵亡后重生和离舱折返都会走这条路径。
@@ -270,30 +266,19 @@
 
 ## 8. 验证入口
 
-涉及四个战斗槽位的改动，必须按[三条硬性标准](InMatchProgressionArchitecturePlan.md#战斗配装硬性验收标准)逐项验收。可从[战斗测试](../Source/ArenaEditor/Private/Tests/ArenaProgressionCombatTests.cpp)中的 `WithoutProgression`、`TacticalCommandsWithoutProgression` 和 `ReplicatingGrenadeSource` 开始。第三条需单独验证只改购买记录、保持背包不变的场景。正常购买会同时改变两者，不能单独证明这一条。
+改动四个战斗槽位时，先按[硬性验收标准](InMatchProgressionArchitecturePlan.md#战斗配装硬性验收标准)逐条核对。下表列出专项测试，源码在 [ArenaEditor 测试目录](../Source/ArenaEditor/Private/Tests)。除 `Arena.` 开头的完整名称外，用例均省略 `Arena.Progression.` 前缀。
 
-自动化源文件在 `Source/ArenaEditor/Private/Tests/`，仅在开发自动化测试环境启用。下表描述验证入口及预期观察项，实际结果以本次构建和测试报告为准。优先运行 `Arena.Progression`。其中 `Content.DependencyValidation` 遍历 22 份可装备手雷定义，并检查子雷、地火、部署定义及载荷、3 个技能类和 5 件技能物品的授予关系。
-
-| 测试范围 | 可观察结果 |
-| --- | --- |
-| `ArenaProgressionTests.cpp` · Content、Rules.AllBuilds | 分别从生产控制器背包、PlayerState 的成长组件和战斗 UI 设置加载基础配装、整树及 WBP，检查 31 个按钮及状态、5 个技能入口及输入、同输入旧版翻滚反例、唯一 H 技能和非法变体。枚举 4 × 4 × 4 × 6 = 384 套完整方案，每套 35 点，逐阶核对手雷效果与共享终阶。 |
-| `ArenaProgressionCombatTests.cpp` · Combat、Rules.Warmup、Rules.FullKitAcrossLives | 独立服务器世界使用真实阶段切换、ASC、物品、重叠和碰撞。用树的私有副本设置奖励，覆盖满配、死亡恢复、非法交易和分支机制。另检查致命直击不造成二次结算、分批复制时不会按旧参数出手、在外手雷沿用出手时的定义。 |
-| `Arena.Grenade.Assets` | 核对真实 ID、WID、复制挂点、唯一直接授予、投掷蓝图和冷却栏接口。 |
-| `Combat.ItemEffectsIgnoreOwned`、`Combat.SkillRegrantInput`、`Combat.CookAndReplace` | 固定四槽句柄并单独修改购买记录或背包，核对真实弹体、命令和护盾跟随。覆盖退点重购后旧技能输入、蓄力中修改配置和悬停换物。 |
-| `Rules.DeferredGrantRollback`、`Combat.ReleaseDuringLoadout`、`Rules.PawnSwapDuringPurchase` | 核对 GAS 列表锁导致的延迟授予、通知回调内清包或解除接管、购买过程中更换 Pawn。中断交易不能扣点或遗留旧来源。 |
-| `Network.DelayedPassive` | 针对重生时激活 RPC 早于能力列表的情况，核对两批延迟授予各自的服务器确认键、执行次数、结束与取消。见[玩家能力生命周期保护](RoundRestartNetworking.md#玩家能力生命周期保护)。 |
-| `Network.InventoryCommands`、`Network.DedicatedInventoryCommands` | 单进程监听服或专服 PIE。直接授予四槽后移除服务器上的成长和装备组件。验证远端召回、补投、重复悬停、引爆、冲刺回返、护盾，以及技能空槽与重授时的图标、原冷却句柄和读秒到期。专服模式还检查对手看到实际冲刺、回返和护盾来源，同时拿不到该玩家的四槽授予。 |
-| `Arena.Progression.Rules.StartingLoadoutRecovery`、`InventoryConsumption`、`ExternalRevision` | 验证补发、同一角色重试、临时输入冲突、整笔消耗和更改后恢复参数的交易保护。训练场菜单与 HUD 由 `Arena.CombatGym.ExternalUpgrade.Solo`、`Remote` 实测。 |
-| `Arena.Progression.Combat.GrenadeCosmeticIsolation`、`MissingCosmetics`、`FourSlotsAfterRemoval`、`InventoryAuthority` | 验证缺失或卸下外观、移除成长后四槽施放和撤销、配置与购买记录独立变化。 |
-| `ArenaProgressionCombatTests.cpp` · `Arena.Progression.Combat.WithoutProgression` | 双方都没有成长组件。检查默认双雷各有一份可用授予，通过原生 `AArenaWeaponSpawner::GiveWeapon` 验证重复主雷被拒、空槽可获得翻滚。使用并移除翻滚后换为冲刺，再部署护盾。旧 Pawn 仍在场时解除接管，检查四槽授予撤销、装备与背包清空、新生命只获基础双雷。旧角色的坠落伤害不能误伤新角色，连续致命伤害只产生一次有效结算。 |
-| `ArenaProgressionCombatTests.cpp` · Rules.OtherModesKeepLoadouts、Rules.AtomicGrant | 去掉 TDM 出生组件后核对物品自身的授予与撤销。注入同输入的冲突授予，验证交易回滚保留通用技能和原物品，移除天赋定义仍可触发坠落伤害。 |
-| `ArenaProgressionCombatTests.cpp` · Combat.RefundDuringFlight | 剑与空爆雷在外时退点。旧弹体保留召回与遥控能力，接住旧剑不会重新获得补投。 |
-| `ArenaCombatGymTests.cpp` | 核对真人重生后仍有训练授权，靶机无购买权限，充能及退点保留基础双雷、已有冷却和通用技能。 |
-| `ArenaProgressionCombatTests.cpp` · Rules.ChamberEffectRequired | 角色留在重生室内，只移除 GE，验证免伤与购买标签消失、开树失败、购买不扣点。离舱折返后两个标签恢复，购买成功。 |
-| `ArenaProgressionNetworkTests.cpp` · Network.RoomPurchaseAndRespawn | 生产图双人 PIE。检查远端外观挂点和命令可见范围，再从服务器卸下外观，核对拥有者两张冷却卡绑定的物品。正式开战后，验证首次出生、重生和主动折返都能开树，离舱后直接发送购买 RPC 也会被拒绝。验证开树后仅移除重生室 GE 时，客户端会关树、结束 H 技能，双方都不能购买。另覆盖实际 H 映射、投掷和蓄力、死亡等待、购买确认、翻滚恢复、持雷到期、坠落、自爆和同图无缝重开。新局核对唯一双雷来源并从远端实际投掷两次。 |
-| `Network.PurchasedCombat` | 双方 9 轮互换击杀，各得 27 点，选择不同配装。客户端连续请求与过期版本，逐发改瞄、连发期间召回、接住后优先补投、悬停、手爆、冲刺回返和无人机投放。为避免关卡遮挡，在生产图上方验证飞行。再在地图中央平台投下对方已购的设伏手雷，核对服务端检测、两端绊线长度、客户端火带和到期清理。由主机按 Q 施放球盾，检查客户端发射的三枚手里剑均黏在盾面、可以手动召回。随后检查第 10 次击杀触发原有结算，等待赛后倒计时自动重开。 |
-| `Network.ThreePlayerAttribution` | 一个监听服务器和两个客户端，友方预先造成非致命助攻伤害，实际初始手里剑穿过队友击杀对手。核对 2 / 0 / 1 的归属、仅本人的快照和各自的购买标签。 |
-| `Network.FullKitByPurchase` | 三人 PIE，夹具临时启用完整热身，结束后还原。断言生产蓝图选中 20 分目标。使用伤害 GE 触发 11 轮互换击杀和两次额外阵亡，累计 35 点。远端连续选择 12 个节点并确认，每笔检查余额和已购序列，最后用左键验证 30° 四散射、逐枚飞行 25 米后停留与手动召回。再次阵亡后检查免费补投失效、整套恢复和两端每个输入恰好一份技能。 |
+| 改动范围 | 优先运行 | 重点核对 |
+| --- | --- | --- |
+| 节点、资产与授予 | `Content`、`Rules.AllBuilds`、`Arena.Grenade.Assets` | 31 个节点、22 份手雷定义、5 个技能入口。384 套完整配装各需 35 点。 |
+| 出生、换人和交易 | `Rules.AtomicGrant`、`Rules.PawnSwapDuringPurchase`、`Combat.ReleaseDuringLoadout` | 授予冲突、回调清包或更换角色时，交易不扣点、不遗留旧来源。 |
+| 权限、结算与重生 | `Rules.ChamberEffectRequired`、`Network.RoomPurchaseAndRespawn`、`Network.ThreePlayerAttribution` | 撤销重生室效果后关闭菜单并拒绝购买。击杀、助攻、死亡分别得 2、0、1 点。同局重生恢复配装，换局清零。 |
+| 施放与外部配置 | `Combat.SkillRegrantInput`、`Combat.CookAndReplace`、`Combat.RefundDuringFlight` | 拒绝旧实例和旧版本输入。退点保留冷却和在飞弹体，不能重复获得补投。 |
+| 复制与双端输入 | `Network.InventoryCommands`、`Network.DedicatedInventoryCommands`、`Network.DelayedPassive` | 移除成长和外观后四槽命令仍有效，旁观者收不到对手授予。核对[延迟激活](RoundRestartNetworking.md#玩家能力生命周期保护)。 |
+| 实战与满配 | `Network.PurchasedCombat`、`Network.FullKitByPurchase` | 双方不同升级互不干扰，终局能重开。三人完整热身后目标为 20 分，远端可满配并在重生后恢复。 |
+| 训练场 | `Arena.CombatGym` | 真人训练权限、外部改装保护、RESET 和晚加入，见[训练场测试条件](CombatGym.md#实现边界与回归)。 |
+| 主副雷与部署物 | `Combat.PosthumousBlade`、`Combat.CookCancellation`、`Combat.SpiderControllerLifetime`、`Combat.DelayedPayloadTeam`、`Arena.Grenade.Tactical.LateRelevance` | 施放者阵亡后的命中与归属、取消蓄雷、控制器回收、晚同步弹体的运动与碰撞。 |
+| 界面和改键 | `Network.RemappedTalentMenu`、`Arena.Grenade.Cooldown.InventoryCardLifecycle` | 改键后用新键开关菜单，释放输入阻断。空槽显示锁，重新授予沿用当前冷却。 |
 
 在 UE 5.9 的普通编辑器命令行使用 `-unattended -NoSteam -ini:Engine:[OnlineSubsystem]:DefaultPlatformService=NULL`，结合 `"-ExecCmds=Automation RunTests Arena.Progression"` 与 `"-TestExit=Automation Test Queue Empty"`。报告目录可通过 `-ReportExportPath` 指定。不开图形时可加 `-nullrhi`。需要真实绘制和点选时改用 `-RenderOffscreen -ArenaTalentScreens -ResX=1920 -ResY=1080 -Windowed -ForceRes`。测试在同一编辑器进程内启动独立 PIE 网络世界，用 IpNetDriver，结束后恢复原驱动与无缝旅行配置。可用 `-ArenaTestPort=17958` 指定 PIE 监听端口，在需要同时隔离用户设置的环境中为每次运行指定不同的 `-UserDir` 和 `-abslog`。该验证不覆盖多机 Steam 会话或有丢包的公网环境。
 

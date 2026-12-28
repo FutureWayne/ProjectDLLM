@@ -1,10 +1,12 @@
 # Combat Gym 战斗训练场
 
+[天赋路线与费用](InMatchProgression.md) · [配装架构与验收](InMatchProgressionArchitecturePlan.md) · [引擎配置与调试](InMatchProgressionTechnicalDesign.md)
+
 ## 如何开始
 
 在 `Arena.uproject` 中打开 `/Game/Maps/CombatGym`，从默认玩家出生点开始 PIE。单人直接进入训练，也可以选「以监听服务器运行」并设置 2 名玩家。开发版游戏控制台可输入 `open /Game/Maps/CombatGym`。不需要联机大厅、等待对手或开战倒计时。正式死斗地图、菜单入口和胜负规则保持原状。
 
-开局 0 点，左键基础手里剑，右键按下计引信、松开投雷。**先向前触碰蓝色 +35 球，再按 H**。在四棵树里选择节点、查看说明并确认购买，满配共用 35 点。训练中角色存活即可在场内任意位置按 H。回到出生位置左侧的橙色 **RESET** 台，停止释放技能并连续站满 1 秒，退回所有已花点数。可再次按 H 改选。停留不足 1 秒就离开，已购节点不变。
+下文使用默认键位。开局 0 点，左键基础手里剑，右键按下计引信、松开投雷。**先向前触碰蓝色 +35 球，再按 H**。在四棵树里选择节点、查看说明并确认购买，满配共用 35 点。训练中角色存活即可在场内任意位置按 H。回到出生位置左侧的橙色 **RESET** 台，停止释放技能并连续站满 1 秒，退回所有已花点数。可再次按 H 改选。停留不足 1 秒就离开，已购节点不变。
 
 若已购槽位的物品被其他系统替换或改动，天赋树会标记「外部变更」，对应节点暂停升级，整套配装暂停退点。其他槽仍可加点。角色重生后，按已购记录恢复配装即可重新退点。
 
@@ -79,15 +81,17 @@
 
 ## 实现边界与回归
 
-- 服务端由 `GameMode/ArenaCombatGymMode` 选择蓝队玩家出生点并进入 Playing。基于原生 `ATeamsGameMode`，不启动死斗的倒计时与结算蓝图。服务器按路线创建 `Player/ArenaGymBotController`，驱动普通角色胶囊和移动组件。目标拥有真实队伍、PlayerState、GAS 生命值与死亡流程。靶机由 AI 控制器接管，不经过玩家背包发放基础配装的流程。
-- [生命组件](../Source/Arena/Private/Character/ArenaHealthComponent.cpp)在 GAS 死亡事件前调用 `FArenaEliminationMessage::Publish`，检查阶段、队伍和伤害来源。真人的成长组件从服务器消息 `Arena.Elimination.Settled` 取得有效击杀归属并发点。靶机控制器在 `StartPatrol` 订阅同一消息，仅在受害者是本靶机且击杀者有效时为击杀方队伍加 1 分。计分独立于成长组件。
-- `NameplateManagerComponent` 按目标选择名牌。`UArenaTargetPlate` 复用 `UArenaHealthBarWidget`，绑定目标 Pawn 的生命、上限和队伍，退池时清理订阅及飘字。`SActorCanvas` 提供同一帧的投影坐标，WBP 按相邻目标和命中状态决定是否让位。血量走原有 GAS 复制，飘字走[攻击者命中通知](HitFeedback.md)。
-- `Actor/ArenaGymStation` 在权威训练世界中监听人类角色胶囊的进入和退出。拾取可见性由服务器复制，重置计时按角色分开。触发盒加入 `GroundArea.TraceIgnore`，避免地面探测误命中无形盒。固定火场使用 GameState 的 ASC 作为环境来源，没有玩家击杀归属。
-- `AArenaCombatGymMode` 在 Playing 阶段开始时处理已入场的真人，之后通过 `OnPossessedPawnChanged` 处理晚加入和重生。模式按角色保存 `GE_CombatGymCanShop` 的句柄，死亡、解除接管或离场时撤销，重生后新角色只持有一份。训练 GE 只授予 `Gameplay.Progression.CanShop` 和 `Gameplay.Progression.CanRefund`，角色仍可受伤。
-- `UArenaProgressionComponent::CanShop()` 核对真人当前角色、生命、输入阻断、对局阶段、终局和购买标签。`HasTrainingAccess()` 读取 `CanRefund`。客户端通过这个标签识别训练界面，无需等死斗倒计时。充能球与 RESET 台只在服务器调用 `AddTrainingCharge()` 和 `RefundTrainingBuild()`，两项操作均要求同时通过上述检查。正式死斗重生室只提供购买权限和免伤。 治疗、传送和弹跳只检查训练场运行阶段与当前存活的玩家角色，不读取天赋快照或退点权限。
-- 五个技能入口通过物品的 `AddAbilitySet` Fragment 授予技能。购买时只创建本次解锁的物品，核对实际输入、GA 类和来源实例，通过后再扣点和写入已购记录。后续升级把 `FArenaMobilitySettings` 或 `FArenaDeploymentSettings` 写入原物品，沿用原 GA。退点时按已购节点价格退款，使用物品自己的句柄撤销解锁技能，将两枚基础物品的 `CurrentGrenadeDef` 切回各自 Fragment 默认值，调用主雷物品的 `OnConfigurationReset()` 取消本批补投，保留基础物品、GA 和已有冷却。余额、节点、当前角色、交易版本和各槽位的授予句柄与配置版本只复制给拥有者。退点只检查已购的槽，未升级的其他槽发生变化不影响退点。若购买与退点合并成一次复制，以达到购买回执版本后的最新已购列表为准。
-- `UI/Widget/ArenaTalentScreen` 与 `ArenaTopBarWidget` 复用已有 UMG，仅切换业务文案、分数和时钟来源。角色脚步通知会读取 `DDCvar.DrawVisLogShapesForFoleySounds`。在 `Config/DefaultEngine.ini` 通过 UE Data Driven CVars 注册此开关并默认关闭，避免移动靶持续产生未定义变量警告。
-- `Source/ArenaEditor/Private/Tests/ArenaCombatGymTests.cpp` 含 `Arena.CombatGym.Play.Solo`、`Arena.CombatGym.Play.Remote` 与 `Arena.CombatGym.Cover.TripleBankAndSpiderPath`。在 Session Frontend 运行 `Arena.CombatGym`。前两项使用实际训练地图及角色重叠、购买、伤害与重生。核对真人持有一份训练 GE 且无重生室免伤，重生后标签计数仍为 1，训练机器人不获得购买标签。覆盖 4 条巡逻路线和 3 个固定靶，检查靶位、移动速度、击杀 FIX-20 后的充能与计分、满血原地重生。单人用例以 W 键走上跳台并持续前进到落地。远端用例使用同进程监听端和客户端，额外覆盖服务器在一次复制前先购买再退点的情形。掩体测试暂时停住巡逻靶以复现固定遮挡，核对三次反弹、真实 Q 技能、导航状态、墙后留火和重置后冷却。正式死斗的重生室进出与购买由 `Arena.Progression.Network.RoomPurchaseAndRespawn` 另行验证。
-- `Arena.CombatGym.ExternalUpgrade.Solo` 与 `Remote` 打开实际天赋菜单，检查已购冲刺被外部改动又改回、同类物品替换、背包先于成长快照到达、确认框关闭、重开菜单和 RESET 提示。两端都应保留原有余额与购买记录。
-- `Arena.CombatGym.TargetPlate.Solo` 与 `Remote` 验证七块名牌、连续伤害、免疫、治疗、手里剑击杀、观察者读数和满血重生。 名牌测试使用 `-RenderOffscreen` 或正常渲染。`SActorCanvas` 首次绘制后才能取得布局尺寸并创建名牌，使用 `-NullRHI` 会在等待控件时超时。独立进程用例 `Arena.CombatGym.Loopback.WoundedTarget` 要求 `-ArenaGymLoopback -NoSteam -MULTIHOME=127.0.0.1`。监听服进入训练场并输出 `Gym loopback ready for late join` 后再启动客户端，双方在加载 `ArenaEditor` 模块后运行此用例。晚加入的客户端应直接看到 PACER 的剩余生命，首次命中时只收到自己的数字。
-- 有渲染的编辑器进程加 `-ArenaGymScreens` 可在测试期间生成视口截图，位于 `Saved/Automation/CombatGym`。检查关卡碰撞或动态表现时使用真实渲染，NullRHI 只能证明逻辑运行。测试截图、运行日志和制作工具不作为项目资产。
+- **出生与权限**　`AArenaCombatGymMode` 直接进入 Playing。服务器在开场、晚加入和重生接管时为真人施加一份 `GE_CombatGymCanShop`，在死亡、解绑和离场时撤销。它授予 `CanShop` 与 `CanRefund`，角色仍可受伤。靶机通过 `ArenaGymBotController` 接管，使用真实队伍、生命和死亡流程，跳过玩家的背包初装。
+- **充能与退点**　`ArenaGymStation` 在服务器监听角色胶囊。充能球和 RESET 台分别调用 `AddTrainingCharge()` 与 `RefundTrainingBuild()`，都要求当前角色可购买且拥有训练权限。退点只核对已购槽，整批恢复成功后退回充能，保留基础双雷、已有冷却和在外弹体。交易细节见[技术方案](InMatchProgressionTechnicalDesign.md#33-重生室效果与交易)。
+- **场地交互**　拾取物可见性由服务器同步，RESET 按角色独立计时。治疗、传送和弹跳只检查当前训练阶段与存活的玩家角色。触发盒要保留 `GroundArea.TraceIgnore`，以免干扰地面探测。固定火场使用 GameState 的 ASC，击杀不归玩家。
+- **计分与名牌**　[生命组件](../Source/Arena/Private/Character/ArenaHealthComponent.cpp)在死亡事件前发布 `Arena.Elimination.Settled`。成长组件按有效击杀发点，靶机控制器独立给击杀方队伍加 1 分。`UArenaTargetPlate` 通过 GAS 读取生命值，按[攻击者命中通知](HitFeedback.md)显示个人伤害。回收名牌时清理订阅和飘字。
+
+在 Session Frontend 运行 [`Arena.CombatGym`](../Source/ArenaEditor/Private/Tests/ArenaCombatGymTests.cpp)。下表省略此前缀。名牌需要 Slate 完成首次绘制，使用正常渲染或 `-RenderOffscreen`。加 `-ArenaGymScreens` 可保存截图到 `Saved/Automation/CombatGym`。
+
+| 用例 | 重点核对 |
+| --- | --- |
+| `Play.Solo`、`Play.Remote` | 检查 4 条巡逻路线和 3 个固定靶，击杀 FIX-20 后检查计分和满血重生。真人重生后仍只有一份训练权限，靶机无购买权限。远端覆盖同一复制周期内购买再退点。 |
+| `Cover.TripleBankAndSpiderPath` | 暂停巡逻靶后检查三次反弹、蜘蛛导航和墙后留火，重置后保留冷却。 |
+| `ExternalUpgrade.Solo`、`ExternalUpgrade.Remote` | 外部替换已购冲刺或改完参数再改回，检查确认框关闭、菜单重开、同步提示和退点保护。 |
+| `TargetPlate.Solo`、`TargetPlate.Remote` | 检查七块名牌、连续伤害、免疫、治疗、观察者读数与重生。 |
+| `Loopback.WoundedTarget` | 两端启用 `-ArenaGymLoopback -NoSteam -MULTIHOME=127.0.0.1` 并加载 `ArenaEditor`。监听服输出 `Gym loopback ready for late join` 后再启动客户端，检查 PACER 剩余生命和个人伤害数字。 |

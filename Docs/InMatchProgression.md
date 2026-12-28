@@ -2,7 +2,7 @@
 
 团队死斗中，所有人以 **0 点充能和基础双雷**开局。位移与召唤需要在局内解锁。正式开战后，在重生室按天赋键（默认 H）打开天赋树。单人调试可打开[战斗训练场](CombatGym.md)，触碰 +35 球后直接按 H 试配，在 RESET 台停留 1 秒退点。下文按默认键位说明，购买和胜负规则适用于正式死斗。改键后，用新键打开和关闭天赋树。HUD 与天赋说明会显示当前绑定。
 
-[交互式流程与节点解析](GrenadeLoadoutArchitecture.html) · [引擎实现、配置与验证说明](InMatchProgressionTechnicalDesign.md) · [网页推演](InMatchTalentSimulator.html)
+[配装架构与验收](InMatchProgressionArchitecturePlan.md) · [引擎配置与调试](InMatchProgressionTechnicalDesign.md)
 
 ## 充能点怎么拿、怎么花
 
@@ -54,7 +54,7 @@
 
 **一局示例。** 5 杀 3 死共得 13 点。在重生室花 10 点选设伏燃烧，3 点解锁翻滚。被追击时把雷留在门口，翻滚撤离，等追兵踩线引燃通道。
 
-### Shift 位移与 Q 召唤
+## Shift 位移与 Q 召唤
 
 解锁位移需 3 点，召唤需 4 点。每槽选一种，本局锁定。再花 4 点选 A 或 B。
 
