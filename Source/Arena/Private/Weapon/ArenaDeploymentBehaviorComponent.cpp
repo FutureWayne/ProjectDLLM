@@ -92,6 +92,7 @@ void UArenaDeploymentBehaviorComponent::Initialize(AArenaCharacter* Caster, cons
 				Bot->Destroy();
 				return;
 			}
+			SpawnedController = AI;
 			AI->Possess(Bot);
 			if (const UArenaTeamSubsystem* Teams = GetWorld()->GetSubsystem<UArenaTeamSubsystem>())
 			{
@@ -327,5 +328,15 @@ void UArenaDeploymentBehaviorComponent::EndPlay(const EEndPlayReason::Type EndPl
 {
 	GetWorld()->GetTimerManager().ClearTimer(PursuitTimer);
 	GetWorld()->GetTimerManager().ClearTimer(DetonationTimer);
+	// Pawn destruction normally releases the AI. An earlier unpossess bypasses that path.
+	AAIController* AI = SpawnedController.Get();
+	if (AI && !GetWorld()->bIsTearingDown && (!AI->GetPawn() || AI->GetPawn() == GetOwner()))
+	{
+		if (AI->GetPawn())
+		{
+			AI->UnPossess();
+		}
+		AI->Destroy();
+	}
 	Super::EndPlay(EndPlayReason);
 }

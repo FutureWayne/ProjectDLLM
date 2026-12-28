@@ -2,6 +2,7 @@
 
 #include "Weapon/ArenaReturningShuriken.h"
 
+#include "AbilitySystemComponent.h"
 #include "Character/ArenaHealthComponent.h"
 #include "CollisionQueryParams.h"
 #include "Components/BoxComponent.h"
@@ -95,20 +96,21 @@ void AArenaReturningShuriken::Tick(float DeltaSeconds)
 	{
 		return;
 	}
-	if (!IsValid(Thrower))
+	// Only a recall volley belongs to the current life. Other throws keep flying after death.
+	const bool bReturning = FlightState == EFlightState::Returning;
+	if ((bRecallEnabled || bReturning) && !IsValid(Thrower))
 	{
 		Destroy();
 		return;
 	}
 
 	const FVector Start = GetActorLocation();
-	const bool bReturning = FlightState == EFlightState::Returning;
-	const FVector ToThrower = Thrower->GetActorLocation() - Start;
 	FVector Delta;
 	bool bReachedLimit = false;
 	if (bReturning)
 	{
 		// Re-aim every frame and clamp the final segment so even a long frame cannot overshoot.
+		const FVector ToThrower = Thrower->GetActorLocation() - Start;
 		Delta = ToThrower.GetClampedToMaxSize(ReturnSpeed * DeltaSeconds);
 	}
 	else
@@ -207,7 +209,10 @@ bool AArenaReturningShuriken::SweepFlight(const FVector& Start, const FVector& E
 			continue;
 		}
 		const UArenaTeamSubsystem* Teams = GetWorld()->GetSubsystem<UArenaTeamSubsystem>();
-		if (Teams && Teams->CanCauseDamage(GetInstigator(), Target, false))
+		// Match the damage check even after the old pawn has lost its team.
+		const UAbilitySystemComponent* Source = GetSourceAbilitySystem();
+		const AActor* SourceOwner = Source ? Source->GetOwnerActor() : nullptr;
+		if (Teams && Teams->CanCauseDamage(SourceOwner ? SourceOwner : GetInstigator(), Target, false))
 		{
 			const bool bCanPierce = PenetrationsRemaining > 0;
 			// A blade strike is a direct hit. Its definition chooses ordinary contact damage or a lethal strike.

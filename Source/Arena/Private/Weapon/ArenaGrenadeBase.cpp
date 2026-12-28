@@ -150,7 +150,9 @@ void AArenaGrenadeBase::BeginPlay()
 	{
 		if (const UArenaTeamSubsystem* Teams = GetWorld()->GetSubsystem<UArenaTeamSubsystem>())
 		{
-			ThrowerTeamId = IntegerToGenericTeamId(Teams->FindTeamFromObject(GetInstigator()));
+			// Payloads and submunitions may launch after the original pawn has been released.
+			const int32 TeamId = Teams->FindTeamFromObject(GetInstigator());
+			ThrowerTeamId = IntegerToGenericTeamId(TeamId != INDEX_NONE ? TeamId : Teams->FindTeamFromObject(GetOwner()));
 		}
 	}
 	else if (GrenadeDefinitionData)
@@ -393,10 +395,7 @@ void AArenaGrenadeBase::SetupVFX()
 		return;
 	}
 
-	if (const UArenaTeamSubsystem* Teams = GetWorld()->GetSubsystem<UArenaTeamSubsystem>())
-	{
-		TeamColor = Teams->FindTeamColorFromActor(GetInstigator());
-	}
+	TeamColor = UArenaTeamSubsystem::FindTeamColorFromId(GetThrowerTeamId());
 
 	UNiagaraSystem* Trail = GrenadeDefinitionData->TrailEffect;
 	if (!Trail || GetNetMode() == NM_DedicatedServer || !FApp::CanEverRender())

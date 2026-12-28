@@ -59,6 +59,8 @@ public:
 	// ~End UGameplayAbility Interface
 
 protected:
+	virtual void EndAbility(FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo,
+		FGameplayAbilityActivationInfo ActivationInfo, bool bReplicateEndAbility, bool bWasCancelled) override;
 	virtual void OnRemoveAbility(const FGameplayAbilityActorInfo* ActorInfo, const FGameplayAbilitySpec& Spec) override;
 
 	/** The in-hand timer belongs to the ADS graph until authority transfers the fuse to a projectile. */
@@ -81,6 +83,8 @@ private:
 	void PerformFollowUp(const FGameplayEventData& Input);
 	void PerformBladeAction(const FGameplayEventData& Input);
 	bool HasGrantedSource(FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo) const;
+
+	void ClearCookTimer();
 
 	FTimerHandle CookTimer;
 };

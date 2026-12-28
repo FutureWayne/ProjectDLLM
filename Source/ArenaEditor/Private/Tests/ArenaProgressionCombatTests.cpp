@@ -88,7 +88,9 @@ UArenaProgressionTestPlaying::UArenaProgressionTestPlaying()
 #include "AbilitySystem/Phases/ArenaGamePhaseSubsystem.h"
 #include "Actor/ArenaGroundAreaEffect.h"
 #include "Actor/ArenaWeaponSpawner.h"
+#include "AIController.h"
 #include "ArenaGameplayTags.h"
+#include "Blueprint/BlueprintExceptionInfo.h"
 #include "Character/ArenaHealthComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -108,6 +110,7 @@ UArenaProgressionTestPlaying::UArenaProgressionTestPlaying()
 #include "Inventory/ArenaShurikenItemInstance.h"
 #include "GameMode/TeamsGameMode.h"
 #include "GameState/ArenaGameState.h"
+#include "HAL/IConsoleManager.h"
 #include "Inventory/ArenaInventoryItemDefinition.h"
 #include "Inventory/ArenaInventoryItemInstance.h"
 #include "Inventory/ArenaInventoryManagerComponent.h"
@@ -115,14 +118,18 @@ UArenaProgressionTestPlaying::UArenaProgressionTestPlaying()
 #include "Inventory/ArenaSkillSettings.h"
 #include "Inventory/InventoryFragment_EquippableItem.h"
 #include "Inventory/InventoryFragment_LoadoutItemData.h"
+#include "Kismet/KismetSystemLibrary.h"
 #include "Messages/ArenaEliminationMessage.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/ScopeExit.h"
 #include "Player/ArenaPlayerController.h"
 #include "Player/ArenaPlayerState.h"
 #include "Player/ArenaProgressionComponent.h"
 #include "Player/TDM_PlayerSpawningManagerComponent.h"
 #include "System/ArenaSystemStatics.h"
+#include "Templates/UnrealTemplate.h"
 #include "Tests/ArenaReturningShurikenTestTypes.h"
+#include "UObject/Script.h"
 #include "Weapon/ArenaDeploymentBehaviorComponent.h"
 #include "Weapon/ArenaDeploymentDefinitionData.h"
 #include "Weapon/ArenaGrenadeDefinitionData.h"
@@ -979,6 +986,8 @@ bool FArenaProgressionSpiderTest::RunTest(const FString& Parameters)
 			return false;
 		}
 		AActor* Spider = Behavior->GetOwner();
+		AAIController* AI = Cast<AAIController>(CastChecked<APawn>(Spider)->GetController());
+		TestNotNull(TEXT("Spider has an AI controller"), AI);
 		const FVector Start = Spider->GetActorLocation();
 		Scene.Tick(38);
 		const FVector Position = Spider->GetActorLocation();
@@ -996,6 +1005,7 @@ bool FArenaProgressionSpiderTest::RunTest(const FString& Parameters)
 		const float Before = UArenaHealthComponent::FindHealthComponent(Scene.Enemy)->GetHealth();
 		Scene.Tick(22);
 		TestFalse(TEXT("Spider detonates after its leap"), IsValid(Spider));
+		TestFalse(TEXT("Detonation releases the spider controller"), IsValid(AI));
 		TestTrue(TEXT("Spider inflicts damage"), UArenaHealthComponent::FindHealthComponent(Scene.Enemy)->GetHealth() < Before);
 		TActorIterator<AArenaGroundAreaEffect> Area(Scene.World);
 		TestEqual(TEXT("Only the fire upgrade leaves a hazard"), bool(Area), !bAmbush);
@@ -1004,6 +1014,39 @@ bool FArenaProgressionSpiderTest::RunTest(const FString& Parameters)
 			TestEqual(TEXT("Spider fire radius"), Area->GetSettings().Radius, 300.0f);
 			TestEqual(TEXT("Spider fire lifetime"), Area->GetSettings().Lifetime, 6.0f);
 		}
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaSpiderControllerLifetimeTest, "Arena.Progression.Combat.SpiderControllerLifetime", ArenaProgressionCombat::Flags)
+
+bool FArenaSpiderControllerLifetimeTest::RunTest(const FString& Parameters)
+{
+	using namespace ArenaProgressionCombat;
+	TGuardValue<uint64> RestoreFrame(GFrameCounter, GFrameCounter);
+	for (bool bDetach : {false, true})
+	{
+		FMatchScene Scene;
+		if (!Scene.Start(*this) || !Scene.Buy(*this, {TEXT("Spider"), TEXT("Ambush")}))
+		{
+			return false;
+		}
+		Scene.Player->SetActorLocation(FVector(0, 0, 98));
+		auto* Behavior = Scene.Deploy(*this);
+		APawn* Spider = Behavior ? Cast<APawn>(Behavior->GetOwner()) : nullptr;
+		auto* AI = Spider ? Cast<AAIController>(Spider->GetController()) : nullptr;
+		if (!TestTrue(TEXT("The deployment has an AI controller and a finite lifespan"), AI && Spider->GetLifeSpan() > 0.0f))
+		{
+			return false;
+		}
+		if (bDetach)
+		{
+			AI->UnPossess();
+		}
+		Scene.Tick(FMath::CeilToInt(Spider->GetLifeSpan() / 0.02f) + 2);
+		TestFalse(TEXT("An idle spider expires without a target"), IsValid(Spider));
+		TestFalse(TEXT("An expired spider leaves no controller even if detached"), IsValid(AI));
+		TestFalse(TEXT("Expiry leaves no AI in the world"), bool(TActorIterator<AAIController>(Scene.World)));
 	}
 	return true;
 }
@@ -2079,6 +2122,107 @@ bool FArenaItemEffectsIgnoreOwnedTest::RunTest(const FString& Parameters)
 	return CastItems(true);
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaCookCancellationTest, "Arena.Progression.Combat.CookCancellation", ArenaProgressionCombat::Flags)
+
+bool FArenaCookCancellationTest::RunTest(const FString& Parameters)
+{
+	using namespace ArenaProgressionCombat;
+	TGuardValue<uint64> RestoreFrame(GFrameCounter, GFrameCounter);
+	FMatchScene Scene;
+	if (!Scene.Start(*this))
+	{
+		return false;
+	}
+	auto* Item = UArenaTacticalGrenadeItemInstance::Find(Scene.Player);
+	auto* Ability = UArenaGameplayAbility_GrenadeFire::FindSecondary(Scene.Player);
+	if (!TestTrue(TEXT("The secondary item grants the ADS ability"), Item && Ability && Item->GetCurrentGrenadeDef()))
+	{
+		return false;
+	}
+	auto* ShortCooldown = DuplicateObject<UArenaGrenadeDefinitionData>(Item->GetCurrentGrenadeDef(), Scene.Tree);
+	ShortCooldown->GrenadeAbilityCooldownTime = 0.12f;
+	ShortCooldown->TimeBeforeExplosion = 3.5f;
+	if (!TestTrue(TEXT("This item can cook again before the first fuse expires"), Item->SetCurrentGrenadeDef(ShortCooldown)))
+	{
+		return false;
+	}
+	Scene.Player->GetMesh()->SetAnimationMode(EAnimationMode::AnimationSingleNode);
+	Scene.ASC->RefreshAbilityActorInfo();
+	Scene.Player->SetActorLocation(FVector(0, 0, 4500));
+	Scene.Player->GetCharacterMovement()->SetMovementMode(MOVE_Flying);
+
+	int32 Exceptions = 0;
+	const FDelegateHandle Listener = FBlueprintCoreDelegates::OnScriptException.AddLambda(
+		[Ability, &Exceptions](const UObject* Object, const FFrame&, const FBlueprintExceptionInfo& Info)
+		{
+			if (Object == Ability && Info.GetType() == EBlueprintExceptionType::AccessViolation)
+			{
+				++Exceptions;
+			}
+		});
+	ON_SCOPE_EXIT
+	{
+		FBlueprintCoreDelegates::OnScriptException.Remove(Listener);
+	};
+
+	const auto IsCooking = [Ability]()
+	{
+		return UKismetSystemLibrary::K2_IsTimerActive(Ability, TEXT("TimeoutDetonate"));
+	};
+	const auto Press = [&]()
+	{
+		Scene.PC->Input_AbilityInputTagPressed(ArenaGameplayTags::InputTag_GrenadeSpecial);
+		Scene.ASC->ProcessAbilityInput(0.02f, false);
+		Scene.Tick(40);
+		return TestTrue(TEXT("ADS is active with an in-hand fuse"), Ability->IsActive() && IsCooking());
+	};
+	const auto Cancel = [&]()
+	{
+		Scene.ASC->CancelAbilityHandle(Ability->GetCurrentAbilitySpecHandle());
+		Scene.PC->Input_AbilityInputTagReleased(ArenaGameplayTags::InputTag_GrenadeSpecial);
+		Scene.ASC->ProcessAbilityInput(0.02f, false);
+		TestFalse(TEXT("Cancellation ends ADS and clears its own timer"), Ability->IsActive() || IsCooking());
+	};
+	if (!Press())
+	{
+		return false;
+	}
+	{
+		// Exercise the ability's own cleanup independently of GAS's optional blanket timer cleanup.
+		IConsoleVariable* AutoClear = IConsoleManager::Get().FindConsoleVariable(TEXT("AbilitySystem.ClearAbilityTimers"));
+		if (!TestNotNull(TEXT("GAS timer cleanup setting"), AutoClear))
+		{
+			return false;
+		}
+		const int32 Previous = AutoClear->GetInt();
+		ON_SCOPE_EXIT
+		{
+			AutoClear->SetWithCurrentPriority(Previous);
+		};
+		AutoClear->SetWithCurrentPriority(0);
+		TestEqual(TEXT("Only the ability can clear this timer"), AutoClear->GetInt(), 0);
+		Cancel();
+	}
+	Scene.Tick(200);
+	TestFalse(TEXT("A cancelled fuse cannot throw a grenade"), bool(TActorIterator<AArenaTacticalGrenade>(Scene.World)));
+	if (!Press())
+	{
+		return false;
+	}
+	Cancel();
+	if (!Press())
+	{
+		return false;
+	}
+	Scene.Tick(110);
+	TestTrue(TEXT("The next cook survives the previous fuse deadline"), Ability->IsActive() && IsCooking());
+	Cancel();
+	Scene.Tick(200);
+	TestFalse(TEXT("No cancelled cast spawns a delayed grenade"), bool(TActorIterator<AArenaTacticalGrenade>(Scene.World)));
+	TestEqual(TEXT("Cancellation cannot call into an expired ADS graph"), Exceptions, 0);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaCookAndReplaceTest, "Arena.Progression.Combat.CookAndReplace",
 	ArenaProgressionCombat::Flags)
 
@@ -2974,6 +3118,93 @@ bool FArenaProgressionFullKitTest::RunTest(const FString& Parameters)
 			Scene.Tick(3);
 		}
 	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaPosthumousBladeTest, "Arena.Progression.Combat.PosthumousBlade", ArenaProgressionCombat::Flags)
+
+bool FArenaPosthumousBladeTest::RunTest(const FString& Parameters)
+{
+	using namespace ArenaProgressionCombat;
+	TGuardValue<uint64> RestoreFrame(GFrameCounter, GFrameCounter);
+	for (const bool bDestroyPawn : {false, true})
+	{
+		FMatchScene Scene;
+		if (!Scene.Start(*this) || (bDestroyPawn && !Scene.Buy(*this, {TEXT("Bounce1"), TEXT("Bounce2"), TEXT("Bounce3"), TEXT("Fan")})))
+		{
+			return false;
+		}
+
+		Scene.LeaveChamber();
+		Scene.Enemy->SetActorLocation(FVector(425, 0, 98));
+		auto* Blade = Cast<AArenaReturningShuriken>(Scene.Throw(S::Primary, FVector(0, 0, 115)));
+		if (!TestTrue(TEXT("Launched a non-recall blade"), IsValid(Blade) && !Blade->CanRecall()))
+		{
+			return false;
+		}
+		UArenaHealthComponent::FindHealthComponent(Scene.Player)->DamageSelfDestruct(false);
+		Scene.PC->UnPossess();
+		if (bDestroyPawn)
+		{
+			Scene.Player->Destroy();
+		}
+		const int32 Before = Scene.Shop->GetSnapshot().Balance;
+		Scene.Tick(1);
+		TestTrue(TEXT("The released blade continues without its controller or pawn"),
+			IsValid(Blade) && Blade->GetActorLocation().X > 0.0 && Blade->GetSourceAbilitySystem() == Scene.ASC);
+		Scene.Tick(18);
+		TestNull(TEXT("The thrower is still waiting for respawn"), Scene.PC->GetPawn());
+		TestEqual(TEXT("The blade hits an enemy after unpossession"), UArenaHealthComponent::FindHealthComponent(Scene.Enemy)->GetHealth(), 0.0f);
+		TestEqual(TEXT("The original player receives a single kill award"), Scene.Shop->GetSnapshot().Balance, Before + 2);
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaDelayedPayloadTeamTest, "Arena.Progression.Combat.DelayedPayloadTeam", ArenaProgressionCombat::Flags)
+
+bool FArenaDelayedPayloadTeamTest::RunTest(const FString& Parameters)
+{
+	using namespace ArenaProgressionCombat;
+	TGuardValue<uint64> RestoreFrame(GFrameCounter, GFrameCounter);
+	FMatchScene Scene;
+	if (!Scene.Start(*this) || !Scene.Buy(*this, {TEXT("Drone"), TEXT("Air1"), TEXT("Air2"), TEXT("Air3"), TEXT("Split")}))
+	{
+		return false;
+	}
+	Scene.LeaveChamber();
+	const auto* Payload = Scene.Shop->Resolve(S::Deployment).Deployment->Payload.Get();
+	const auto* Split = Scene.Shop->Resolve(S::Secondary).Grenade;
+	const int32 Team = Scene.PC->GetArenaPlayerState()->GetTeamId();
+	if (!TestNotNull(TEXT("Drone is active"), Scene.Deploy(*this)))
+	{
+		return false;
+	}
+	auto* Mother = Scene.Throw(S::Secondary, FVector(0, 0, 650));
+	if (!TestTrue(TEXT("Parent has an assigned team"), Mother && Team != INDEX_NONE && Mother->GetThrowerTeamId() == Team))
+	{
+		return false;
+	}
+	UArenaHealthComponent::FindHealthComponent(Scene.Player)->DamageSelfDestruct(false);
+	Scene.PC->UnPossess();
+	Scene.Player->Destroy();
+	Mother->SetGrenadeExplosionTimer(0.0f);
+	auto CountPayloads = [&](const UArenaGrenadeDefinitionData* Definition)
+	{
+		int32 Count = 0;
+		for (AArenaGrenadeBase* Grenade : TActorRange<AArenaGrenadeBase>(Scene.World))
+		{
+			if (Grenade->GetGrenadeDefinitionData() == Definition)
+			{
+				++Count;
+				TestEqual(TEXT("Delayed projectile retains its faction"), Grenade->GetThrowerTeamId(), Team);
+				TestTrue(TEXT("Delayed projectile retains the original damage source"), Grenade->GetSourceAbilitySystem() == Scene.ASC);
+			}
+		}
+		return Count;
+	};
+	TestEqual(TEXT("Three submunitions spawned after death"), CountPayloads(Split->Tactical.Submunition), 3);
+	Scene.Tick(50);
+	TestEqual(TEXT("Drone drops one new payload after death"), CountPayloads(Payload), 1);
 	return true;
 }
 

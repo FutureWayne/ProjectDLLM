@@ -35,6 +35,7 @@ public:
 	float GetWireSpan() const { return FVector::Distance(WireStart, WireEnd); }
 
 protected:
+	virtual void BeginPlay() override;
 	virtual void StartFlight() override;
 	virtual void SetGrenadeExplosionTimer_Implementation(float TimeBeforeExplosion) override;
 	virtual void PostDetonation_Implementation() override;

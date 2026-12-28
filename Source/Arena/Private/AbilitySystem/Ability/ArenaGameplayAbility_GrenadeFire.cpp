@@ -3,6 +3,7 @@
 #include "AbilitySystem/Ability/ArenaGameplayAbility_GrenadeFire.h"
 
 #include "AbilitySystem/ArenaAbilitySystemComponent.h"
+#include "ArenaGameplayTags.h"
 #include "ArenaLogChannels.h"
 #include "Character/ArenaCharacter.h"
 #include "Engine/World.h"
@@ -15,7 +16,6 @@
 #include "Inventory/InventoryFragment_GrenadeDef.h"
 #include "Inventory/InventoryFragment_LoadoutItemData.h"
 #include "Messages/ArenaInteractionDurationMessage.h"
-#include "NativeGameplayTags.h"
 #include "System/ArenaSystemStatics.h"
 #include "TimerManager.h"
 #include "Weapon/ArenaGrenadeDefinitionData.h"
@@ -23,9 +23,6 @@
 #include "Weapon/ArenaTacticalGrenade.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(ArenaGameplayAbility_GrenadeFire)
-
-UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_Input_GrenadePrimary, "InputTag.Grenade.Primary");
-UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_Input_GrenadeSecondary, "InputTag.Grenade.Special");
 
 UArenaGameplayAbility_GrenadeFire::UArenaGameplayAbility_GrenadeFire(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
@@ -44,7 +41,7 @@ UArenaGameplayAbility_GrenadeFire* UArenaGameplayAbility_GrenadeFire::FindSecond
 
 	for (const FGameplayAbilitySpec& Spec : ASC->GetActivatableAbilities())
 	{
-		if (!Spec.PendingRemove && Spec.GetDynamicSpecSourceTags().HasTagExact(TAG_Input_GrenadeSecondary))
+		if (!Spec.PendingRemove && Spec.GetDynamicSpecSourceTags().HasTagExact(ArenaGameplayTags::InputTag_GrenadeSpecial))
 		{
 			auto* Ability = Cast<UArenaGameplayAbility_GrenadeFire>(Spec.GetPrimaryInstance());
 			if (Ability && Ability->CurrentActorInfo && Ability->CurrentSpecHandle == Spec.Handle &&
@@ -63,20 +60,27 @@ FArenaTacticalCommand UArenaGameplayAbility_GrenadeFire::GetTacticalCommand() co
 	return Item ? Item->GetCommand() : FArenaTacticalCommand();
 }
 
+void UArenaGameplayAbility_GrenadeFire::EndAbility(FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo,
+	FGameplayAbilityActivationInfo ActivationInfo, bool bReplicateEndAbility, bool bWasCancelled)
+{
+	Super::EndAbility(Handle, ActorInfo, ActivationInfo, bReplicateEndAbility, bWasCancelled);
+	if (!IsActive())
+	{
+		ClearCookTimer();
+	}
+}
+
 void UArenaGameplayAbility_GrenadeFire::OnRemoveAbility(const FGameplayAbilityActorInfo* ActorInfo, const FGameplayAbilitySpec& Spec)
 {
-	if (IsInstantiated() && CookTimer.IsValid() && GetWorld())
-	{
-		GetWorld()->GetTimerManager().ClearTimer(CookTimer);
-	}
+	ClearCookTimer();
 	Super::OnRemoveAbility(ActorInfo, Spec);
 }
 
 bool UArenaGameplayAbility_GrenadeFire::BuildInputEvent(const FGameplayAbilitySpec& Spec, FGameplayEventData& OutEvent) const
 {
 	// Never reinterpret a delayed press using the server's new configuration.
-	const bool bPrimary = Spec.GetDynamicSpecSourceTags().HasTagExact(TAG_Input_GrenadePrimary);
-	OutEvent.EventTag = bPrimary ? TAG_Input_GrenadePrimary : TAG_Input_GrenadeSecondary;
+	const bool bPrimary = Spec.GetDynamicSpecSourceTags().HasTagExact(ArenaGameplayTags::InputTag_GrenadePrimary);
+	OutEvent.EventTag = bPrimary ? ArenaGameplayTags::InputTag_GrenadePrimary : ArenaGameplayTags::InputTag_GrenadeSpecial;
 	const auto* Item = Cast<UArenaInventoryItemInstance>(Spec.SourceObject.Get());
 	const AController* Controller = IsValid(Item) ? Item->GetTypedOuter<AController>() : nullptr;
 	if (Controller)
@@ -123,7 +127,7 @@ bool UArenaGameplayAbility_GrenadeFire::ShouldAbilityRespondToEvent(const FGamep
 	if (const auto* Primary = Cast<UArenaShurikenItemInstance>(Item))
 	{
 		const auto* Requested = Payload->InstancedEventData.GetPtr<FArenaBladeInput>();
-		return Payload->EventTag == TAG_Input_GrenadePrimary && Requested && Requested->Action != EArenaBladeAction::Wait &&
+		return Payload->EventTag == ArenaGameplayTags::InputTag_GrenadePrimary && Requested && Requested->Action != EArenaBladeAction::Wait &&
 			*Requested == Primary->GetCommand() && Requested->ConfigurationRevision == Item->GetConfigurationRevision() &&
 			Super::ShouldAbilityRespondToEvent(ActorInfo, Payload);
 	}
@@ -131,7 +135,7 @@ bool UArenaGameplayAbility_GrenadeFire::ShouldAbilityRespondToEvent(const FGamep
 	const auto* Requested = Payload->InstancedEventData.GetPtr<FArenaTacticalInput>();
 	const FArenaTacticalCommand TacticalCommand = GetTacticalCommand();
 	const AArenaTacticalGrenade* Target = TacticalCommand.Target.Get();
-	if (Payload->EventTag != TAG_Input_GrenadeSecondary || !Requested ||
+	if (Payload->EventTag != ArenaGameplayTags::InputTag_GrenadeSpecial || !Requested ||
 		Requested->ConfigurationRevision != Item->GetConfigurationRevision() || Requested->Revision != TacticalCommand.Revision ||
 		Requested->Action != TacticalCommand.Action || Requested->Action == EArenaTacticalAction::Wait || Payload->Target.Get() != Target)
 	{
@@ -231,7 +235,7 @@ void UArenaGameplayAbility_GrenadeFire::ServerFollowUp_Implementation(const FGam
 
 void UArenaGameplayAbility_GrenadeFire::PerformFollowUp(const FGameplayEventData& Input)
 {
-	if (Input.EventTag == TAG_Input_GrenadePrimary)
+	if (Input.EventTag == ArenaGameplayTags::InputTag_GrenadePrimary)
 	{
 		PerformBladeAction(Input);
 	}
@@ -375,7 +379,19 @@ void UArenaGameplayAbility_GrenadeFire::ApplyCooldown(const FGameplayAbilitySpec
 
 void UArenaGameplayAbility_GrenadeFire::TrackCookTimer(FTimerHandle Timer)
 {
-	CookTimer = Timer;
+	if (CookTimer != Timer)
+	{
+		ClearCookTimer();
+		CookTimer = Timer;
+	}
+}
+
+void UArenaGameplayAbility_GrenadeFire::ClearCookTimer()
+{
+	if (CookTimer.IsValid() && GetWorld())
+	{
+		GetWorld()->GetTimerManager().ClearTimer(CookTimer);
+	}
 }
 
 AArenaGrenadeBase* UArenaGameplayAbility_GrenadeFire::SpawnGrenade(const FVector SpawnLocation, const FRotator SpawnRotation)
@@ -389,12 +405,8 @@ AArenaGrenadeBase* UArenaGameplayAbility_GrenadeFire::SpawnGrenade(const FVector
 	AActor* Owner = GetOwningActorFromActorInfo();
 	APawn* Instigator = GetArenaCharacterFromActorInfo();
 	
-	// The ADS blueprint also schedules an in-hand timeout. A late release can leave it pending
-	// until montage blend-out; the thrown grenade must be the only owner of the remaining fuse.
-	if (Instigator && Instigator->HasAuthority() && CookTimer.IsValid())
-	{
-		GetWorld()->GetTimerManager().ClearTimer(CookTimer);
-	}
+	// Only the projectile owns the remaining fuse after release, including during montage blend-out.
+	ClearCookTimer();
 
 	AArenaGrenadeBase* Grenade = UArenaSystemStatics::SpawnGrenadeByGrenadeDefinition(GetWorld(), SpawnTransform, GetGrenadeDefinitionData(), Owner, Instigator);
 	if (auto* Blade = Cast<AArenaReturningShuriken>(Grenade))

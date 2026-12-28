@@ -5,6 +5,7 @@
 #include "Components/ActorComponent.h"
 #include "ArenaDeploymentBehaviorComponent.generated.h"
 
+class AAIController;
 class AArenaCharacter;
 class UArenaDeploymentDefinitionData;
 class UArenaGroundAreaDefinition;
@@ -46,6 +47,7 @@ private:
 
 	TWeakObjectPtr<UAbilitySystemComponent> Source;
 	TWeakObjectPtr<AArenaCharacter> Summoner;
+	TWeakObjectPtr<AAIController> SpawnedController;
 	TWeakObjectPtr<ACharacter> Chasing;
 	FVector Start = FVector::ZeroVector;
 	FVector End = FVector::ZeroVector;

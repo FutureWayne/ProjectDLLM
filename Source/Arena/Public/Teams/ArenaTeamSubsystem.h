@@ -76,6 +76,9 @@ public:
 	UFUNCTION(BlueprintCallable, BlueprintPure=false, Category=Teams, meta=(Keywords="Get"))
 	FLinearColor FindTeamColorFromActor(const UObject* TestObject) const;
 
+	/** Resolve a captured team without requiring its original actor to still exist. */
+	static FLinearColor FindTeamColorFromId(int32 TeamId);
+
 	// Returns true if the instigator can damage the target, taking into account the friendly fire settings
 	bool CanCauseDamage(const UObject* Instigator, const UObject* Target, bool bAllowDamageToSelf = true) const;
 

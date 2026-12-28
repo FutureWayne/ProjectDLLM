@@ -16,14 +16,11 @@
 #include "GameState/ArenaGameState.h"
 #include "Inventory/ArenaInventoryManagerComponent.h"
 #include "Net/UnrealNetwork.h"
-#include "NativeGameplayTags.h"
 #include "Player/ArenaPlayerState.h"
 #include "Player/ArenaLocalPlayer.h"
 #include "Settings/ArenaSettingsShared.h"
 #include "System/ArenaSystemStatics.h"
 #include "UserSettings/EnhancedInputUserSettings.h"
-
-UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_Input_GrenadeSpecial, "InputTag.Grenade.Special");
 
 AArenaPlayerController::AArenaPlayerController(const FObjectInitializer& ObjectInitializer)
 {
@@ -157,7 +154,7 @@ void AArenaPlayerController::HandleLookInput(FVector2D Value, bool bGamepad)
 	{
 		const UArenaSettingsShared* Settings = LocalPlayer->GetSharedSettings();
 		const UArenaAbilitySystemComponent* ArenaASC = GetArenaAbilitySystemComponent();
-		const bool bTargeting = ArenaASC && ArenaASC->GetAvatarActor() == ControlledPawn && ArenaASC->IsAbilityInputActive(TAG_Input_GrenadeSpecial);
+		const bool bTargeting = ArenaASC && ArenaASC->GetAvatarActor() == ControlledPawn && ArenaASC->IsAbilityInputActive(ArenaGameplayTags::InputTag_GrenadeSpecial);
 		if (bGamepad)
 		{
 			Value = Settings->GetGamepadLookDelta(Value, bTargeting, GetWorld()->GetDeltaSeconds());

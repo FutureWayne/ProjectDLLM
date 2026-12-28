@@ -14,6 +14,11 @@ namespace ArenaGameplayTags
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Gameplay_Progression_CanShop, "Gameplay.Progression.CanShop", "Grants access to the talent tree while the gameplay effect is active.");
 
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(InputTag_Move, "InputTag.Move", "Move input.");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(InputTag_GrenadePrimary, "InputTag.Grenade.Primary", "Throw or recall the primary grenade.");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(InputTag_GrenadeSpecial, "InputTag.Grenade.Special", "Throw or control the secondary grenade.");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(InputTag_Mobility, "InputTag.Mobility", "Use the equipped movement ability.");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(InputTag_Deploy, "InputTag.Deploy", "Use the equipped deployment ability.");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(InputTag_OpenLoadoutMenu, "InputTag.OpenLoadoutMenu", "Toggle the talent menu.");
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(InputTag_Jump, "InputTag.Jump", "Jump input.");
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(InputTag_LookMouse, "InputTag.LookMouse", "Look input.");
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(InputTag_LookGamepad, "InputTag.LookGamepad", "Gamepad look input.");

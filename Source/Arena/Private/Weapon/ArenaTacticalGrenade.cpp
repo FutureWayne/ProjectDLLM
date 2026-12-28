@@ -24,13 +24,22 @@ AArenaTacticalGrenade::AArenaTacticalGrenade(const FObjectInitializer& ObjectIni
 	CollisionComponent->SetBoxExtent(FVector(10.0f));
 }
 
+void AArenaTacticalGrenade::BeginPlay()
+{
+	Super::BeginPlay();
+
+	// Proxies created after launch never receive the multicast that starts flight.
+	if (!HasAuthority())
+	{
+		ProjectileMovementComponent->Deactivate();
+		CollisionComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	}
+}
+
 void AArenaTacticalGrenade::StartFlight()
 {
 	if (!HasAuthority())
 	{
-		// Only the server predicts bounces and decides whether the projectile stopped.
-		ProjectileMovementComponent->Deactivate();
-		CollisionComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		return;
 	}
 	Super::StartFlight();
