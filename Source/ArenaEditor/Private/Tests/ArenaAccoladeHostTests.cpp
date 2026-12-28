@@ -133,8 +133,17 @@ bool FArenaAccoladeHostQueueTest::RunTest(const FString& Parameters)
 	using Access = FArenaAccoladeHostTestAccess;
 	AddExpectedMessage(TEXT("Failed to load accolade"), ELogVerbosity::Warning);
 	AddExpectedMessage(TEXT("Failed to acquire accolade"), ELogVerbosity::Warning);
+
+	// PIE teardown can collect the editor's weak registry entry before the fixture installs its source.
+	const FName RegistryType(TEXT("Accolades"));
 	UDataRegistrySubsystem* Subsystem = UDataRegistrySubsystem::Get();
-	UDataRegistry* Registry = Subsystem ? Subsystem->GetRegistryForType(TEXT("Accolades")) : nullptr;
+	UDataRegistry* Registry = Subsystem ? Subsystem->GetRegistryForType(RegistryType) : nullptr;
+	if (Subsystem && !Registry)
+	{
+		Subsystem->LoadAllRegistries();
+		Registry = Subsystem->GetRegistryForType(RegistryType);
+	}
+	const TStrongObjectPtr<UDataRegistry> KeepRegistry(Registry);
 	UDataTable* Table = LoadObject<UDataTable>(nullptr, TEXT("/Game/Blueprints/Accolades/DT_Accolades.DT_Accolades"));
 	UClass* HostClass = LoadClass<UArenaAccoladeHostWidget>(nullptr,
 		TEXT("/Game/UI/Notifications/Accolades/W_AccoladeHostWidget.W_AccoladeHostWidget_C"));
@@ -180,6 +189,7 @@ bool FArenaAccoladeHostQueueTest::RunTest(const FString& Parameters)
 		Registry->Initialize();
 	};
 
+	const uint64 InitialFrame = GFrameCounter;
 	UGameInstance* Instance = NewObject<UGameInstance>(GEngine);
 	Instance->InitializeStandalone();
 	UWorld* World = Instance->GetWorld();
@@ -192,6 +202,7 @@ bool FArenaAccoladeHostQueueTest::RunTest(const FString& Parameters)
 		Instance->Shutdown();
 		World->DestroyWorld(false);
 		GEngine->DestroyWorldContext(World);
+		GFrameCounter = InitialFrame;
 	};
 	APlayerController* Controller = World->SpawnActor<APlayerController>();
 	ULocalPlayer* LocalPlayer = NewObject<ULocalPlayer>(GEngine);
