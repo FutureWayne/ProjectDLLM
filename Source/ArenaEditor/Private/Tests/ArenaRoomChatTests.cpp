@@ -827,7 +827,8 @@ bool FArenaChatInteractionTest::RunTest(const FString& Parameters)
 		Eliminate, DeathView, Respawn, Result, Stats, NextMatch, Verify, Leave, Disconnect, Clear
 	};
 	const FGameplayTag PrimaryInput = FGameplayTag::RequestGameplayTag(TEXT("InputTag.Grenade.Primary"));
-	auto CheckInput = [this, PrimaryInput, Step = EStep::Join, Until = FPlatformTime::Seconds() + 300.0,
+	const FGameplayTag ScoreboardInput = FGameplayTag::RequestGameplayTag(TEXT("InputTag.ShowScoreboard"));
+	auto CheckInput = [this, PrimaryInput, ScoreboardInput, Step = EStep::Join, Until = FPlatformTime::Seconds() + 300.0,
 		NextCheck = 0.0, OriginalPawn = TWeakObjectPtr<APawn>(), LeavingChat = TWeakObjectPtr<UArenaRoomChatSubsystem>()]() mutable
 	{
 		const double Now = FPlatformTime::Seconds();
@@ -1330,29 +1331,48 @@ bool FArenaChatInteractionTest::RunTest(const FString& Parameters)
 
 		case EStep::ShowScores:
 			Guest.FocusViewport();
-			CastChecked<AArenaPlayerController>(Guest.Controller)->Input_AbilityInputTagPressed(
-				FGameplayTag::RequestGameplayTag(TEXT("InputTag.ShowScoreboard")));
-			Advance(EStep::Scores, 0.6);
+			CastChecked<AArenaPlayerController>(Guest.Controller)->Input_AbilityInputTagPressed(ScoreboardInput);
+			Advance(EStep::Scores, 0.0);
 			break;
 
 		case EStep::Scores:
-			TestNotNull(TEXT("Held scoreboard appears"), Guest.GetLayer(TEXT("UI.Layer.GameMenu")));
+		{
+			// The ability pushes the scoreboard asynchronously, and the stack animates its removal.
+			const UCommonActivatableWidget* Scores = Guest.GetLayer(TEXT("UI.Layer.GameMenu"));
+			const bool bOpen = Scores && Scores->IsActivated() && Guest.IsPressed(ScoreboardInput);
+			if (!bOpen && Now < NextCheck + 5.0)
+			{
+				return false;
+			}
+			if (!TestTrue(TEXT("Held scoreboard appears before opening chat"), bOpen))
+			{
+				return true;
+			}
 			Guest.Press(EKeys::Enter);
 			TestTrue(TEXT("Chat takes priority over the held scoreboard"), Guest.Chat->IsEditing());
-			Advance(EStep::ReleaseScores, 0.5);
+			Advance(EStep::ReleaseScores, 0.0);
 			break;
+		}
 
 		case EStep::ReleaseScores:
-			TestNull(TEXT("Opening chat releases scoreboard input"), Guest.GetLayer(TEXT("UI.Layer.GameMenu")));
+		{
+			const UCommonActivatableWidget* Scores = Guest.GetLayer(TEXT("UI.Layer.GameMenu"));
+			const bool bHeld = Guest.IsPressed(ScoreboardInput);
+			if ((Scores || bHeld) && Now < NextCheck + 5.0)
+			{
+				return false;
+			}
+			TestFalse(TEXT("Opening chat releases scoreboard input"), bHeld);
+			TestNull(TEXT("Opening chat closes the scoreboard"), Scores);
 			TestTrue(TEXT("Chat retains focus after releasing Tab"), Guest.Chat->IsEditing());
-			CastChecked<AArenaPlayerController>(Guest.Controller)->Input_AbilityInputTagReleased(
-				FGameplayTag::RequestGameplayTag(TEXT("InputTag.ShowScoreboard")));
+			CastChecked<AArenaPlayerController>(Guest.Controller)->Input_AbilityInputTagReleased(ScoreboardInput);
 			if (Guest.Chat->IsEditing())
 			{
 				Guest.Press(EKeys::Escape);
 			}
 			Advance(EStep::Eliminate, 0.75);
 			break;
+		}
 
 		case EStep::Eliminate:
 		{
