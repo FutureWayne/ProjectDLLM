@@ -18,6 +18,7 @@
 #include "Misc/App.h"
 #include "NiagaraComponent.h"
 #include "NiagaraFunctionLibrary.h"
+#include "NiagaraSystem.h"
 #include "Actor/ArenaEffectActor.h"
 #include "Components/BoxComponent.h"
 #include "Kismet/GameplayStatics.h"
@@ -25,7 +26,10 @@
 #include "Kismet/KismetSystemLibrary.h"
 #include "Net/UnrealNetwork.h"
 #include "System/ArenaSystemStatics.h"
+#include "Teams/ArenaTeamAgentInterface.h"
 #include "Teams/ArenaTeamSubsystem.h"
+#include "UI/ArenaUIColorLibrary.h"
+#include "Weapon/ArenaGrenadeCosmetic.h"
 #include "Weapon/ArenaGrenadeDefinitionData.h"
 
 // Sets default values
@@ -56,6 +60,7 @@ void AArenaGrenadeBase::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Ou
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(AArenaGrenadeBase, GrenadeDefinitionData);
+	DOREPLIFETIME_CONDITION(AArenaGrenadeBase, ThrowerTeamId, COND_InitialOnly);
 }
 
 void AArenaGrenadeBase::SetGrenadeParameter_Implementation(const UArenaGrenadeDefinitionData* InGrenadeDefinitionData)
@@ -128,9 +133,28 @@ const UArenaGrenadeDefinitionData* AArenaGrenadeBase::GetSourceGrenadeDefinition
 	return SourceGrenadeDefinition ? SourceGrenadeDefinition.Get() : GrenadeDefinitionData.Get();
 }
 
+int32 AArenaGrenadeBase::GetThrowerTeamId() const
+{
+	return GenericTeamIdToInteger(ThrowerTeamId);
+}
+
 void AArenaGrenadeBase::BeginPlay()
 {
 	Super::BeginPlay();
+
+	// The launch multicast can open the actor channel before its server implementation runs.
+	if (HasAuthority())
+	{
+		if (const UArenaTeamSubsystem* Teams = GetWorld()->GetSubsystem<UArenaTeamSubsystem>())
+		{
+			ThrowerTeamId = IntegerToGenericTeamId(Teams->FindTeamFromObject(GetInstigator()));
+		}
+	}
+	else if (GrenadeDefinitionData)
+	{
+		// A client becoming relevant after launch did not receive the original multicast.
+		SetupVFX();
+	}
 
 	// The fuse can outlive the thrower, so capture the source while the Pawn is still alive.
 	SourceAbilitySystem = UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(GetInstigator());
@@ -364,21 +388,41 @@ void AArenaGrenadeBase::PrepareExplosionCue()
 
 void AArenaGrenadeBase::SetupVFX()
 {
-	// Setup Trail Effect
-	if (GrenadeDefinitionData->TrailEffect)
+	if (!GrenadeDefinitionData || bDetonationFired || TrailComponent)
 	{
-		TrailComponent = UNiagaraFunctionLibrary::SpawnSystemAttached(GrenadeDefinitionData->TrailEffect, CollisionComponent, NAME_None, FVector::ZeroVector, FRotator::ZeroRotator, EAttachLocation::KeepRelativeOffset, false, true);
+		return;
 	}
 
-	if (UArenaTeamSubsystem* TeamSubsystem = GetWorld()->GetSubsystem<UArenaTeamSubsystem>())
+	if (const UArenaTeamSubsystem* Teams = GetWorld()->GetSubsystem<UArenaTeamSubsystem>())
 	{
-		TeamColor = TeamSubsystem->FindTeamColorFromActor(GetInstigator());
-
-		if (TrailComponent)
-		{
-			TrailComponent->SetVariableLinearColor(FName("Team_Color"), TeamColor);
-		}
+		TeamColor = Teams->FindTeamColorFromActor(GetInstigator());
 	}
+
+	UNiagaraSystem* Trail = GrenadeDefinitionData->TrailEffect;
+	if (!Trail || GetNetMode() == NM_DedicatedServer || !FApp::CanEverRender())
+	{
+		return;
+	}
+
+	TrailComponent = UNiagaraFunctionLibrary::SpawnSystemAttached(Trail, CollisionComponent, NAME_None,
+		FVector::ZeroVector, FRotator::ZeroRotator, EAttachLocation::KeepRelativeOffset, false, false);
+	if (!TrailComponent)
+	{
+		return;
+	}
+
+	// Set the launch color before the first spawn. Existing systems use Team_Color as a red/blue selector.
+	const FNiagaraVariable FactionParameter(FNiagaraTypeDefinition::GetColorDef(), TEXT("User.FactionColor"));
+	if (Trail->GetExposedParameters().IndexOf(FactionParameter) != INDEX_NONE)
+	{
+		TrailComponent->SetVariableLinearColor(FactionParameter.GetName(),
+			UArenaUIColorLibrary::GetTeamColor(GetThrowerTeamId(), EArenaFactionColorRole::Primary));
+	}
+	else
+	{
+		TrailComponent->SetVariableLinearColor(TEXT("Team_Color"), TeamColor);
+	}
+	TrailComponent->Activate();
 }
 
 void AArenaGrenadeBase::PostLaunchCleanup()
@@ -474,6 +518,21 @@ void AArenaGrenadeBase::SpawnCosmeticActor()
 	}
 
 	SpawnedCosmeticActor = GetWorld()->SpawnActorDeferred<AActor>(GrenadeDefinitionData->CosmeticActorClass, GetActorTransform());
+	if (!SpawnedCosmeticActor)
+	{
+		return;
+	}
+
+	// Centered cosmetics take their team from the replicated projectile, never the local viewer.
+	if (SpawnedCosmeticActor->IsA<AArenaGrenadeCosmetic>())
+	{
+		SpawnedCosmeticActor->SetOwner(this);
+		SpawnedCosmeticActor->FinishSpawning(GetActorTransform(), true);
+		SpawnedCosmeticActor->AttachToActor(this, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+		SpawnedCosmeticActor->SetActorEnableCollision(false);
+		return;
+	}
+
 	SpawnedCosmeticActor->FinishSpawning(FTransform::Identity, true);
 	SpawnedCosmeticActor->AttachToActor(this, FAttachmentTransformRules::KeepRelativeTransform);
 	SpawnedCosmeticActor->SetActorEnableCollision(false);
