@@ -212,6 +212,7 @@ __pycache__/
 /Plugins/**/Tests/*.ps1
 
 # Local VFX and material authoring helpers; generated assets are versioned separately.
+/Source/ArenaEditor/**/PortalTools/
 /Source/ArenaEditor/**/*VfxEditorLibrary.h
 /Source/ArenaEditor/**/*VfxEditorLibrary.cpp
 /Source/ArenaEditor/**/*VFXEditorLibrary.h
