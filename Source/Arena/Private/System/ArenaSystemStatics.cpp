@@ -6,14 +6,10 @@
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "Components/MeshComponent.h"
-#include "Equipment/ArenaEquipmentDefinition.h"
-#include "Equipment/ArenaEquipmentInstance.h"
-#include "Equipment/ArenaEquipmentManagerComponent.h"
-#include "Equipment/ArenaQuickBarComponent.h"
+#include "GameFramework/Controller.h"
+#include "Inventory/ArenaInventoryItemDefinition.h"
 #include "Inventory/ArenaInventoryItemInstance.h"
 #include "Inventory/ArenaInventoryManagerComponent.h"
-#include "Inventory/InventoryFragment_EquippableItem.h"
-#include "Inventory/InventoryFragment_LoadoutItemData.h"
 #include "Weapon/ArenaGrenadeBase.h"
 #include "Weapon/ArenaGrenadeDefinitionData.h"
 
@@ -88,13 +84,15 @@ TArray<UActorComponent*> UArenaSystemStatics::FindComponentsByClass(AActor* Targ
 AArenaGrenadeBase* UArenaSystemStatics::SpawnGrenadeByGrenadeDefinition(const UObject* WorldContextObject, const FTransform& SpawnTransform, const UArenaGrenadeDefinitionData* GrenadeDefinitionData ,
                                                                       AActor* Owner, APawn* Instigator)
 {
-	UWorld* World = GEngine->GetWorldFromContextObject(WorldContextObject, EGetWorldErrorMode::LogAndReturnNull);
-	if (World == nullptr || GrenadeDefinitionData == nullptr)
+	if (!IsValid(GrenadeDefinitionData) || !GrenadeDefinitionData->HasSpawnableClass())
 	{
 		return nullptr;
 	}
-	
-	check(GrenadeDefinitionData->GrenadeClass);
+	UWorld* World = GEngine->GetWorldFromContextObject(WorldContextObject, EGetWorldErrorMode::LogAndReturnNull);
+	if (!World)
+	{
+		return nullptr;
+	}
 
 	FActorSpawnParameters SpawnParameters;
 	SpawnParameters.Owner = Owner;
@@ -112,7 +110,7 @@ AArenaGrenadeBase* UArenaSystemStatics::SpawnGrenadeByGrenadeDefinition(const UO
 
 UArenaInventoryItemInstance* UArenaSystemStatics::GiveItemDefinitionToPlayer(AController* TargetController,
                                                                              const TSubclassOf<UArenaInventoryItemDefinition> ItemDefinitionClass,
-                                                                             const int32 Count, const bool bAutoAddToQuickbar)
+                                                                             const int32 Count)
 {
 	if (!TargetController || !TargetController->HasAuthority())
 	{
@@ -127,192 +125,5 @@ UArenaInventoryItemInstance* UArenaSystemStatics::GiveItemDefinitionToPlayer(ACo
 		return nullptr;
 	}
 
-	// Add the item to inventory
-	UArenaInventoryItemInstance* RetItemInstance = InventoryManager->AddItemDefinition(ItemDefinitionClass, Count);
-
-	// Add the item to quickbar
-	if (bAutoAddToQuickbar)
-	{
-		EquipItemToQuickBar(TargetController, RetItemInstance);
-	}
-
-	return RetItemInstance;
-}
-
-void UArenaSystemStatics::EquipItemToQuickBar(AController* TargetController, UArenaInventoryItemInstance* ItemInstance)
-{
-	if (!TargetController || !TargetController->HasAuthority())
-	{
-		UE_LOG(LogArenaInventory, Warning, TEXT("Invalid Pawn or Pawn is not authoritative"));
-		return;
-	}
-	
-	UArenaQuickBarComponent* QuickBar = TargetController->FindComponentByClass<UArenaQuickBarComponent>();
-	if (!QuickBar)
-	{
-		UE_LOG(LogArenaInventory, Warning, TEXT("No QuickBar found on %s"), *TargetController->GetName());
-		return;
-	}
-
-	UArenaEquipmentManagerComponent* EquipmentManager = TargetController->FindComponentByClass<UArenaEquipmentManagerComponent>();
-	if (!EquipmentManager)
-	{
-		UE_LOG(LogArenaInventory, Warning, TEXT("No Equipment Manager found on %s"), *TargetController->GetName());
-		return;
-	}
-	
-	const UInventoryFragment_EquippableItem* EquippableItem = ItemInstance->FindFragmentByClass<UInventoryFragment_EquippableItem>();
-	if (!EquippableItem)
-	{
-		UE_LOG(LogArenaInventory, Warning, TEXT("Item %s is not equippable"), *ItemInstance->GetName());
-		return;
-	}
-
-	int32 NextSlotIndex = QuickBar->GetNextFreeItemSlot();
-	if (NextSlotIndex == INDEX_NONE)
-	{
-		UE_LOG(LogArenaInventory, Warning, TEXT("No free slot found in QuickBar"));
-		return;
-	}
-
-	QuickBar->AddItemToSlot(NextSlotIndex, ItemInstance);
-
-	int32 ActiveSlot = QuickBar->GetActiveSlotIndex();
-	if (ActiveSlot == INDEX_NONE)
-	{
-		QuickBar->SetActiveSlotIndex(NextSlotIndex);
-	}
-}
-
-void UArenaSystemStatics::ClearQuickBar(AController* TargetController)
-{
-	if (!TargetController || !TargetController->HasAuthority())
-	{
-		UE_LOG(LogArenaInventory, Warning, TEXT("Invalid TargetController or TargetController is not authoritative"));
-		return;
-	}
-
-	UArenaInventoryManagerComponent* InventoryManager = TargetController->GetComponentByClass<UArenaInventoryManagerComponent>();
-	if (!InventoryManager)
-	{
-		UE_LOG(LogArenaInventory, Warning, TEXT("No Inventory Manager found on %s"), *TargetController->GetName());
-		return;
-	}
-	
-	UArenaQuickBarComponent* QuickBar = TargetController->FindComponentByClass<UArenaQuickBarComponent>();
-	if (!QuickBar)
-	{
-		UE_LOG(LogArenaInventory, Warning, TEXT("No QuickBar found on %s"), *TargetController->GetName());
-		return;
-	}
-
-	TArray<UArenaInventoryItemInstance*> AllSlots = QuickBar->GetSlots();
-	for (int32 index = 0; index < AllSlots.Num(); index++)
-	{
-		UArenaInventoryItemInstance* ItemInstance = AllSlots[index];
-		if (ItemInstance)
-		{
-			QuickBar->RemoveItemFromSlot(index);
-			InventoryManager->RemoveItemInstance(ItemInstance);
-		}
-	}
-}
-
-void UArenaSystemStatics::ClearInventory(AController* TargetController)
-{
-	if (!TargetController || !TargetController->HasAuthority())
-	{
-		UE_LOG(LogArenaInventory, Warning, TEXT("Invalid TargetController"));
-		return;
-	}
-
-	UArenaInventoryManagerComponent* InventoryManager = TargetController->GetComponentByClass<UArenaInventoryManagerComponent>();
-	if (!InventoryManager)
-	{
-		UE_LOG(LogArenaInventory, Warning, TEXT("No Inventory Manager found on %s"), *TargetController->GetName());
-		return;
-	}
-
-	APawn* TargetPawn = TargetController->GetPawn();
-	if (!TargetPawn)
-	{
-		UE_LOG(LogArenaInventory, Warning, TEXT("No Pawn found on %s"), *TargetController->GetName());
-		return;
-	}
-	
-	UArenaEquipmentManagerComponent* EquipmentManager = TargetPawn->FindComponentByClass<UArenaEquipmentManagerComponent>();
-	if (!EquipmentManager)
-	{
-		UE_LOG(LogArenaInventory, Warning, TEXT("No Equipment Manager found on %s"), *TargetPawn->GetName());
-		return;
-	}
-
-	// 1. Clear the quickbar to handle unequip logic
-	ClearQuickBar(TargetController);
-
-	// 2. Clear equipment list
-	EquipmentManager->UnequipAll();
-
-	// 3. Clear the inventory item that not in quickbar
-	InventoryManager->ClearInventory();
-}
-
-void UArenaSystemStatics::AddLoadoutToInventory(AController* TargetController,
-	const TArray<TSubclassOf<UArenaInventoryItemDefinition>>& LoadoutItemList)
-{
-	APawn* TargetPawn = TargetController->GetPawn();
-	if (!TargetPawn)
-	{
-		UE_LOG(LogArenaInventory, Warning, TEXT("No Pawn found on %s"), *TargetController->GetName());
-		return;
-	}
-	
-	UArenaEquipmentManagerComponent* EquipmentManager = TargetPawn->FindComponentByClass<UArenaEquipmentManagerComponent>();
-	if (!EquipmentManager)
-	{
-		UE_LOG(LogArenaInventory, Warning, TEXT("No Equipment Manager found on %s"), *TargetPawn->GetName());
-		return;
-	}
-	
-	for (const TSubclassOf<UArenaInventoryItemDefinition>& ItemClass : LoadoutItemList)
-	{
-		if (ItemClass == nullptr)
-		{
-			UE_LOG(LogArenaInventory, Warning, TEXT("Invalid item class in loadout"));
-			continue;
-		}
-		
-		// Simply add the loadout item to the inventory, handle equip logic later based on the loadout type
-		UArenaInventoryItemInstance* LoadoutItemInstance = GiveItemDefinitionToPlayer(TargetController, ItemClass, 1, false);
-		if (!LoadoutItemInstance)
-		{
-			UE_LOG(LogArenaInventory, Warning, TEXT("Failed to add loadout item %s to inventory"), *ItemClass->GetName());
-			continue;
-		}
-		
-		const UInventoryFragment_LoadoutItemData* LoadoutItemData = LoadoutItemInstance->FindFragmentByClass<UInventoryFragment_LoadoutItemData>();
-		if (!LoadoutItemData)
-		{
-			UE_LOG(LogArenaInventory, Warning, TEXT("Item %s is not a loadout item"), *LoadoutItemInstance->GetName());
-			continue;
-		}
-		
-		FGameplayTag LoadoutTypeTag = LoadoutItemData->LoadoutTypeTag;
-
-		// For grenades loadout, add to equip list
-		auto GrenadeTypeTag = UGameplayTagsManager::Get().RequestGameplayTag(FName("LoadoutType.Grenade"));
-		if (LoadoutTypeTag.MatchesTag(GrenadeTypeTag))
-		{
-			if (const UInventoryFragment_EquippableItem* EquipInfo = LoadoutItemInstance->FindFragmentByClass<UInventoryFragment_EquippableItem>())
-			{
-				TSubclassOf<UArenaEquipmentDefinition> EquipDef = EquipInfo->EquipmentDefinition;
-				if (EquipDef != nullptr)
-				{
-					auto EquippedItem = EquipmentManager->EquipItem(EquipDef, LoadoutItemInstance);
-				}
-			}
-		}
-
-		// For ability loadout, InventoryFragment_AddAbilitySet handles adding ability
-	}
+	return InventoryManager->AddItemDefinition(ItemDefinitionClass, Count);
 }

@@ -3,24 +3,23 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "NativeGameplayTags.h"
+#include "Inventory/ArenaItemGrant.h"
 #include "Inventory/ArenaInventoryItemDefinition.h"
 #include "InventoryFragment_LoadoutItemData.generated.h"
 
-ARENA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_LoadoutType_Grenade_PrimaryGrenade);
-ARENA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_LoadoutType_Grenade_SecondaryGrenade);
-ARENA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_LoadoutType_Ability_DeploymentAbility);
-ARENA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_LoadoutType_Ability_MovementAbility);
+class UArenaAbilitySet;
 
-/**
- * 
- */
+/** Shared slot and presentation data for an inventory item. */
 UCLASS()
 class ARENA_API UInventoryFragment_LoadoutItemData : public UArenaInventoryItemFragment
 {
 	GENERATED_BODY()
 
 public:
+	/** A combat slot has exactly one ability, bound to its own input. */
+	static const UClass* GetSlotAbility(FGameplayTag Slot, const UArenaAbilitySet* Set);
+	static bool IsCombatInput(FGameplayTag Input);
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Arena|Loadout")
 	FName ItemDisplayName;
 

@@ -21,6 +21,7 @@ class UGameplayAbility;
 class UInputMappingContext;
 class UArenaAbilitySystemComponent;
 class UArenaHealthComponent;
+class UArenaTargetPlate;
 class UArenaHealthSet;
 class UAttributeSet;
 class UAbilitySystemComponent;
@@ -39,7 +40,16 @@ public:
 	
 	virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override;
 
+	const TSubclassOf<UArenaTargetPlate>& GetTargetPlateClass() const { return TargetPlateClass; }
+
+	/** The pawn is dying or losing its controller. Both events can occur in the same life. */
+	FSimpleMulticastDelegate OnPawnDeactivated;
+
 private:
+	/** Optional target readout. Characters without one retain standard nameplates and impact numbers. */
+	UPROPERTY(EditDefaultsOnly, Category = "Arena|Character")
+	TSubclassOf<UArenaTargetPlate> TargetPlateClass;
+
 	UPROPERTY()
 	TObjectPtr<UAbilitySystemComponent> AbilitySystemComponent;
 
@@ -160,6 +170,8 @@ protected:
 	
 private:
 	void InitAbilityActorInfo();
+	void UnbindAbilityActorInfo();
+
 	
 	virtual void OnRep_PlayerState() override;
 

@@ -5,7 +5,6 @@
 #include "CoreMinimal.h"
 #include "ArenaEquipmentDefinition.generated.h"
 
-class UArenaAbilitySet;
 class UArenaEquipmentInstance;
 
 USTRUCT()
@@ -43,10 +42,6 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category=Equipment)
 	TSubclassOf<UArenaEquipmentInstance> InstanceType;
 	
-	// Gameplay ability sets to grant when this is equipped
-	UPROPERTY(EditDefaultsOnly, Category=Equipment)
-	TArray<TObjectPtr<const UArenaAbilitySet>> AbilitySetsToGrant;
-
 	// Actors to spawn on the pawn when this is equipped
 	UPROPERTY(EditDefaultsOnly, Category=Equipment)
 	TArray<FArenaEquipmentActorToSpawn> ActorsToSpawn;

@@ -13,6 +13,10 @@ adapter is restricted to `TargetScore` and `CountdownTime`, and the widget reads
 elimination; they must not drive the HUD. Match rules remain authoritative in the
 existing scoring component. Missing state and an unconfigured target show `--` / `--:--`.
 
+[Combat Gym](CombatGym.md) uses the replicated game mode class to select untimed training.
+The HUD reads the same team elimination stacks, counts server world time upwards, keeps the
+clock in its normal state and shows `--` for both goals. The training map has no victory target.
+
 C++ pushes values into `BindWidget` members and raises presentation events:
 
 | Member / event | Purpose |

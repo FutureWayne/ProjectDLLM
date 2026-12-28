@@ -3,6 +3,7 @@
 
 #include "AbilitySystem/ArenaAbilitySet.h"
 #include "AbilitySystem/ArenaAbilitySystemComponent.h"
+#include "AbilitySystem/ArenaGameplayAbility.h"
 
 void FArenaAbilitySet_GrantedHandles::AddAbilitySpecHandle(const FGameplayAbilitySpecHandle& Handle)
 {
@@ -103,7 +104,7 @@ void UArenaAbilitySet::GiveToAbilitySystem(UArenaAbilitySystemComponent* ArenaAS
 			UE_LOG(LogTemp, Error, TEXT("UArenaAbilitySet::GiveToAbilitySystem: Invalid ability in ability set."));
 			continue;
 		}
-		
+
 		UArenaGameplayAbility* AbilityCDO = AbilityToGrant.Ability->GetDefaultObject<UArenaGameplayAbility>();
 
 		FGameplayAbilitySpec AbilitySpec(AbilityCDO, AbilityToGrant.AbilityLevel);

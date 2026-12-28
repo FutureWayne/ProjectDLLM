@@ -19,6 +19,11 @@ void UArenaHealthBarWidget::NativeConstruct()
 	Super::NativeConstruct();
 
 	PrepareHealthbarVisuals();
+	BindHealthSource();
+}
+
+void UArenaHealthBarWidget::BindHealthSource()
+{
 	ObservedController = GetOwningPlayer();
 	if (APlayerController* Controller = ObservedController.Get())
 	{

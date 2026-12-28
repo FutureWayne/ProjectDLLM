@@ -6,10 +6,12 @@
 #include "Components/ActorComponent.h"
 #include "ArenaHealthComponent.generated.h"
 
+struct FArenaVerbMessage;
 struct FGameplayEffectSpec;
 class UArenaHealthComponent;
 class UArenaAbilitySystemComponent;
 class UArenaHealthSet;
+class UGameplayEffect;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FArenaHealth_DeathEvent, AActor*, OwningActor);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_FourParams(FArenaHealth_AttributeChanged, UArenaHealthComponent*, HealthComponent, float, OldValue, float, NewValue, AActor*, Instigator);
@@ -61,13 +63,15 @@ public:
 	UFUNCTION(BlueprintCallable, BlueprintPure = false, Category = "Arena|Health", Meta = (ExpandBoolAsExecs = "ReturnValue"))
 	bool IsDeadOrDying() const { return (DeathState > EArenaDeathState::NotDead); }
 	
-	void BroadcastEliminationMessage(AActor* DamageInstigator, const AActor* DamageCauser, const FGameplayEffectSpec& DamageEffectSpec, float DamageMagnitude) const;
-
 	// Begins the death sequence for the owner.
 	virtual void StartDeath();
 
 	// Ends the death sequence for the owner.
 	virtual void FinishDeath();
+
+	/** Instant damage used for suicide and falling out of the world. */
+	UPROPERTY(EditDefaultsOnly, Category = "Arena|Health")
+	TSubclassOf<UGameplayEffect> SelfDestructEffect;
 
 	// Applies enough damage to kill the owner.
 	virtual void DamageSelfDestruct(bool bFellOutOfWorld = false);
@@ -107,4 +111,10 @@ protected:
 
 	UPROPERTY(ReplicatedUsing = OnRep_DeathState)
 	EArenaDeathState DeathState;
+
+private:
+	bool IsCurrentAvatar() const;
+	FArenaVerbMessage MakeEliminationMessage(AActor* DamageInstigator, const FGameplayEffectSpec& Damage) const;
+
+	bool bHandledFatalDamage = false;
 };

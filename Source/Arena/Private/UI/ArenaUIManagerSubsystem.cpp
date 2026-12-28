@@ -9,6 +9,7 @@
 #include "GameState/ArenaGameState.h"
 #include "GameUIPolicy.h"
 #include "PrimaryGameLayout.h"
+#include "UI/HUD/ArenaHUD.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(ArenaUIManagerSubsystem)
 
@@ -53,6 +54,11 @@ void UArenaUIManagerSubsystem::SyncRootLayoutVisibilityToShowHUD()
 			if (const APlayerController* PC = LocalPlayer->GetPlayerController(GetWorld()))
 			{
 				const AHUD* HUD = PC->GetHUD();
+				if (const auto* ArenaHUD = Cast<AArenaHUD>(HUD))
+				{
+					// The hint is added directly to the player viewport, outside the root layout.
+					ArenaHUD->SyncCombatHintVisibility();
+				}
 
 				// The finale hides the gameplay layer separately; menu and modal layers still need the root layout.
 				if (HUD && !HUD->bShowHUD && !bFinaleActive)
@@ -73,5 +79,3 @@ void UArenaUIManagerSubsystem::SyncRootLayoutVisibilityToShowHUD()
 		}
 	}
 }
-
-

@@ -8,6 +8,7 @@
 #include "ArenaHUD.generated.h"
 
 class UCommonActivatableWidget;
+class UArenaCombatHint;
 class UCooldownWidget;
 class UCharacterOverlay;
 class UAgentChooseWidget;
@@ -26,6 +27,7 @@ class ARENA_API AArenaHUD : public AHUD
 	GENERATED_BODY()
 
 public:
+	void SyncCombatHintVisibility() const;
 	void ShowEnemyHit(EArenaHitFeedbackType FeedbackType);
 
 	UPROPERTY(EditDefaultsOnly, Category = "Widgets")
@@ -42,6 +44,10 @@ protected:
 
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
+	UPROPERTY(Transient)
 	TObjectPtr<UCommonActivatableWidget> OverlayWidget;
 
+private:
+	UPROPERTY(Transient)
+	TObjectPtr<UArenaCombatHint> CombatHint;
 };

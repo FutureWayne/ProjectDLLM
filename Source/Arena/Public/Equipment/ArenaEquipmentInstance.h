@@ -3,7 +3,6 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Inventory/ArenaInventoryItemInstance.h"
 #include "ArenaEquipmentInstance.generated.h"
 
 struct FArenaEquipmentActorToSpawn;
@@ -25,11 +24,6 @@ public:
 	virtual bool IsSupportedForNetworking() const override { return true; };
 	virtual UWorld* GetWorld() const override final;
 	// ~UObject interface
-
-	UFUNCTION(BlueprintPure, Category = Equipment)
-	UObject* GetInstigator() const { return Instigator; }
-
-	void SetInstigator(UObject* InInstigator);
 
 	UFUNCTION(BlueprintPure, Category = Equipment)
 	APawn* GetPawn() const;
@@ -54,12 +48,7 @@ protected:
 	void K2_OnUnequipped();
 
 private:
-	UFUNCTION()
-	void OnRep_Instigator();
-	
-private:
-	UPROPERTY(ReplicatedUsing = OnRep_Instigator)
-	TObjectPtr<UObject> Instigator;
+	void NotifyEquipmentChanged();
 
 	UPROPERTY(Replicated)
 	TArray<TObjectPtr<AActor>> SpawnedActors;

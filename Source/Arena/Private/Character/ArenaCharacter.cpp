@@ -10,8 +10,10 @@
 #include "Character/ArenaHealthComponent.h"
 #include "Character/ArenaMeshAssemblyComponent.h"
 #include "Components/CapsuleComponent.h"
+#include "Engine/World.h"
 #include "Equipment/ArenaEquipmentManagerComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/Controller.h"
 #include "Net/UnrealNetwork.h"
 #include "Player/ArenaPlayerState.h"
 #include "UI/HUD/ArenaHUD.h"
@@ -115,6 +117,7 @@ void AArenaCharacter::PossessedBy(AController* NewController)
 
 void AArenaCharacter::UnPossessed()
 {
+	OnPawnDeactivated.Broadcast();
 	AController* const OldController = Controller;
 
 	// Stop listening for changes from the old controller
@@ -124,6 +127,7 @@ void AArenaCharacter::UnPossessed()
 		ControllerAsTeamProvider->GetTeamChangedDelegateChecked().RemoveAll(this);
 	}
 	
+	UnbindAbilityActorInfo();
 	Super::UnPossessed();
 
 	// Determine what the new team ID should be afterwards
@@ -205,6 +209,7 @@ void AArenaCharacter::OnRep_MyTeamId(FGenericTeamId OldTeamId)
 
 void AArenaCharacter::OnDeathStarted(AActor* OwningActor)
 {
+	OnPawnDeactivated.Broadcast();
 	DisableMovementAndCollision();
 }
 
@@ -323,7 +328,7 @@ void AArenaCharacter::InitAbilityActorInfo()
 	UArenaAbilitySystemComponent* ArenaASC = GetArenaAbilitySystemComponent();
 	HealthComponent->InitializeWithAbilitySystem(ArenaASC);
 
-	ArenaCombatSet.Get()->OnSpeedBuffChanged.AddDynamic(this, &ThisClass::OnSpeedBuffChanged);
+	ArenaCombatSet.Get()->OnSpeedBuffChanged.AddUniqueDynamic(this, &ThisClass::OnSpeedBuffChanged);
 
 	check(AbilitySet);
 	PS->AddAbilitySet(AbilitySet);
@@ -331,8 +336,28 @@ void AArenaCharacter::InitAbilityActorInfo()
 	K2_OnAbilityActorInfoInitialized();
 }
 
+void AArenaCharacter::UnbindAbilityActorInfo()
+{
+	HealthComponent->UninitializeFromAbilitySystem();
+	if (ArenaCombatSet)
+	{
+		ArenaCombatSet->OnSpeedBuffChanged.RemoveAll(this);
+	}
+	if (AbilitySystemComponent && AbilitySystemComponent->GetAvatarActor() == this)
+	{
+		AbilitySystemComponent->SetAvatarActor(nullptr);
+	}
+	AbilitySystemComponent = nullptr;
+	ArenaHealthSet = nullptr;
+	ArenaCombatSet = nullptr;
+}
+
 void AArenaCharacter::OnRep_PlayerState()
 {
+	if (AbilitySystemComponent && AbilitySystemComponent->GetOwnerActor() != GetPlayerState())
+	{
+		UnbindAbilityActorInfo();
+	}
 	Super::OnRep_PlayerState();
 
 	InitAbilityActorInfo();

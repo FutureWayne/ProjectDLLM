@@ -90,11 +90,11 @@ GameSettings、项目 UI 控件与操作表、输入动作、连杀播报和配�
 特别是按标签加载的提示和引用的物品定义。采集依赖 UE 的 `Engine.manifest`，UMG 默认占位词等引擎文本由引擎提供翻译，
 避免项目资源覆盖同名引擎键。打包语言和运行时资源路径位于 [DefaultGame.ini](../Config/DefaultGame.ini)。
 
-核查实际入口时，`GA_OpenloadoutMenu` 仍然打开 `/Game/UI/FiverrProject/WBP_Loadout`，该目录需继续采集。
+局内配装由 `GA_OpenTalentTree` 打开天赋树，采集 `/Game/UI/Menu/Progression` 下的控件和 `/Game/Blueprints/Game/Progression/DA_TDM_Progression` 中的节点标题、说明。
 结算通过 `GCNL_MatchDecided` 打开 `/Game/UI/Hud/GamePhase/W_MatchDecided_Message`，同名的旧 HUD 资源不参与采集。
 
 1. 保留文本身份。使用有稳定键的 `FText` 或蓝图中可本地化的 `Text`，在调用链中一直传递文本。
-   配装分类读取 `LoadoutDisplayName`，物品名称通过 `GetItemDisplayText` 读取定义的 `DisplayName`。
+   天赋节点使用定义中的标题与说明，物品名称保留物品定义的 `DisplayName`。
    房间名与玩家名保留原样。房间分类数量用 `Format Text` 的 `{Count}` 参数。
 2. 编译 `ArenaEditor`，从仓库根目录运行下方命令。PowerShell 中将整个 `-config=...` 参数作为一个字符串传递。
 3. 检查 `Content/Localization/ArenaSettings/ArenaSettings.manifest` 中的键、源文和来源路径。

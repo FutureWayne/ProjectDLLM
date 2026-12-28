@@ -6,7 +6,9 @@
 #include "AbilitySystemBlueprintLibrary.h"
 #include "Components/CapsuleComponent.h"
 #include "Equipment/ArenaPickupDefinition.h"
+#include "GameFramework/Controller.h"
 #include "Inventory/ArenaInventoryItemDefinition.h"
+#include "Inventory/ArenaInventoryManagerComponent.h"
 #include "Kismet/GameplayStatics.h"
 #include "NiagaraFunctionLibrary.h"
 #include "Inventory/InventoryFragment_SetStats.h"
@@ -132,6 +134,13 @@ void AArenaWeaponSpawner::AttemptPickUpWeapon_Implementation(APawn* Pawn)
 			}
 		}
 	}
+}
+
+bool AArenaWeaponSpawner::GiveWeapon_Implementation(TSubclassOf<UArenaInventoryItemDefinition> WeaponItemClass, APawn* ReceivingPawn)
+{
+	AController* Controller = ReceivingPawn ? ReceivingPawn->GetController() : nullptr;
+	auto* Inventory = Controller ? Controller->FindComponentByClass<UArenaInventoryManagerComponent>() : nullptr;
+	return HasAuthority() && Inventory && Controller->GetPawn() == ReceivingPawn && Inventory->TryGrantItem(WeaponItemClass);
 }
 
 void AArenaWeaponSpawner::StartCoolDown()

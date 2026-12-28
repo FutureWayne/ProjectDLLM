@@ -3,11 +3,20 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Inventory/ArenaSkillSettings.h"
+#include "StructUtils/InstancedStruct.h"
 #include "System/GameplayTagStack.h"
 #include "AbilitySystem/ArenaAbilitySet.h"
 
 #include "ArenaInventoryItemInstance.generated.h"
 
+class UArenaEquipmentInstance;
+class UArenaGrenadeDefinitionData;
+class UArenaInventoryManagerComponent;
+class UInventoryFragment_AddAbilitySet;
+class UInventoryFragment_EquippableItem;
+struct FArenaLoadoutChange;
+struct FArenaItemGrant;
 class UArenaInventoryItemFragment;
 class UArenaInventoryItemDefinition;
 struct FGameplayTag;
@@ -48,6 +57,22 @@ public:
 		return ItemDef;
 	}
 
+	/** Owner-only reference. A missing value on the client means the loadout is not ready yet. */
+	const UArenaGrenadeDefinitionData* GetCurrentGrenadeDef() const { return CurrentGrenadeDef; }
+	bool SetCurrentGrenadeDef(const UArenaGrenadeDefinitionData* Definition);
+
+	/** A zero revision means the owner is still waiting for the initial item configuration. */
+	uint32 GetConfigurationRevision() const { return ConfigurationRevision; }
+
+	template<typename T>
+	const T* GetSkillSettings() const
+	{
+		return SkillSettings.GetPtr<T>();
+	}
+
+	bool SetSkillSettings(const FArenaMobilitySettings& Settings);
+	bool SetSkillSettings(const FArenaDeploymentSettings& Settings);
+
 	UFUNCTION(BlueprintCallable, BlueprintPure=false, meta=(DeterminesOutputType=FragmentClass))
 	const UArenaInventoryItemFragment* FindFragmentByClass(TSubclassOf<UArenaInventoryItemFragment> FragmentClass) const;
 
@@ -60,17 +85,56 @@ public:
 	UFUNCTION(BlueprintCallable, Category=Inventory)
 	FArenaAbilitySet_GrantedHandles& GetGrantedHandles() { return GrantedHandles; }
 
-private:
-	void SetItemDef(const TSubclassOf<UArenaInventoryItemDefinition>& InItemDef);
+protected:
+	static UArenaInventoryItemInstance* FindGrantedForPawn(const APawn* Pawn, FGameplayTag Slot);
+	void NotifyCombatActionChanged() const;
 
-	friend struct FArenaInventoryList;
+private:
+	virtual void OnGranted(APawn* Pawn) {}
+	virtual void OnRemoved() {}
+	virtual void OnConfigurationReset() {}
+
+	void InitializeItem(const FArenaLoadoutChange& Change, const FArenaItemGrant& Grant);
+	void MarkConfigurationChanged(AActor* Owner);
+
+	template<typename T>
+	bool UpdateSkillSettings(const T& Settings);
+
+	void ApplyValidatedChange(const FArenaLoadoutChange& Change, const FArenaItemGrant& Grant, AActor* Owner);
+	void ApplyGrenadeDefinition(const UArenaGrenadeDefinitionData* Definition, AActor* Owner);
+
+	template<typename T>
+	void ApplySkillSettings(const T& Settings, AActor* Owner);
+
+	friend class UArenaInventoryManagerComponent;
+	friend class UInventoryFragment_AddAbilitySet;
+	friend class UInventoryFragment_EquippableItem;
+
+	TWeakObjectPtr<UArenaAbilitySystemComponent> GrantAbilitySystem;
+	TWeakObjectPtr<UArenaEquipmentInstance> CosmeticInstance;
 	
 private:
 	UPROPERTY(Replicated)
 	FGameplayTagStackContainer StatTags;
 
-	UPROPERTY(Replicated)
+	UPROPERTY(ReplicatedUsing = OnRep_ItemDef)
 	TSubclassOf<UArenaInventoryItemDefinition> ItemDef;
+
+	UFUNCTION()
+	void OnRep_ItemDef();
+
+	UPROPERTY(Replicated)
+	TObjectPtr<const UArenaGrenadeDefinitionData> CurrentGrenadeDef;
+
+	/** The item's slot selects one settings type. Grenades and non-skill items leave this empty. */
+	UPROPERTY(Replicated)
+	FInstancedStruct SkillSettings;
+
+	UFUNCTION()
+	void OnRep_ConfigurationRevision();
+
+	UPROPERTY(ReplicatedUsing = OnRep_ConfigurationRevision)
+	uint32 ConfigurationRevision = 0;
 
 	UPROPERTY()
 	FArenaAbilitySet_GrantedHandles GrantedHandles;

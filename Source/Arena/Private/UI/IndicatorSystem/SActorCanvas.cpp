@@ -218,6 +218,7 @@ EActiveTimerReturnType SActorCanvas::UpdateCanvas(double InCurrentTime, float In
 					continue;
 				}
 
+				Indicator->ProjectedAnchor.Reset();
 				bool bIsIndicatorVisible = Indicator->GetIsVisible();
 				CurChild.SetIsIndicatorVisible(bIsIndicatorVisible);
 
@@ -257,7 +258,8 @@ EActiveTimerReturnType SActorCanvas::UpdateCanvas(double InCurrentTime, float In
 				if (CurChild.HasValidScreenPosition())
 				{
 					// Only dirty the screen position if we can actually show this indicator.
-					CurChild.SetScreenPosition(FVector2D(ScreenPositionWithDepth));
+					Indicator->ProjectedAnchor = FVector2D(ScreenPositionWithDepth);
+					CurChild.SetScreenPosition(Indicator->ProjectedAnchor.GetValue());
 					CurChild.SetDepth(ScreenPositionWithDepth.X);
 				}
 
@@ -604,6 +606,7 @@ void SActorCanvas::AddIndicatorForEntry(UIndicatorDescriptor* Indicator)
 
 void SActorCanvas::RemoveIndicatorForEntry(UIndicatorDescriptor* Indicator)
 {
+	Indicator->ProjectedAnchor.Reset();
 	if (UUserWidget* IndicatorWidget = Indicator->IndicatorWidget.Get())
 	{
 		if (IndicatorWidget->GetClass()->ImplementsInterface(UIndicatorWidgetInterface::StaticClass()))

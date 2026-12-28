@@ -75,6 +75,12 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Arena|Ability")
 	AArenaPlayerController* GetArenaPlayerControllerFromActorInfo() const;
 
+	/** Optional immutable input for predicted activations that must agree on the requested action. */
+	virtual bool BuildInputEvent(const FGameplayAbilitySpec& Spec, FGameplayEventData& OutEvent) const { return false; }
+
+	/** Return true to consume an input command without predicting another activation. */
+	virtual bool HandleInputCommand(const FGameplayEventData& Input) { return false; }
+
 	// Returns true if the requested activation group is a valid transition.
 	UFUNCTION(BlueprintCallable, BlueprintPure = false, Category = "Arena|Ability", Meta = (ExpandBoolAsExecs = "ReturnValue"))
 	bool CanChangeActivationGroup(EArenaAbilityActivationGroup NewGroup) const;

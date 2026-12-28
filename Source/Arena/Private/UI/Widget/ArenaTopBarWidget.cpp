@@ -6,6 +6,7 @@
 #include "Components/TextBlock.h"
 #include "Engine/World.h"
 #include "GameFramework/GameStateBase.h"
+#include "GameMode/ArenaCombatGymMode.h"
 #include "Teams/ArenaTeamSubsystem.h"
 #include "UObject/UnrealType.h"
 
@@ -68,6 +69,7 @@ void UArenaTopBarWidget::RefreshSnapshot()
 
 	UWorld* World = GetWorld();
 	AGameStateBase* GameState = World ? World->GetGameState() : nullptr;
+	const bool bGym = GameState && GameState->GameModeClass && GameState->GameModeClass->IsChildOf(AArenaCombatGymMode::StaticClass());
 	if (!GameState)
 	{
 		ScoringSource.Reset();
@@ -76,7 +78,7 @@ void UArenaTopBarWidget::RefreshSnapshot()
 	}
 	else
 	{
-		if (!ScoringSource.IsValid() || ScoringSource->GetOuter() != GameState)
+		if (!bGym && (!ScoringSource.IsValid() || ScoringSource->GetOuter() != GameState))
 		{
 			ScoringSource.Reset();
 			bInitialized = false;
@@ -95,15 +97,18 @@ void UArenaTopBarWidget::RefreshSnapshot()
 		double CountdownTime = 0.0;
 		UArenaTeamSubsystem* TeamSubsystem = World->GetSubsystem<UArenaTeamSubsystem>();
 		const FGameplayTag EliminationTag = FGameplayTag::RequestGameplayTag(TEXT("Score.Elimination"), false);
-		bHasData = ReadTDMNumber(ScoringSource.Get(), TEXT("TargetScore"), TargetScore) && ReadTDMNumber(ScoringSource.Get(), TEXT("CountdownTime"), CountdownTime) && TargetScore > 0 && TeamSubsystem && EliminationTag.IsValid();
+		bHasData = TeamSubsystem && EliminationTag.IsValid() && (bGym ||
+			(ReadTDMNumber(ScoringSource.Get(), TEXT("TargetScore"), TargetScore) &&
+				ReadTDMNumber(ScoringSource.Get(), TEXT("CountdownTime"), CountdownTime) && TargetScore > 0));
 		if (!bHasData)
 		{
 			bInitialized = false;
 		}
 		else
 		{
-			TargetKills = FMath::Clamp(int32(TargetScore), 1, MAX_int32);
-			Seconds = FMath::Max(0, FMath::CeilToInt(CountdownTime));
+			TargetKills = bGym ? 0 : FMath::Clamp(int32(TargetScore), 1, MAX_int32);
+			Seconds = bGym ? FMath::Max(0, FMath::FloorToInt(GameState->GetServerWorldTimeSeconds())) :
+				FMath::Max(0, FMath::CeilToInt(CountdownTime));
 			// Match GetTeamScore: blue is team 2, red is team 1. Read replicated team tags,
 			// not AttackerScore/DefenderScore caches which need not track each elimination.
 			const int32 NewKills[2] = {FMath::Max(0, TeamSubsystem->GetTeamTagStackCount(2, EliminationTag)), FMath::Max(0, TeamSubsystem->GetTeamTagStackCount(1, EliminationTag))};
@@ -142,7 +147,8 @@ void UArenaTopBarWidget::RefreshSnapshot()
 	EArenaTopBarClockState NewState = EArenaTopBarClockState::Syncing;
 	if (bHasData)
 	{
-		NewState = Seconds <= 0 ? EArenaTopBarClockState::Expired
+		NewState = bGym ? EArenaTopBarClockState::Normal
+			: Seconds <= 0 ? EArenaTopBarClockState::Expired
 			: Seconds <= CriticalSeconds ? EArenaTopBarClockState::Critical
 			: Seconds <= WarningSeconds ? EArenaTopBarClockState::Warning
 			: EArenaTopBarClockState::Normal;
@@ -162,7 +168,7 @@ void UArenaTopBarWidget::ApplySnapshotText()
 		RedKillsText->SetText(bHasData ? NumberText(Kills[1]) : Placeholder);
 	}
 
-	const FText Goal = bHasData ? NumberText(TargetKills) : Placeholder;
+	const FText Goal = bHasData && TargetKills > 0 ? NumberText(TargetKills) : Placeholder;
 	if (BlueGoalText)
 	{
 		BlueGoalText->SetText(Goal);

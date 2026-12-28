@@ -2,12 +2,16 @@
 
 
 #include "UI/HUD/ArenaHUD.h"
-#include "ArenaGameplayTags.h"
+
 #include "Blueprint/UserWidget.h"
 #include "Blueprint/WidgetBlueprintLibrary.h"
-#include "UI/ArenaReticleWidget.h"
-
+#include "CommonActivatableWidget.h"
 #include "CommonUIExtensions.h"
+#include "GameFramework/PlayerController.h"
+#include "NativeGameplayTags.h"
+#include "UI/ArenaCombatUISettings.h"
+#include "UI/ArenaReticleWidget.h"
+#include "UI/Widget/ArenaCombatHint.h"
 
 UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_UI_LAYER_GAME, "UI.Layer.Game");
 
@@ -41,21 +45,47 @@ void AArenaHUD::AddOverlayWidget()
 
 void AArenaHUD::RemoveOverlayWidget()
 {
-	ULocalPlayer* LocalPlayer = Cast<ULocalPlayer>(GetOwningPlayerController()->Player);
-	if (LocalPlayer && OverlayWidget)
+	if (IsValid(OverlayWidget))
 	{
 		UCommonUIExtensions::PopContentFromLayer(OverlayWidget);
 	}
+	OverlayWidget = nullptr;
 }
 
 void AArenaHUD::BeginPlay()
 {
 	Super::BeginPlay();
+
+	APlayerController* Player = GetOwningPlayerController();
+	if (Player && Player->GetLocalPlayer())
+	{
+		if (UClass* HintClass = GetDefault<UArenaCombatUISettings>()->HintClass.LoadSynchronous())
+		{
+			CombatHint = CreateWidget<UArenaCombatHint>(Player, HintClass);
+			if (CombatHint)
+			{
+				SyncCombatHintVisibility();
+				CombatHint->StartObserving();
+			}
+		}
+	}
+}
+
+void AArenaHUD::SyncCombatHintVisibility() const
+{
+	if (CombatHint)
+	{
+		CombatHint->SetHUDVisible(bShowHUD);
+	}
 }
 
 void AArenaHUD::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
-	Super::EndPlay(EndPlayReason);
-
+	if (CombatHint)
+	{
+		CombatHint->StopObserving();
+		CombatHint = nullptr;
+	}
 	RemoveOverlayWidget();
+	Super::EndPlay(EndPlayReason);
 }

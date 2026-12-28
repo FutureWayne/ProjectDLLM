@@ -218,3 +218,6 @@ __pycache__/
 /Source/ArenaEditor/**/*MaterialEditorLibrary.h
 /Source/ArenaEditor/**/*MaterialEditorLibrary.cpp
 /Source/ArenaEditor/**/*MaterialEditorLibrary.inl
+
+# Local progression blueprint authoring and inspection. Assets and runtime tests remain tracked.
+/Source/ArenaEditor/Private/Local/ArenaProgressionAuthoring.cpp

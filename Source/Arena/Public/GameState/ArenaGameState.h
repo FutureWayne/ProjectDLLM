@@ -57,6 +57,15 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Arena|GameState")
 	UArenaAbilitySystemComponent* GetArenaAbilitySystemComponent() const { return AbilitySystemComponent; }
 
+	/** Local notification from the existing replicated match start time, including late joins. */
+	UFUNCTION(BlueprintCallable, Category = "Arena|GameState", meta = (BlueprintProtected))
+	void NotifyLocalPlayPhaseStarted();
+
+	bool HasLocalPlayPhaseStarted() const { return bLocalPlayPhaseStarted; }
+
+	/** Run immediately if play already started, otherwise at most once in the current world. */
+	void WhenLocalPlayPhaseStarts(FSimpleDelegate Callback);
+
 	UFUNCTION(BlueprintPure, Category = "Arena|Finale")
 	const FArenaMatchFinaleData& GetMatchFinaleData() const { return MatchFinaleData; }
 
@@ -125,6 +134,9 @@ private:
 
 	uint64 RateSampleStartFrame = 0;
 	double RateSampleStartSeconds = -1.0;
+
+	FSimpleMulticastDelegate LocalPlayPhaseStarted;
+	bool bLocalPlayPhaseStarted = false;
 
 	UPROPERTY(ReplicatedUsing = OnRep_MatchFinaleData)
 	FArenaMatchFinaleData MatchFinaleData;

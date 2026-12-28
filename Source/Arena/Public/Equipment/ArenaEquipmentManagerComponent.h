@@ -2,14 +2,12 @@
 
 #pragma once
 
-#include "AbilitySystem/ArenaAbilitySet.h"
 #include "Components/PawnComponent.h"
 #include "Net/Serialization/FastArraySerializer.h"
 
 #include "ArenaEquipmentManagerComponent.generated.h"
 
 
-class UArenaInventoryItemInstance;
 struct FArenaEquipmentList;
 class UArenaEquipmentManagerComponent;
 class UArenaEquipmentDefinition;
@@ -36,9 +34,6 @@ private:
 	UPROPERTY()
 	TObjectPtr<UArenaEquipmentInstance> Instance = nullptr;
 
-	// Authority-only list of granted handles
-	UPROPERTY(NotReplicated)
-	FArenaAbilitySet_GrantedHandles GrantedHandles;
 };
 
 /** List of applied equipment */
@@ -73,8 +68,6 @@ public:
 	void RemoveEntry(UArenaEquipmentInstance* EquipmentInstance);
 
 private:
-	UArenaAbilitySystemComponent* GetAbilitySystemComponent() const;
-
 	friend UArenaEquipmentManagerComponent;
 
 private:
@@ -103,7 +96,7 @@ public:
     UArenaEquipmentManagerComponent(const FObjectInitializer& ObjectInitializer = FObjectInitializer::Get());
 
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = Equipment)
-    UArenaEquipmentInstance* EquipItem(TSubclassOf<UArenaEquipmentDefinition> EquipmentClass, UArenaInventoryItemInstance* Instigator);
+	UArenaEquipmentInstance* EquipItem(TSubclassOf<UArenaEquipmentDefinition> EquipmentClass);
 
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = Equipment)
 	void UnequipItem(UArenaEquipmentInstance* ItemInstance);
@@ -117,6 +110,8 @@ public:
 	virtual void UninitializeComponent() override;
 	virtual void ReadyForReplication() override;
 	// ~End of UActorComponent interface
+
+	bool IsEquipped(const UArenaEquipmentInstance* Instance) const;
 
 	/** Returns the first equipped instance of a given type, or nullptr if none are found */
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = Equipment)

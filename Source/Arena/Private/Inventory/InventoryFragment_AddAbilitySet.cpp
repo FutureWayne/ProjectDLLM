@@ -10,29 +10,26 @@
 void UInventoryFragment_AddAbilitySet::OnInstanceCreated(UArenaInventoryItemInstance* Instance,
                                                          AActor* OwnerActor)
 {
-	if (!IsValid(AbilitySetToApply) || !OwnerActor)
+	if (!Instance || !OwnerActor || Instance->GrantAbilitySystem.IsValid())
 	{
 		return;
 	}
 
 	UArenaAbilitySystemComponent* ArenaASC = Cast<UArenaAbilitySystemComponent>(UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(OwnerActor));
-	if (ArenaASC)
+	if (ArenaASC && ArenaASC->IsOwnerActorAuthoritative() && IsValid(AbilitySetToApply) && AbilitySetToApply->GrantsOnlyAbilities())
 	{
-		AbilitySetToApply->GiveToAbilitySystem(Cast<UArenaAbilitySystemComponent>(ArenaASC), &Instance->GetGrantedHandles(), Instance);
+		Instance->GrantAbilitySystem = ArenaASC;
+		AbilitySetToApply->GiveToAbilitySystem(ArenaASC, &Instance->GetGrantedHandles(), Instance);
 	}
 }
 
 void UInventoryFragment_AddAbilitySet::OnInstanceRemoved(UArenaInventoryItemInstance* Instance,
 	AActor* OwnerActor)
 {
-	if (!OwnerActor)
+	// The original pawn may have lost its controller or avatar before cleanup.
+	if (UArenaAbilitySystemComponent* ArenaASC = Instance ? Instance->GrantAbilitySystem.Get() : nullptr)
 	{
-		return;
-	}
-
-	UArenaAbilitySystemComponent* ArenaASC = Cast<UArenaAbilitySystemComponent>(UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(OwnerActor));
-	if (ArenaASC)
-	{
+		Instance->GrantAbilitySystem.Reset();
 		Instance->GetGrantedHandles().TakeFromAbilitySystem(ArenaASC);
 	}
 }
