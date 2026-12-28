@@ -73,7 +73,7 @@ void UArenaLobbySlotWidget::NativeOnRemovedFromFocusPath(const FFocusEvent& InFo
 FReply UArenaLobbySlotWidget::NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent)
 {
 	const FKey Key = InKeyEvent.GetKey();
-	if (IsInteractionEnabled() && !InKeyEvent.IsRepeat() && (Key == EKeys::Enter || Key == EKeys::SpaceBar))
+	if (IsInteractionEnabled() && !InKeyEvent.IsRepeat() && Key == EKeys::SpaceBar)
 	{
 		HandleButtonClicked();
 		return FReply::Handled();

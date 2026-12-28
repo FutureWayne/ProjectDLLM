@@ -22,6 +22,7 @@
 #include "Messaging/CommonGameDialog.h"
 #include "Messaging/CommonMessagingSubsystem.h"
 #include "Player/ArenaPlayerState.h"
+#include "System/ArenaRoomChatSubsystem.h"
 #include "TimerManager.h"
 #include "UI/ArenaBoundActionButton.h"
 #include "UI/ArenaMenuNavButton.h"
@@ -165,7 +166,7 @@ FReply UArenaLobbyWidget::NativeOnKeyDown(const FGeometry& InGeometry, const FKe
 	const FKey PressedKey = InKeyEvent.GetKey();
 	// Legacy CommonUI lets keyboard accept bubble past SCommonButton.
 	// Only act on the focused control, never on a button behind the overlay.
-	if (!InKeyEvent.IsRepeat() && (PressedKey == EKeys::Enter || PressedKey == EKeys::SpaceBar))
+	if (!InKeyEvent.IsRepeat() && (PressedKey == EKeys::SpaceBar || (bControlsOverlayOpen && PressedKey == EKeys::Enter)))
 	{
 		auto HasButtonFocus = [](const UCommonButtonBase* Button)
 		{
@@ -680,8 +681,38 @@ void UArenaLobbyWidget::RegisterLobbyActions()
 	bActionsRegistered = ControlsActionHandle.IsValid() || LeaveLobbyActionHandle.IsValid() || CloseControlsActionHandle.IsValid();
 }
 
+void UArenaLobbyWidget::HandleChatAction()
+{
+	if (UArenaRoomChatSubsystem* Chat = ULocalPlayer::GetSubsystem<UArenaRoomChatSubsystem>(GetOwningLocalPlayer()))
+	{
+		Chat->OpenFromShortcut();
+	}
+}
+
+void UArenaLobbyWidget::UpdateChatAction()
+{
+	const UArenaRoomChatSubsystem* Chat = ULocalPlayer::GetSubsystem<UArenaRoomChatSubsystem>(GetOwningLocalPlayer());
+	const bool bShouldBind = IsActivated() && !bControlsOverlayOpen && !ChatActionData.IsNull() && Chat && Chat->HasChatShortcut();
+	if (bShouldBind && !ChatActionHandle.IsValid())
+	{
+		ChatActionHandle = RegisterUIActionBinding(FBindUIActionArgs(
+			ChatActionData,
+			/*bDisplayInActionBar=*/true,
+			FSimpleDelegate::CreateUObject(this, &ThisClass::HandleChatAction)));
+	}
+	else if (bShouldBind && !GetActionBindings().Contains(ChatActionHandle))
+	{
+		AddActionBinding(ChatActionHandle);
+	}
+	else if (!bShouldBind && ChatActionHandle.IsValid() && GetActionBindings().Contains(ChatActionHandle))
+	{
+		RemoveActionBinding(ChatActionHandle);
+	}
+}
+
 void UArenaLobbyWidget::UpdateActionBarBindingsForOverlay()
 {
+	UpdateChatAction();
 	if (!bActionsRegistered)
 	{
 		return;
@@ -816,6 +847,11 @@ void UArenaLobbyWidget::BindWorldListeners()
 		{
 			InputMethodChangedHandle = InputSubsystem->OnInputMethodChangedNative.AddUObject(this, &ThisClass::HandleInputMethodChanged);
 		}
+		if (UArenaRoomChatSubsystem* Chat = LocalPlayer->GetSubsystem<UArenaRoomChatSubsystem>())
+		{
+			Chat->OnShortcutChanged.AddUObject(this, &ThisClass::UpdateChatAction);
+			UpdateChatAction();
+		}
 	}
 
 	bListenersBound = true;
@@ -844,6 +880,10 @@ void UArenaLobbyWidget::UnbindWorldListeners()
 		if (UCommonInputSubsystem* InputSubsystem = UCommonInputSubsystem::Get(LocalPlayer))
 		{
 			InputSubsystem->OnInputMethodChangedNative.Remove(InputMethodChangedHandle);
+		}
+		if (UArenaRoomChatSubsystem* Chat = LocalPlayer->GetSubsystem<UArenaRoomChatSubsystem>())
+		{
+			Chat->OnShortcutChanged.RemoveAll(this);
 		}
 	}
 	InputMethodChangedHandle.Reset();

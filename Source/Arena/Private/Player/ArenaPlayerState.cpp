@@ -8,13 +8,18 @@
 #include "AbilitySystem/ArenaCombatSet.h"
 #include "AbilitySystem/ArenaHealthSet.h"
 #include "Character/DEPRECATED_ABlasterCharacter.h"
+#include "Engine/LocalPlayer.h"
+#include "Engine/World.h"
 #include "GameFramework/GameplayMessageSubsystem.h"
+#include "GameFramework/PlayerController.h"
 #include "GameMode/ArenaLobbyGameMode.h"
+#include "GameState/ArenaGameState.h"
 #include "GameState/ArenaLobbyGameState.h"
 #include "Messages/ArenaVerbMessage.h"
 #include "Net/UnrealNetwork.h"
 #include "Player/ArenaPlayerController.h"
 #include "Player/ArenaProgressionComponent.h"
+#include "System/ArenaRoomChatSubsystem.h"
 
 AArenaPlayerState::AArenaPlayerState()
 {
@@ -35,6 +40,138 @@ void AArenaPlayerState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Ou
 
 	DOREPLIFETIME(AArenaPlayerState, MyTeamID);
 	DOREPLIFETIME(AArenaPlayerState, StatTags);
+	DOREPLIFETIME_CONDITION(AArenaPlayerState, bHasRoomChatSlot, COND_OwnerOnly);
+}
+
+void AArenaPlayerState::SeamlessTravelTo(APlayerState* NewPlayerState)
+{
+	Super::SeamlessTravelTo(NewPlayerState);
+
+	// Do not copy membership to inactive states kept by GameMode after a disconnect.
+	if (AArenaPlayerState* Next = Cast<AArenaPlayerState>(NewPlayerState))
+	{
+		Next->bHasRoomChatSlot = bHasRoomChatSlot;
+		Next->RoomChatRules = RoomChatRules;
+		bHasRoomChatSlot = false;
+	}
+}
+
+bool AArenaPlayerState::CanUseRoomChat() const
+{
+	const UWorld* World = GetWorld();
+	APlayerController* Controller = GetPlayerController();
+	if (!World || World->bIsTearingDown || World->IsInSeamlessTravel() || !World->NextURL.IsEmpty()
+		|| !IsValid(Controller) || Controller->PlayerState != this || !Controller->Player
+		|| IsInactive() || IsOnlyASpectator() || IsABot() || !bHasRoomChatSlot)
+	{
+		return false;
+	}
+
+	const AGameStateBase* State = World->GetGameState();
+	if (!State || !State->PlayerArray.Contains(this) || (HasAuthority() && !Controller->HasClientLoadedCurrentWorld()))
+	{
+		return false;
+	}
+	if (const AArenaLobbyGameState* Lobby = Cast<AArenaLobbyGameState>(State))
+	{
+		return !Lobby->IsLobbyClosed() && Lobby->HasLobbySlot(this);
+	}
+	return State->IsA<AArenaGameState>();
+}
+
+void AArenaPlayerState::ServerSendRoomChat_Implementation(const FString& Body)
+{
+	if (!CanUseRoomChat())
+	{
+		return;
+	}
+
+	FArenaRoomChatMessage Message;
+	Message.Body = Body;
+	const EArenaRoomChatResult Result = RoomChatRules.Accept(Message.Body, FPlatformTime::Seconds());
+	if (Result != EArenaRoomChatResult::Accepted)
+	{
+		ClientRoomChatRejected(Result);
+		return;
+	}
+
+	BroadcastRoomChat(MoveTemp(Message));
+}
+
+void AArenaPlayerState::AnnounceRoomChatJoin()
+{
+	if (HasAuthority() && CanUseRoomChat())
+	{
+		FArenaRoomChatMessage Message;
+		Message.Type = EArenaRoomChatMessageType::PlayerJoined;
+		BroadcastRoomChat(MoveTemp(Message));
+	}
+}
+
+void AArenaPlayerState::BroadcastRoomChat(FArenaRoomChatMessage Message)
+{
+	Message.SenderId = GetPlayerId();
+	Message.TeamId = GetTeamId();
+	Message.SenderName = GetPlayerName();
+
+	// Route once through each recipient's owning connection, including the listen host.
+	for (APlayerState* Player : GetWorld()->GetGameState()->PlayerArray)
+	{
+		AArenaPlayerState* Recipient = Cast<AArenaPlayerState>(Player);
+		if (IsValid(Recipient) && Recipient->CanUseRoomChat())
+		{
+			Recipient->ClientReceiveRoomChat(Message);
+		}
+	}
+}
+
+UArenaRoomChatSubsystem* AArenaPlayerState::GetLocalChat() const
+{
+	const APlayerController* Controller = GetPlayerController();
+	if (IsValid(Controller) && Controller->PlayerState == this)
+	{
+		return ULocalPlayer::GetSubsystem<UArenaRoomChatSubsystem>(Controller->GetLocalPlayer());
+	}
+	return nullptr;
+}
+
+void AArenaPlayerState::ClientInitialize(AController* C)
+{
+	Super::ClientInitialize(C);
+
+	if (UArenaRoomChatSubsystem* Chat = GetLocalChat())
+	{
+		for (const FArenaRoomChatMessage& Message : PendingRoomChat)
+		{
+			Chat->Receive(Message);
+		}
+		PendingRoomChat.Empty();
+	}
+}
+
+void AArenaPlayerState::ClientReceiveRoomChat_Implementation(const FArenaRoomChatMessage& Message)
+{
+	if (UArenaRoomChatSubsystem* Chat = GetLocalChat())
+	{
+		Chat->Receive(Message);
+	}
+	else if (!HasAuthority())
+	{
+		// The initial reliable RPC can precede the controller's replicated PlayerState reference.
+		if (PendingRoomChat.Num() == UArenaRoomChatSubsystem::MaxHistory)
+		{
+			PendingRoomChat.RemoveAt(0, 1, EAllowShrinking::No);
+		}
+		PendingRoomChat.Add(Message);
+	}
+}
+
+void AArenaPlayerState::ClientRoomChatRejected_Implementation(EArenaRoomChatResult Reason)
+{
+	if (UArenaRoomChatSubsystem* Chat = GetLocalChat())
+	{
+		Chat->OnRejected.Broadcast(Reason);
+	}
 }
 
 void AArenaPlayerState::RequestLobbySlot(int32 TeamId, int32 SlotIndex, FSimpleDelegate OnSlotTaken)

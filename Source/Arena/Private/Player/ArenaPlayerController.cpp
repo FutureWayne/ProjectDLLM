@@ -19,6 +19,7 @@
 #include "Player/ArenaPlayerState.h"
 #include "Player/ArenaLocalPlayer.h"
 #include "Settings/ArenaSettingsShared.h"
+#include "System/ArenaRoomChatSubsystem.h"
 #include "System/ArenaSystemStatics.h"
 #include "UserSettings/EnhancedInputUserSettings.h"
 
@@ -79,8 +80,18 @@ void AArenaPlayerController::ClientNotifyEnemyHit_Implementation(EArenaHitFeedba
 	}
 }
 
+bool AArenaPlayerController::IsRoomChatOpen() const
+{
+	const UArenaRoomChatSubsystem* Chat = ULocalPlayer::GetSubsystem<UArenaRoomChatSubsystem>(GetLocalPlayer());
+	return Chat && Chat->IsEditing();
+}
+
 void AArenaPlayerController::Input_AbilityInputTagPressed(FGameplayTag InputTag)
 {
+	if (IsRoomChatOpen())
+	{
+		return;
+	}
 	if (UArenaAbilitySystemComponent* ArenaASC = GetArenaAbilitySystemComponent())
 	{
 		ArenaASC->AbilityInputTagPressed(InputTag);
@@ -98,7 +109,7 @@ void AArenaPlayerController::Input_AbilityInputTagReleased(FGameplayTag InputTag
 void AArenaPlayerController::Input_Move(const FInputActionValue& InputActionValue)
 {
 	const AArenaGameState* GameState = GetWorld()->GetGameState<AArenaGameState>();
-	if (GameState && GameState->IsMatchFinaleGameplayInputBlocked())
+	if (IsRoomChatOpen() || (GameState && GameState->IsMatchFinaleGameplayInputBlocked()))
 	{
 		return;
 	}
@@ -138,7 +149,7 @@ void AArenaPlayerController::Input_LookGamepad(const FInputActionValue& InputAct
 void AArenaPlayerController::HandleLookInput(FVector2D Value, bool bGamepad)
 {
 	const AArenaGameState* GameState = GetWorld()->GetGameState<AArenaGameState>();
-	if (GameState && GameState->IsMatchFinaleGameplayInputBlocked())
+	if (IsRoomChatOpen() || (GameState && GameState->IsMatchFinaleGameplayInputBlocked()))
 	{
 		return;
 	}
@@ -302,7 +313,7 @@ void AArenaPlayerController::PostProcessInput(const float DeltaTime, const bool 
 {
 	if (UArenaAbilitySystemComponent* ArenaASC = GetArenaAbilitySystemComponent())
 	{
-		ArenaASC->ProcessAbilityInput(DeltaTime, bGamePaused);
+		ArenaASC->ProcessAbilityInput(DeltaTime, bGamePaused, IsRoomChatOpen());
 	}
 	
 	Super::PostProcessInput(DeltaTime, bGamePaused);

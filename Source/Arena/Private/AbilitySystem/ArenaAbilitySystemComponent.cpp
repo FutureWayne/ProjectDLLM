@@ -318,7 +318,7 @@ bool UArenaAbilitySystemComponent::IsUsingItemAbility() const
 	});
 }
 
-void UArenaAbilitySystemComponent::ProcessAbilityInput(float DeltaTime, bool bGamePaused)
+void UArenaAbilitySystemComponent::ProcessAbilityInput(float DeltaTime, bool bGamePaused, bool bChatOpen)
 {
 	if (HasMatchingGameplayTag(TAG_Gameplay_AbilityInputBlocked))
 	{
@@ -330,12 +330,12 @@ void UArenaAbilitySystemComponent::ProcessAbilityInput(float DeltaTime, bool bGa
 	AbilitiesToActivate.Reset();
 
 	const AArenaGameState* GameState = GetWorld() ? GetWorld()->GetGameState<AArenaGameState>() : nullptr;
-	if (GameState && GameState->IsMatchFinaleGameplayInputBlocked())
+	if (bChatOpen || (GameState && GameState->IsMatchFinaleGameplayInputBlocked()))
 	{
-		// Keep the scoreboard's existing press/release path, and release gameplay inputs already held at the transition.
+		// The finale keeps scoreboard input. Chat owns all keys, including Tab.
 		for (const FGameplayAbilitySpec& Spec : GetActivatableAbilities())
 		{
-			if (!Spec.GetDynamicSpecSourceTags().HasTagExact(TAG_Input_ShowScoreboard))
+			if (bChatOpen || !Spec.GetDynamicSpecSourceTags().HasTagExact(TAG_Input_ShowScoreboard))
 			{
 				InputPressedSpecHandles.Remove(Spec.Handle);
 				InputHeldSpecHandles.Remove(Spec.Handle);

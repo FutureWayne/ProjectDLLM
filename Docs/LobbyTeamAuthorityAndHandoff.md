@@ -93,5 +93,5 @@
   - 底部动作栏复用 `W_BottomActionBar` / `W_BoundActionButton`（父类扩展为兼容子类 `UArenaBoundActionButton`），通过 `/Game/UI/Menu/Lobby/DT_LobbyActions` 注册 CommonUI 动作（`LobbyControls`：`F1` / 手柄 `Y`；`LobbyLeave`：`ESC` / 手柄 `B`，标记为破坏性警示红；操作说明打开时切换为非破坏性 `LobbyCloseControls`）。
   - 操作说明页签复用 `W_HorizontalTabList`（`UArenaTabListWidgetBase`）与 `W_ArenaButtonTab`（`UArenaTabButtonBase`），并随 `UCommonInputSubsystem` 输入设备切换同步页签。
   - Windows 的 CommonInput 默认手柄为已注册的 `XSX`，用于设备未识别时的键帽回退。设备识别和玩家选择仍由 CommonInput 处理。主按钮可用时默认聚焦该按钮，否则聚焦非破坏性的 `LobbyControls`。底栏尚未完成构建时焦点暂留在大厅。按钮被复用时恢复控件类的默认聚焦设置。
-  - 大厅仅在聚焦到对应按钮时响应回车或空格。操作说明打开期间，房主也无法触发底层开局按钮。
+  - 大厅主界面的 Enter 优先打开[房间聊天](RoomChat.md)，键鼠模式在底栏的操作说明和离房之间显示来自 `DT_UniversalActions` 的 `RoomChat` 动作，点击也可以打开聊天。空格、鼠标和手柄继续操作准备、开局和席位。聊天输入期间 Esc 取消输入。操作说明和确认弹窗保留自己的确认与返回行为，房主无法触发底层开局按钮。
   - 退出大厅统一经 `UCommonMessagingSubsystem::ShowConfirmation` 弹出通用确认框。房主确认后走 `AArenaLobbyGameMode::TryCloseLobbyByHost` 关闭房间、断开访客、停止广播并销毁会话，再返回 `FrontEndMapReference`。访客确认后先调用 `UCommonSessionSubsystem::MarkWorldVoluntarilyLeaving` 与 `CleanUpSessions()` 再跳转 `FrontEndMapReference`。取消退出或关闭操作说明后恢复默认安全焦点。倒计时期间仍可退出，开始切图后不再响应退出操作。
