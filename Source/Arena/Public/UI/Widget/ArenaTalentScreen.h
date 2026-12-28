@@ -61,7 +61,9 @@ protected:
 	virtual void NativeOnDeactivated() override;
 	virtual void NativeDestruct() override;
 	virtual UWidget* NativeGetDesiredFocusTarget() const override;
+	virtual FReply NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKeyEvent& Event) override;
 	virtual FReply NativeOnKeyDown(const FGeometry& Geometry, const FKeyEvent& Event) override;
+	virtual FReply NativeOnMouseButtonDown(const FGeometry& Geometry, const FPointerEvent& Event) override;
 
 	/** The WBP chooses how to distinguish purchasable, owned and unavailable nodes. */
 	UFUNCTION(BlueprintImplementableEvent, Category = "Arena|Progression")
@@ -73,6 +75,18 @@ private:
 
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UTextBlock> KitText;
+
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<UTextBlock> PrimaryKey;
+
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<UTextBlock> SecondaryKey;
+
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<UTextBlock> MobilityKey;
+
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<UTextBlock> DeploymentKey;
 
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UTextBlock> DetailTitle;
@@ -96,6 +110,7 @@ private:
 	FTimerHandle InventoryRefresh;
 	FDelegateHandle ShopHandle;
 	FDelegateHandle InputHandle;
+	FDelegateHandle InputMethodHandle;
 	TWeakObjectPtr<UCommonGameDialog> Dialog;
 	TWeakObjectPtr<UArenaMenuNavButton> FocusTarget;
 	TMap<FName, TWeakObjectPtr<UArenaMenuNavButton>> Buttons;
@@ -103,7 +118,9 @@ private:
 	FName Confirming;
 	FName Pending;
 
+	UFUNCTION()
 	void Refresh();
+
 	void Inspect(FName Id);
 	void SelectNode(FName Id);
 	void ReceiveResult(FName Id, EArenaPurchaseResult Result);

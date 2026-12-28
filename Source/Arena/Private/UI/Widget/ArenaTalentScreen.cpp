@@ -8,11 +8,14 @@
 #include "Blueprint/WidgetTree.h"
 #include "Character/ArenaCharacter.h"
 #include "Character/ArenaHealthComponent.h"
+#include "CommonInputSubsystem.h"
+#include "CommonInputTypeEnum.h"
 #include "Components/Image.h"
 #include "Components/TextBlock.h"
 #include "Containers/ContainerAllocationPolicies.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
+#include "EnhancedInputSubsystems.h"
 #include "GameFramework/GameplayMessageSubsystem.h"
 #include "GameFramework/PlayerController.h"
 #include "GameplayTagContainer.h"
@@ -26,6 +29,7 @@
 #include "Player/ArenaPlayerState.h"
 #include "Player/ArenaProgressionComponent.h"
 #include "TimerManager.h"
+#include "UI/ArenaCombatInput.h"
 #include "UI/ArenaMenuNavButton.h"
 #include "UI/ArenaUIMessaging.h"
 
@@ -33,6 +37,28 @@
 
 namespace
 {
+	FText GetSlotKey(APlayerController* Player, EArenaTalentSlot Slot)
+	{
+		switch (Slot)
+		{
+		case EArenaTalentSlot::Primary:
+			return ArenaCombatInput::GetKeyLabel(Player, ArenaGameplayTags::InputTag_GrenadePrimary);
+		case EArenaTalentSlot::Secondary:
+			return ArenaCombatInput::GetKeyLabel(Player, ArenaGameplayTags::InputTag_GrenadeSpecial);
+		case EArenaTalentSlot::Mobility:
+			return ArenaCombatInput::GetKeyLabel(Player, ArenaGameplayTags::InputTag_Mobility);
+		case EArenaTalentSlot::Deployment:
+			return ArenaCombatInput::GetKeyLabel(Player, ArenaGameplayTags::InputTag_Deploy);
+		default:
+			return FText::GetEmpty();
+		}
+	}
+
+	FText DescribeTalent(APlayerController* Player, const FArenaTalentNode& Node)
+	{
+		return FText::FormatNamed(Node.Description, TEXT("Key"), GetSlotKey(Player, Node.Slot));
+	}
+
 	FText Explain(EArenaPurchaseResult Result)
 	{
 		switch (Result)
@@ -296,18 +322,19 @@ FText UArenaProgressionHint::GetHint(const AArenaCharacter* Character) const
 	{
 		if (Source->CanOpenTalentTree())
 		{
+			const FText Key = ArenaCombatInput::GetKeyLabel(GetOwningPlayer(), ArenaGameplayTags::InputTag_OpenLoadoutMenu);
 			if (Source->HasTrainingAccess())
 			{
 				if (Source->HasBlockedTrainingRefund())
 				{
-					return FText::Format(LOCTEXT("GymRefundBlocked", "Charge {0}  /  H  Talents  ·  Loadout changed. Respawn to refund."),
-						FText::AsNumber(Source->GetSnapshot().Balance));
+					return FText::Format(LOCTEXT("GymRefundBlocked", "CP {0} · {1} Talents · Respawn to refund"),
+						FText::AsNumber(Source->GetSnapshot().Balance), Key);
 				}
-				Tip = LOCTEXT("GymHint", "H  Talents   ·   Touch orbs for charge");
+				Tip = FText::Format(LOCTEXT("GymHint", "{0} Talents   ·   Touch orbs"), Key);
 			}
 			else
 			{
-				Tip = LOCTEXT("OpenMenu", "H  Open talents");
+				Tip = FText::Format(LOCTEXT("OpenMenu", "{0}  Open talents"), Key);
 			}
 		}
 		else if (ObservedASC.IsValid() && !ObservedASC->HasMatchingGameplayTag(ArenaGameplayTags::Gameplay_Progression_CanShop))
@@ -386,6 +413,14 @@ void UArenaTalentScreen::NativeOnActivated()
 	InputHandle = ObservedASC->RegisterGameplayTagEvent(TAG_Gameplay_AbilityInputBlocked).AddWeakLambda(this, RefreshAccess);
 	ObservedASC->OnCombatActionChanged.AddUObject(this, &ThisClass::Refresh);
 	ObservedController = GetOwningPlayer();
+	if (auto* Input = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(GetOwningLocalPlayer()))
+	{
+		Input->ControlMappingsRebuiltDelegate.AddUniqueDynamic(this, &ThisClass::Refresh);
+	}
+	if (auto* CommonInput = UCommonInputSubsystem::Get(GetOwningLocalPlayer()))
+	{
+		InputMethodHandle = CommonInput->OnInputMethodChangedNative.AddWeakLambda(this, [this](ECommonInputType) { Refresh(); });
+	}
 	ObservedController->OnPossessedPawnChanged.AddUniqueDynamic(this, &ThisClass::HandlePawnChanged);
 	ObservedInventory = ObservedController->FindComponentByClass<UArenaInventoryManagerComponent>();
 	if (ObservedInventory.IsValid() && UGameplayMessageSubsystem::HasInstance(this))
@@ -447,9 +482,15 @@ void UArenaTalentScreen::Refresh()
 	const FArenaProgressionSnapshot& State = Source->GetSnapshot();
 	BalanceText->SetText(FText::AsNumber(State.Balance));
 	FTalentKitView Kit(*Source, ObservedInventory.Get());
-	KitText->SetText(FText::Format(LOCTEXT("Equipped", "LMB  {0}     /     RMB  {1}     /     Shift  {2}     /     Q  {3}"),
-		Kit.DescribeSlot(EArenaTalentSlot::Primary), Kit.DescribeSlot(EArenaTalentSlot::Secondary),
-		Kit.DescribeSlot(EArenaTalentSlot::Mobility), Kit.DescribeSlot(EArenaTalentSlot::Deployment)));
+	const auto UpdateBinding = [this, &Kit](EArenaTalentSlot TalentSlot, UTextBlock* KeyLabel)
+	{
+		const FText Key = GetSlotKey(GetOwningPlayer(), TalentSlot);
+		KeyLabel->SetText(Key);
+		return FText::Format(LOCTEXT("SlotBinding", "{0}  {1}"), Key, Kit.DescribeSlot(TalentSlot));
+	};
+	KitText->SetText(FText::Format(LOCTEXT("Equipped", "{0}     /     {1}     /     {2}     /     {3}"),
+		UpdateBinding(EArenaTalentSlot::Primary, PrimaryKey), UpdateBinding(EArenaTalentSlot::Secondary, SecondaryKey),
+		UpdateBinding(EArenaTalentSlot::Mobility, MobilityKey), UpdateBinding(EArenaTalentSlot::Deployment, DeploymentKey)));
 	if (UTextBlock* Rule = Cast<UTextBlock>(GetWidgetFromName(TEXT("ScoreRule"))))
 	{
 		Rule->SetText(FText::Format(Source->HasTrainingAccess() ?
@@ -553,7 +594,7 @@ void UArenaTalentScreen::Inspect(FName Id)
 
 	DetailTitle->SetText(FText::Format(LOCTEXT("Details", "{0}   /   {1} CP   /   {2}"),
 		Node->Title, FText::AsNumber(Node->Cost), Reason));
-	DetailText->SetText(Node->Description);
+	DetailText->SetText(DescribeTalent(GetOwningPlayer(), *Node));
 }
 
 void UArenaTalentScreen::SelectNode(FName Id)
@@ -589,7 +630,8 @@ void UArenaTalentScreen::SelectNode(FName Id)
 	}
 	UCommonGameDialogDescriptor* Descriptor = UCommonGameDialogDescriptor::CreateConfirmationYesNo(
 		FText::Format(LOCTEXT("Confirm", "Unlock  {0}"), Node->Title),
-		FText::Format(Body, Node->Description, FText::AsNumber(Node->Cost), FText::AsNumber(State.Balance - Node->Cost)));
+		FText::Format(Body, DescribeTalent(GetOwningPlayer(), *Node),
+			FText::AsNumber(Node->Cost), FText::AsNumber(State.Balance - Node->Cost)));
 	Descriptor->ButtonActions[0].OptionalDisplayText = LOCTEXT("Buy", "Confirm purchase");
 	Descriptor->ButtonActions[1].OptionalDisplayText = LOCTEXT("Cancel", "Cancel");
 	Confirming = Id;
@@ -633,6 +675,15 @@ void UArenaTalentScreen::ReceiveResult(FName Id, EArenaPurchaseResult Result)
 
 void UArenaTalentScreen::UnbindSource()
 {
+	if (auto* Input = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(GetOwningLocalPlayer()))
+	{
+		Input->ControlMappingsRebuiltDelegate.RemoveDynamic(this, &ThisClass::Refresh);
+	}
+	if (auto* CommonInput = UCommonInputSubsystem::Get(GetOwningLocalPlayer()))
+	{
+		CommonInput->OnInputMethodChangedNative.Remove(InputMethodHandle);
+	}
+	InputMethodHandle.Reset();
 	InventoryListener.Unregister();
 	if (UWorld* World = GetWorld())
 	{
@@ -718,13 +769,29 @@ UWidget* UArenaTalentScreen::NativeGetDesiredFocusTarget() const
 	return FocusTarget.IsValid() ? FocusTarget.Get() : ExitButton.Get();
 }
 
-FReply UArenaTalentScreen::NativeOnKeyDown(const FGeometry& Geometry, const FKeyEvent& Event)
+FReply UArenaTalentScreen::NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKeyEvent& Event)
 {
-	if (!Event.IsRepeat() && Event.GetKey() == EKeys::H)
+	// CommonUI owns the focused menu, so a second press may never reach the ability.
+	if (!Event.IsRepeat() && ArenaCombatInput::GetKeys(GetOwningPlayer(), ArenaGameplayTags::InputTag_OpenLoadoutMenu).Contains(Event.GetKey()))
 	{
 		CloseShop();
 		return FReply::Handled();
 	}
+	return Super::NativeOnPreviewKeyDown(Geometry, Event);
+}
+
+FReply UArenaTalentScreen::NativeOnMouseButtonDown(const FGeometry& Geometry, const FPointerEvent& Event)
+{
+	if (ArenaCombatInput::GetKeys(GetOwningPlayer(), ArenaGameplayTags::InputTag_OpenLoadoutMenu).Contains(Event.GetEffectingButton()))
+	{
+		CloseShop();
+		return FReply::Handled();
+	}
+	return Super::NativeOnMouseButtonDown(Geometry, Event);
+}
+
+FReply UArenaTalentScreen::NativeOnKeyDown(const FGeometry& Geometry, const FKeyEvent& Event)
+{
 	if (!Event.IsRepeat() && (Event.GetKey() == EKeys::Enter || Event.GetKey() == EKeys::SpaceBar))
 	{
 		if (ExitButton->HasAnyUserFocus() || ExitButton->HasFocusedDescendants())

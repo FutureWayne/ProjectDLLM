@@ -29,6 +29,7 @@ protected:
 	UFUNCTION(BlueprintNativeEvent, Category = "Arena|HUD")
 	void PresentHint(const FText& Text);
 
+	UFUNCTION()
 	void Refresh();
 
 private:
@@ -47,6 +48,7 @@ private:
 	TWeakObjectPtr<AArenaCharacter> Avatar;
 	TWeakObjectPtr<AArenaPlayerState> PlayerState;
 	TWeakObjectPtr<AArenaGameState> Game;
+	FDelegateHandle InputMethodHandle;
 	FDelegateHandle BlockedHandle;
 	FDelegateHandle InputBlockedHandle;
 	bool bHUDVisible = true;

@@ -7,13 +7,18 @@
 #include "ArenaGameplayTags.h"
 #include "Character/ArenaCharacter.h"
 #include "Character/ArenaHealthComponent.h"
+#include "CommonInputSubsystem.h"
+#include "CommonInputTypeEnum.h"
 #include "CommonLocalPlayer.h"
+#include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
+#include "EnhancedInputSubsystems.h"
 #include "GameFramework/PlayerController.h"
 #include "GameState/ArenaGameState.h"
 #include "Inventory/ArenaShurikenItemInstance.h"
 #include "Inventory/ArenaTacticalGrenadeItemInstance.h"
 #include "Player/ArenaPlayerState.h"
+#include "UI/ArenaCombatInput.h"
 
 #define LOCTEXT_NAMESPACE "ArenaCombatHint"
 
@@ -27,6 +32,14 @@ void UArenaCombatHint::StartObserving()
 	}
 
 	Controller = Player;
+	if (auto* Input = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(Player->GetLocalPlayer()))
+	{
+		Input->ControlMappingsRebuiltDelegate.AddUniqueDynamic(this, &ThisClass::Refresh);
+	}
+	if (auto* CommonInput = UCommonInputSubsystem::Get(Player->GetLocalPlayer()))
+	{
+		InputMethodHandle = CommonInput->OnInputMethodChangedNative.AddWeakLambda(this, [this](ECommonInputType) { Refresh(); });
+	}
 	Local = Cast<UCommonLocalPlayer>(Player->GetLocalPlayer());
 	if (Local.IsValid())
 	{
@@ -41,6 +54,15 @@ void UArenaCombatHint::StartObserving()
 
 void UArenaCombatHint::StopObserving()
 {
+	if (auto* Input = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(GetOwningLocalPlayer()))
+	{
+		Input->ControlMappingsRebuiltDelegate.RemoveDynamic(this, &ThisClass::Refresh);
+	}
+	if (auto* CommonInput = UCommonInputSubsystem::Get(GetOwningLocalPlayer()))
+	{
+		CommonInput->OnInputMethodChangedNative.Remove(InputMethodHandle);
+	}
+	InputMethodHandle.Reset();
 	if (Local.IsValid())
 	{
 		Local->OnPlayerStateSet.RemoveAll(this);
@@ -191,7 +213,8 @@ FText UArenaCombatHint::GetHint(const AArenaCharacter* Character) const
 {
 	if (UArenaGameplayAbility_Dash::CanReturnFromDash(Character))
 	{
-		return LOCTEXT("DashAgain", "Press Shift again to return");
+		return FText::Format(LOCTEXT("DashAgain", "Press {0} again to return"),
+			ArenaCombatInput::GetKeyLabel(Controller.Get(), ArenaGameplayTags::InputTag_Mobility));
 	}
 
 	// Prioritize the short return window and the live fuse over a persistent blade command.
@@ -202,11 +225,13 @@ FText UArenaCombatHint::GetHint(const AArenaCharacter* Character) const
 		{
 			if (Command.Action == EArenaTacticalAction::Suspend)
 			{
-				return LOCTEXT("SuspendNow", "RMB  Suspend grenade");
+				return FText::Format(LOCTEXT("SuspendNow", "{0}  Suspend grenade"),
+					ArenaCombatInput::GetKeyLabel(Controller.Get(), ArenaGameplayTags::InputTag_GrenadeSpecial));
 			}
 			if (Command.Action == EArenaTacticalAction::Detonate)
 			{
-				return LOCTEXT("DetonateNow", "RMB  Detonate early");
+				return FText::Format(LOCTEXT("DetonateNow", "{0}  Detonate early"),
+					ArenaCombatInput::GetKeyLabel(Controller.Get(), ArenaGameplayTags::InputTag_GrenadeSpecial));
 			}
 		}
 	}
@@ -216,11 +241,13 @@ FText UArenaCombatHint::GetHint(const AArenaCharacter* Character) const
 		const EArenaBladeAction Action = Primary->GetCommand().Action;
 		if (Action == EArenaBladeAction::Recall)
 		{
-			return LOCTEXT("RecallNow", "LMB  Recall shuriken");
+			return FText::Format(LOCTEXT("RecallNow", "{0}  Recall shuriken"),
+				ArenaCombatInput::GetKeyLabel(Controller.Get(), ArenaGameplayTags::InputTag_GrenadePrimary));
 		}
 		if (Action == EArenaBladeAction::Bonus)
 		{
-			return LOCTEXT("BonusNow", "LMB  Throw an extra shuriken");
+			return FText::Format(LOCTEXT("BonusNow", "{0}  Throw an extra shuriken"),
+				ArenaCombatInput::GetKeyLabel(Controller.Get(), ArenaGameplayTags::InputTag_GrenadePrimary));
 		}
 	}
 	return FText::GetEmpty();

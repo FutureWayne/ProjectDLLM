@@ -10,10 +10,12 @@
 #include "AbilitySystem/Phases/ArenaGamePhaseSubsystem.h"
 #include "Actor/ArenaGroundAreaEffect.h"
 #include "ArenaGameplayTags.h"
+#include "AssetRegistry/IAssetRegistry.h"
 #include "Character/ArenaCharacter.h"
 #include "CollisionQueryParams.h"
 #include "Character/ArenaHealthComponent.h"
 #include "CommonButtonBase.h"
+#include "Components/BoxComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/DynamicEntryBox.h"
 #include "Components/Image.h"
@@ -23,19 +25,24 @@
 #include "Editor.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
+#include "Engine/LocalPlayer.h"
 #include "Engine/Texture.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "EnhancedInputSubsystems.h"
 #include "Equipment/ArenaEquipmentDefinition.h"
 #include "Equipment/ArenaEquipmentInstance.h"
 #include "Equipment/ArenaEquipmentManagerComponent.h"
 #include "Framework/Application/SlateApplication.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/GameStateBase.h"
+#include "GameFramework/ProjectileMovementComponent.h"
 #include "GameplayEffect.h"
 #include "GameState/ArenaGameState.h"
 #include "HAL/IConsoleManager.h"
 #include "ImageUtils.h"
+#include "Input/ArenaInputConfig.h"
+#include "InputAction.h"
 #include "InputKeyEventArgs.h"
 #include "Inventory/ArenaInventoryItemDefinition.h"
 #include "Inventory/ArenaInventoryItemInstance.h"
@@ -61,6 +68,7 @@
 #include "Tests/AutomationEditorCommon.h"
 #include "UI/ArenaConfirmationScreen.h"
 #include "UI/Widget/ArenaTalentScreen.h"
+#include "UserSettings/EnhancedInputUserSettings.h"
 #include "Weapon/ArenaDeploymentDefinitionData.h"
 #include "Weapon/ArenaGrenadeDefinitionData.h"
 #include "Weapon/ArenaReturningShuriken.h"
@@ -442,6 +450,8 @@ namespace ArenaProgressionNetwork
 	{
 		Room,
 		Cards,
+		MenuBinding,
+		LateGrenade,
 		InventoryCommands,
 		DedicatedCommands,
 		DelayedPassive,
@@ -456,7 +466,7 @@ namespace ArenaProgressionNetwork
 		FCheckMatch(FAutomationTestBase* InTest, EMatchScenario Scenario)
 			: Test(InTest)
 			, bUpgrades(Scenario == EMatchScenario::Upgrades || Scenario == EMatchScenario::FullKit)
-			, bCards(Scenario == EMatchScenario::Cards)
+			, MatchScenario(Scenario)
 			, bDelayedPassive(Scenario == EMatchScenario::DelayedPassive)
 			, bCommands(Scenario == EMatchScenario::InventoryCommands || Scenario == EMatchScenario::DedicatedCommands)
 			, bDedicated(Scenario == EMatchScenario::DedicatedCommands)
@@ -466,6 +476,7 @@ namespace ArenaProgressionNetwork
 
 		virtual ~FCheckMatch()
 		{
+			RestoreMenuBinding();
 			if (ObservedShop.IsValid())
 			{
 				ObservedShop->OnPurchaseCompleted.Remove(PurchaseHook);
@@ -608,7 +619,15 @@ namespace ArenaProgressionNetwork
 				return false;
 			}
 
-			if (bCards)
+			if (MatchScenario == EMatchScenario::LateGrenade)
+			{
+				return bReady && CheckLateGrenade(Host, Remote, Local, Wait);
+			}
+			if (MatchScenario == EMatchScenario::MenuBinding)
+			{
+				return bReady && ClientShop->CanShop() && CheckMenuBinding(Local, ClientShop->GetDefinition(), Wait);
+			}
+			if (MatchScenario == EMatchScenario::Cards)
 			{
 				return bReady && CheckCardLifecycle(Remote, Local);
 			}
@@ -628,7 +647,7 @@ namespace ArenaProgressionNetwork
 			const FGameplayTag MenuOpen = ArenaGameplayTags::Ability_Type_Interface_OpenTalentTree;
 			const bool bChamberTags = RemoteASC->HasMatchingGameplayTag(ShopTag) && RemoteASC->HasMatchingGameplayTag(TAG_Gameplay_DamageImmunity) &&
 				LocalASC->HasMatchingGameplayTag(ShopTag) && LocalASC->HasMatchingGameplayTag(TAG_Gameplay_DamageImmunity);
-			if (bHDown)
+			if (bMenuKeyDown)
 			{
 				SetMenuKey(Local, IE_Released);
 			}
@@ -1300,6 +1319,195 @@ namespace ArenaProgressionNetwork
 		}
 
 	private:
+		bool CheckLateGrenade(AArenaPlayerController* Host, AArenaPlayerController* Remote, AArenaPlayerController* Local, double Wait)
+		{
+			const auto* Shop = Host->GetArenaPlayerState()->GetProgression();
+			const auto* Definition = Shop->Resolve(EArenaTalentSlot::Secondary).Grenade;
+			const FVector View = Remote->GetPawn()->GetActorLocation();
+			if (Stage == 0)
+			{
+				// No channel exists when the host launches outside this connection's relevancy range.
+				const FTransform Launch(FRotator::ZeroRotator, View + FVector(0, 0, 100000));
+				LateGrenade = Cast<AArenaTacticalGrenade>(UArenaSystemStatics::SpawnGrenadeByGrenadeDefinition(
+					Host, Launch, Definition, Host->GetArenaPlayerState(), Host->GetPawn()));
+				if (!Test->TestTrue(TEXT("The launch is outside the remote player's relevancy range"), LateGrenade.IsValid() &&
+					!LateGrenade->IsNetRelevantFor(Remote, Remote->GetViewTarget(), View)))
+				{
+					return true;
+				}
+				Next();
+				return false;
+			}
+
+			if (!LateGrenade.IsValid())
+			{
+				Test->AddError(TEXT("The authoritative grenade expired before the late proxy was checked"));
+				return true;
+			}
+			if (Stage == 1)
+			{
+				if (Wait < 0.25)
+				{
+					return false;
+				}
+				Test->TestFalse(TEXT("The client missed the launch multicast"), bool(TActorIterator<AArenaTacticalGrenade>(Local->GetWorld())));
+				LateGrenade->SetActorLocation(View + FVector(0, 0, 1800), false, nullptr, ETeleportType::TeleportPhysics);
+				LateGrenade->ForceNetUpdate();
+				Next();
+				return false;
+			}
+			for (AArenaTacticalGrenade* Proxy : TActorRange<AArenaTacticalGrenade>(Local->GetWorld()))
+			{
+				if (Proxy->GetGrenadeDefinitionData() == Definition && Proxy->HasActorBegunPlay())
+				{
+					const auto* Movement = Proxy->FindComponentByClass<UProjectileMovementComponent>();
+					const auto* Box = Proxy->FindComponentByClass<UBoxComponent>();
+					const auto* ServerMovement = LateGrenade->FindComponentByClass<UProjectileMovementComponent>();
+					const auto* ServerBox = LateGrenade->FindComponentByClass<UBoxComponent>();
+					Test->TestTrue(TEXT("The server still simulates flight and collision"),
+						ServerMovement && ServerMovement->IsActive() && ServerBox && ServerBox->IsCollisionEnabled());
+					Test->TestTrue(TEXT("A late proxy never simulates flight locally"), Movement && !Movement->IsActive());
+					Test->TestTrue(TEXT("A late proxy has no local collision"), Box && Box->GetCollisionEnabled() == ECollisionEnabled::NoCollision);
+					Test->TestEqual(TEXT("Initial replication carries the launch team"), Proxy->GetThrowerTeamId(), Host->GetArenaPlayerState()->GetTeamId());
+					return true;
+				}
+			}
+			return false;
+		}
+
+		void RestoreMenuBinding()
+		{
+			if (UEnhancedInputUserSettings* Settings = MenuSettings.Get())
+			{
+				FGameplayTagContainer Failures;
+				for (const FMapPlayerKeyArgs& Binding : OriginalBindings)
+				{
+					Settings->MapPlayerKey(Binding, Failures);
+					Test->TestTrue(TEXT("The original input binding was restored"), Failures.IsEmpty());
+				}
+				OriginalBindings.Reset();
+				MenuSettings.Reset();
+			}
+		}
+
+		bool CheckMenuBinding(AArenaPlayerController* Local, const UArenaProgressionDefinition* Definition, double Wait)
+		{
+			auto* Input = Local->GetLocalPlayer()->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>();
+			const auto* Config = Local->GetInputConfig();
+			const auto* Action = Config ? Config->FindAbilityInputActionForTag(ArenaGameplayTags::InputTag_OpenLoadoutMenu) : nullptr;
+			const auto* ASC = Local->GetArenaAbilitySystemComponent();
+			auto* Screen = Active<UArenaTalentScreen>(Local->GetWorld());
+			if (Stage == 0)
+			{
+				UEnhancedInputUserSettings* Settings = Input ? Input->GetUserSettings() : nullptr;
+				const auto* Profile = Settings ? Settings->GetActiveKeyProfile() : nullptr;
+				const auto* Mobility = Config ? Config->FindAbilityInputActionForTag(ArenaGameplayTags::InputTag_Mobility) : nullptr;
+				if (!Test->TestTrue(TEXT("The owner has mappable menu and mobility actions"), Profile && Action && Mobility))
+				{
+					return true;
+				}
+				MenuSettings = Settings;
+				const auto Remap = [this, Profile, Settings](const UInputAction* Target, FKey OldKey, FKey NewKey)
+				{
+					for (const auto& Pair : Profile->GetPlayerMappingRows())
+					{
+						for (const FPlayerKeyMapping& Mapping : Pair.Value.Mappings)
+						{
+							if (Mapping.GetAssociatedInputAction() == Target && Mapping.GetCurrentKey() == OldKey)
+							{
+								FMapPlayerKeyArgs Binding;
+								Binding.MappingName = Pair.Key;
+								Binding.HardwareDeviceId = Mapping.GetHardwareDeviceId().HardwareDeviceIdentifier;
+								Binding.Slot = Mapping.GetSlot();
+								Binding.NewKey = OldKey;
+								OriginalBindings.Add(Binding);
+								Binding.NewKey = NewKey;
+								FGameplayTagContainer Failures;
+								Settings->MapPlayerKey(Binding, Failures);
+								return Failures.IsEmpty();
+							}
+						}
+					}
+					return false;
+				};
+				if (!Test->TestTrue(TEXT("Remap the two default slots"),
+					Remap(Action, EKeys::H, EKeys::B) && Remap(Mobility, EKeys::LeftShift, EKeys::J)))
+				{
+					return true;
+				}
+				FModifyContextOptions Options;
+				Options.bForceImmediately = true;
+				Input->RequestRebuildControlMappings(Options);
+				const TArray<FKey> Keys = Input->QueryKeysMappedToAction(Action);
+				if (!Test->TestTrue(TEXT("The active profile replaces H with B"), Keys.Contains(EKeys::B) && !Keys.Contains(EKeys::H)))
+				{
+					return true;
+				}
+				Next();
+				return false;
+			}
+			if (Wait < 0.35)
+			{
+				return false;
+			}
+			switch (Stage)
+			{
+			case 1:
+				{
+					const FString ExpectedTip = FText::Format(NSLOCTEXT("ArenaTalentScreen", "OpenMenu", "{0}  Open talents"),
+						EKeys::B.GetDisplayName(false)).ToString();
+					bool bPromptUpdated = false;
+					for (TObjectIterator<UArenaProgressionHint> It; It; ++It)
+					{
+						if (It->GetWorld() == Local->GetWorld() && It->GetOwningPlayer() == Local && It->IsInViewport())
+						{
+							const auto* Text = Cast<UTextBlock>(It->GetWidgetFromName(TEXT("ProgressionText")));
+							bPromptUpdated |= Text && Text->GetText().ToString().Contains(ExpectedTip, ESearchCase::CaseSensitive);
+						}
+					}
+					Test->TestTrue(TEXT("The active HUD refreshes after remapping"), bPromptUpdated);
+					Capture(Local->GetWorld(), TEXT("RemappedHint"));
+					SetMenuKey(Local, IE_Pressed, EKeys::B);
+					Next();
+					return false;
+				}
+			case 2:
+				{
+					SetMenuKey(Local, IE_Released, EKeys::B);
+					if (!Test->TestTrue(TEXT("B opens the talent tree"), Screen && IsTalentTreeActive(ASC)))
+					{
+						return true;
+					}
+					const auto* Header = Cast<UTextBlock>(Screen->GetWidgetFromName(TEXT("MobilityKey")));
+					const auto* Kit = Cast<UTextBlock>(Screen->GetWidgetFromName(TEXT("KitText")));
+					const FText KeyName = EKeys::J.GetDisplayName(false);
+					Test->TestTrue(TEXT("The mobility header and kit both show J"),
+						Header && Kit && Header->GetText().EqualTo(KeyName) && Kit->GetText().ToString().Contains(KeyName.ToString(), ESearchCase::CaseSensitive));
+					if (!Definition || !NavigateTo(Screen, Definition, TEXT("Roll"), EKeys::J))
+					{
+						return true;
+					}
+					PressKey(EKeys::H);
+					Next();
+					return false;
+				}
+			case 3:
+				if (!Test->TestTrue(TEXT("Unbound H leaves the tree open"), Screen && IsTalentTreeActive(ASC)))
+				{
+					return true;
+				}
+				Capture(Local->GetWorld(), TEXT("RemappedTree"));
+				PressKey(EKeys::B);
+				Next();
+				return false;
+			default:
+				Test->TestTrue(TEXT("The new key closes the tree and releases combat input"),
+					!Screen && !IsTalentTreeActive(ASC) && !ASC->HasMatchingGameplayTag(ArenaGameplayTags::Gameplay_CombatInputBlocked));
+				RestoreMenuBinding();
+				return true;
+			}
+		}
+
 		void CheckCards(AArenaPlayerController* Local, const UArenaInventoryManagerComponent* Inventory, bool bEmpty, bool bCooling,
 			bool bHasSkills = false, bool bSkillsCooling = false)
 		{
@@ -1333,8 +1541,10 @@ namespace ArenaProgressionNetwork
 					*Slot.ToString(), *GetNameSafe(Source), *GetNameSafe(Bound), *GetNameSafe(Texture), bCharging);
 				Test->AddInfo(Label);
 				Test->TestTrue(Label + TEXT(" binds the current item"), Bound == Source && (bShouldLock ? !Source : IsValid(Source)));
-				Test->TestTrue(Label + TEXT(" shows the slot lock or the current item icon"), Texture &&
-					(bShouldLock ? Texture->GetFName() == TEXT("T_Locked_128x128") : Icon && Texture == Icon->Brush.GetResourceObject()));
+				if (!bShouldLock)
+				{
+					Test->TestTrue(Label + TEXT(" binds the current item icon"), Texture && Icon && Texture == Icon->Brush.GetResourceObject());
+				}
 				const float Glyph = Material->K2_GetScalarParameterValue(TEXT("Glyph"));
 				Test->TestTrue(Label + TEXT(" shows the lock only on empty slots"), bShouldLock ? Glyph < -0.5f : Glyph >= 0.f);
 				Test->TestEqual(Label + TEXT(" preserves charging"), bCharging, bGrenade ? bCooling && Slot == TAG_GrenadeSlot_1 : bSkillsCooling);
@@ -1956,11 +2166,11 @@ namespace ArenaProgressionNetwork
 				Effect->Spec.Def->GetGrantedTags().HasTagExact(TAG_Gameplay_DamageImmunity));
 		}
 
-		void SetMenuKey(AArenaPlayerController* Local, EInputEvent Event)
+		void SetMenuKey(AArenaPlayerController* Local, EInputEvent Event, const FKey& Key = EKeys::H)
 		{
 			Local->InputKey(FInputKeyEventArgs(Local->GetWorld()->GetGameViewport()->Viewport, FInputDeviceId::CreateFromInternalId(0),
-				EKeys::H, Event, FPlatformTime::Cycles64()));
-			bHDown = Event == IE_Pressed;
+				Key, Event, FPlatformTime::Cycles64()));
+			bMenuKeyDown = Event == IE_Pressed;
 		}
 
 		void RequestBounce(UArenaProgressionComponent* Shop)
@@ -2866,7 +3076,7 @@ namespace ArenaProgressionNetwork
 			FSlateApplication::Get().ProcessKeyUpEvent(Event);
 		}
 
-		bool NavigateTo(UArenaTalentScreen* Screen, const UArenaProgressionDefinition* Definition, FName Id) const
+		bool NavigateTo(UArenaTalentScreen* Screen, const UArenaProgressionDefinition* Definition, FName Id, const FKey& MobilityKey = EKeys::LeftShift) const
 		{
 			UWidget* Button = Screen->GetWidgetFromName(FName(*(TEXT("Node_") + Id.ToString())));
 			const auto* Detail = Cast<UTextBlock>(Screen->GetWidgetFromName(TEXT("DetailText")));
@@ -2876,8 +3086,10 @@ namespace ArenaProgressionNetwork
 				return false;
 			}
 			FSlateApplication::Get().SetKeyboardFocus(Button->GetCachedWidget(), EFocusCause::Navigation);
+			const FText Expected = Node->Slot == EArenaTalentSlot::Mobility ?
+				FText::FormatNamed(Node->Description, TEXT("Key"), MobilityKey.GetDisplayName(false)) : Node->Description;
 			return Test->TestTrue(FString::Printf(TEXT("Keyboard focus previews %s without buying"), *Id.ToString()),
-				(Button->HasAnyUserFocus() || Button->HasFocusedDescendants()) && Detail->GetText().EqualTo(Node->Description));
+				(Button->HasAnyUserFocus() || Button->HasFocusedDescendants()) && Detail->GetText().EqualTo(Expected));
 		}
 
 		bool CheckTreeViewports(UArenaTalentScreen* Screen, const UArenaProgressionDefinition* Definition)
@@ -3029,7 +3241,10 @@ namespace ArenaProgressionNetwork
 
 		FAutomationTestBase* Test;
 		const bool bUpgrades;
-		const bool bCards;
+		const EMatchScenario MatchScenario;
+		TWeakObjectPtr<AArenaTacticalGrenade> LateGrenade;
+		TWeakObjectPtr<UEnhancedInputUserSettings> MenuSettings;
+		TArray<FMapPlayerKeyArgs> OriginalBindings;
 		const bool bDelayedPassive;
 		const bool bCommands;
 		const bool bDedicated;
@@ -3076,7 +3291,7 @@ namespace ArenaProgressionNetwork
 		double NextReport = 0.0;
 		bool bServerReturned = false;
 		bool bCancelledOnce = false;
-		bool bHDown = false;
+		bool bMenuKeyDown = false;
 		TWeakObjectPtr<UArenaProgressionComponent> ObservedShop;
 		FDelegateHandle PurchaseHook;
 		TOptional<EArenaPurchaseResult> BounceResult;
@@ -3160,11 +3375,34 @@ bool FArenaProgressionNetworkTest::RunTest(const FString& Parameters)
 	return StartProgressionMatch(this, ArenaProgressionNetwork::EMatchScenario::Room);
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaTalentMenuBindingTest, "Arena.Progression.Network.RemappedTalentMenu",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FArenaTalentMenuBindingTest::RunTest(const FString& Parameters)
+{
+	return StartProgressionMatch(this, ArenaProgressionNetwork::EMatchScenario::MenuBinding);
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaLateTacticalGrenadeTest, "Arena.Grenade.Tactical.LateRelevance",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FArenaLateTacticalGrenadeTest::RunTest(const FString& Parameters)
+{
+	return StartProgressionMatch(this, ArenaProgressionNetwork::EMatchScenario::LateGrenade);
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaGrenadeCardLifecycleTest, "Arena.Grenade.Cooldown.InventoryCardLifecycle",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 bool FArenaGrenadeCardLifecycleTest::RunTest(const FString& Parameters)
 {
+	TArray<FName> Dependencies;
+	TestTrue(TEXT("The cooldown widget is indexed"), IAssetRegistry::GetChecked().GetDependencies(
+		TEXT("/Game/UI/Hud/GrenadeBar/W_GrenadeCooldownSlot"), Dependencies));
+	TestFalse(TEXT("The HUD uses the skill atlas without any retired button assets"), Dependencies.ContainsByPredicate([](FName Package)
+	{
+		return Package.ToString().StartsWith(TEXT("/Game/UI/HQUI_Buttons_V2/"));
+	}));
 	return StartProgressionMatch(this, ArenaProgressionNetwork::EMatchScenario::Cards);
 }
 

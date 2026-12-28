@@ -110,7 +110,11 @@ namespace ArenaCombatGymTests
 					auto* Material = Card ? Cast<UMaterialInstanceDynamic>(Card->GetBrush().GetResourceObject()) : nullptr;
 					const UTexture* Texture = Material ? Material->K2_GetTextureParameterValue(TEXT("IconTexture")) : nullptr;
 					Test.AddInfo(FString::Printf(TEXT("HUD %s shows %s for %s"), *Input.ToString(), *GetNameSafe(Texture), *GetNameSafe(Build.Item.Get())));
-					bMatched |= Texture && (Build.Item ? Texture == Expected : Texture->GetFName() == TEXT("T_Locked_128x128"));
+					if (Material)
+					{
+						const float Glyph = Material->K2_GetScalarParameterValue(TEXT("Glyph"));
+						bMatched |= Build.Item ? Glyph >= 0.0f && Texture && Texture == Expected : Glyph < -0.5f;
+					}
 				}
 			}
 			Test.TestTrue(FString::Printf(TEXT("HUD reflects the current inventory on %s"), *Input.ToString()), bMatched);
@@ -1062,8 +1066,8 @@ namespace ArenaCombatGymTests
 					{
 						const auto* Label = Cast<UTextBlock>(It->GetWidgetFromName(TEXT("ProgressionText")));
 						bExplained |= Label && Label->GetText().EqualTo(FText::Format(
-							NSLOCTEXT("ArenaTalentScreen", "GymRefundBlocked", "Charge {0}  /  H  Talents  ·  Loadout changed. Respawn to refund."),
-							FText::AsNumber(Owner.Balance)));
+							NSLOCTEXT("ArenaTalentScreen", "GymRefundBlocked", "CP {0} · {1} Talents · Respawn to refund"),
+							FText::AsNumber(Owner.Balance), EKeys::H.GetDisplayName(false)));
 					}
 				}
 				Test->TestTrue(TEXT("The owner's HUD explains the blocked refund outside the menu"), bExplained);

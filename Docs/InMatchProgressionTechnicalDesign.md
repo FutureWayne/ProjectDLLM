@@ -54,11 +54,13 @@
 1. **服务器**通过默认技能集 `DA_PlayerAbilitySet` 授予一份 `GA_OpenTalentTree`，把 `InputTag.OpenLoadoutMenu` 写入它的 Spec。该技能不占四个战斗槽。首次出生时已经持有该技能。
 2. **进入重生室**时，[`AArenaEffectActor::OnOverlap`](../Source/Arena/Private/Actor/ArenaEffectActor.cpp) 施加 `GE_RespawnChamber`。它的 `TargetTags` 同时授予 `Gameplay.DamageImmunity` 和 `Gameplay.Progression.CanShop`。`OnEndOverlap` 根据保存的句柄移除该效果，两项标签随效果撤销。首次出生、阵亡后重生和离舱折返都会走这条路径。
 3. **购买资格**由 `CanShop()` 读取 PlayerState 上的 ASC 标签并复核当前角色和阶段。天赋界面和成长提示各自监听权限标签。`OnRep_State()` 通过 `OnChanged` 通知个人状态变化，即使没有新快照，失去权限也能立即关树。
-4. **按下 H** 后，[ASC 的 `ProcessAbilityInput`](../Source/Arena/Private/AbilitySystem/ArenaAbilitySystemComponent.cpp) 按输入标签激活对应 Spec。`GA_OpenTalentTree` 的 `ActivationRequiredTags` 配置 `Gameplay.Progression.CanShop`。[通用父类 `UArenaGameplayAbility_OpenMenu`](../Source/Arena/Private/AbilitySystem/Ability/ArenaGameplayAbility_OpenMenu.cpp) 使用 `OnInputTriggered`、`LocalOnly` 和 `InstancedPerActor`。它优先使用 `MenuClass`，留空时从 [ArenaCombatUISettings](../Config/DefaultGame.ini) 加载 `ScreenClass`，再调用菜单的 `CanOpenFor()`。`UArenaTalentScreen` 在此查询可选成长组件的 `CanOpenTalentTree()`，要求 `CanShop()` 且 ASC 没有活跃的物品技能。蓄力投雷时按 H 不会打断投掷。
+4. **按下天赋键（默认 H）** 后，[ASC 的 `ProcessAbilityInput`](../Source/Arena/Private/AbilitySystem/ArenaAbilitySystemComponent.cpp) 按输入标签激活对应 Spec。`GA_OpenTalentTree` 的 `ActivationRequiredTags` 配置 `Gameplay.Progression.CanShop`。[通用父类 `UArenaGameplayAbility_OpenMenu`](../Source/Arena/Private/AbilitySystem/Ability/ArenaGameplayAbility_OpenMenu.cpp) 使用 `OnInputTriggered`、`LocalOnly` 和 `InstancedPerActor`。它优先使用 `MenuClass`，留空时从 [ArenaCombatUISettings](../Config/DefaultGame.ini) 加载 `ScreenClass`，再调用菜单的 `CanOpenFor()`。`UArenaTalentScreen` 在此查询可选成长组件的 `CanOpenTalentTree()`，要求 `CanShop()` 且 ASC 没有活跃的物品技能。蓄力投雷时按 H 不会打断投掷。
 5. **打开界面**时，技能在 `ActivateAbility()` 中复核菜单并执行 `CommitAbility()`，将界面压入 CommonUI 的 `UI.Layer.GameMenu`。松开 H 后技能保持激活。`Gameplay.CombatInputBlocked` 使本地 `CanUseCombatInput()` 拒绝四槽输入。`CanShop()` 使用通用的 `CanUsePlayerInput()`，仍允许连续购买。确认后，界面调用[成长组件](../Source/Arena/Private/Player/ArenaProgressionComponent.cpp)的 `RequestPurchase` 发出 `ServerPurchase`，服务器逐笔重查资格和价格。
-6. **退出界面**时，CommonUI 处理 H、Esc 和返回按钮，`OnDeactivated` 触发 `EndAbility()`。若第二次按 H 的事件到达 GAS，由技能的 `InputPressed()` 结束技能。`UArenaTalentScreen` 监听购买权限、输入阻断、角色更替、死亡与结算，失去资格时关闭界面。停用时解绑监听并关闭确认框。GAS 撤销战斗输入阻断标签后，HUD 重新计算提示。
+6. **退出界面**时，CommonUI 处理当前天赋键、Esc 和返回按钮，`OnDeactivated` 触发 `EndAbility()`。若第二次按天赋键的事件到达 GAS，由技能的 `InputPressed()` 结束技能。`UArenaTalentScreen` 监听购买权限、输入阻断、角色更替、死亡与结算，失去资格时关闭界面。停用时解绑监听并关闭确认框。GAS 撤销战斗输入阻断标签后，HUD 重新计算提示。
 
-排查 H 键时可对照 [GameplayTag 定义](../Source/Arena/Private/ArenaGameplayTags.cpp) 和下表。除特别标注外，假设已正式开战、数据已同步、角色存活且未施放技能。`InputTag.OpenLoadoutMenu` 只负责找到技能。
+[战斗输入提示](../Source/Arena/Private/UI/ArenaCombatInput.cpp)从本地控制器的 `InputConfig` 解析能力动作，按 Enhanced Input 的生效映射显示键帽。天赋树在 CommonUI 取得焦点后查询同一动作的所有绑定。玩家清空绑定后，原键不会继续生效。映射重建或输入设备改变时刷新提示。节点说明中的 `{Key}` 在详情与购买确认时按所属槽位填入，资产和网络快照均不保存玩家的键位。
+
+排查默认 H 键时可对照 [GameplayTag 定义](../Source/Arena/Private/ArenaGameplayTags.cpp) 和下表。除特别标注外，假设已正式开战、数据已同步、角色存活且未施放技能。`InputTag.OpenLoadoutMenu` 只负责找到技能。
 
 | 死斗时点 | GE 标签 `Gameplay.Progression.CanShop` | 本地标签 `Gameplay.CombatInputBlocked` | 按 H 的结果 |
 | --- | --- | --- | --- |
@@ -202,7 +204,7 @@
 
 普通按下通过 `BuildInputEvent` 携带 Avatar、来源物品、输入标签、当前定义和配置版本。主雷使用 `FArenaBladeInput`，另带动作与批次。副雷使用 `FArenaTacticalInput`，核对目标、动作和命令版本。普通投掷使用 GAS 的预测激活。召回、补投、悬停、引爆由同一 GA 的 `HandleInputCommand` 走 `ServerFollowUp`，投掷 GA 在任意一端结束后仍使用同一路径。服务器复核通用战斗输入、物品实例、配置与命令版本以及主雷批次或副雷目标。过期请求直接失效，不能按最新状态改成另一个动作。
 
-- `Weapon/ArenaReturningShuriken.cpp` 服务端逐帧对投射物通道做扫掠，并通过 `GetVelocity` 提供去程或回程的当前速度，停驻时速度为零。客户端读取复制的位姿与速度，不重复模拟飞行。忽略发射者和友军。反弹线按接触法线反射并消耗次数，三阶穿过首敌，下一名敌人或反弹用尽后的地形引爆。
+- `Weapon/ArenaReturningShuriken.cpp` 服务端逐帧对投射物通道做扫掠，并通过 `GetVelocity` 提供去程或回程的当前速度，停驻时速度为零。客户端读取复制的位姿与速度，不重复模拟飞行。忽略发射者和友军。非召回主雷离手后可独立飞行，扫掠与伤害结算都按发射时保存的 ASC 所有者判断敌我。旧角色失去队伍或销毁不影响这次投掷。反弹线按接触法线反射并消耗次数，三阶穿过首敌，下一名敌人或反弹用尽后的地形引爆。
 - 召回去程不爆炸。碰地形黏住，飞满 MaxOutboundDistance 2500 时停驻。第一阶直击用 `/Game/Blueprints/AbilitySystem/GameplayEffects/GE_TDM_BladeContact`，命中敌人固定 50 点，去程停驻、回程消失。第二阶使用 `GE_DamageInstantKill`，正数 PierceEnemies 在召回模式表示双向不限人数贯穿，每段每人至多一次。免伤标签仍有效。
 - 回程每帧直追当前施放者位置，ReturnSpeed 4000，无遮挡进入 CatchRadius 80 内接住，撞地形引爆。三阶首枚接住发放本批唯一的补投资格。补投只生成一枚基础剑，不改变物品的当前定义。散射仍有剑在返程时可以先补投，此后必须等它们离场。死亡、解除接管或移除物品时清理在外召回剑及补投资格。单独卸下外观不会清理这些状态。
 
@@ -213,6 +215,7 @@
 - 设伏线保留墙面弹跳，首次碰到有效地面停下。布设 `B_TDM_Wire`，以投出方向的左右向量裁剪到障碍，检测脚下距离或胶囊触线。在蓝图构造出根组件后按实际线长设置缩放，初始网络同步即包含这一长度。报警用 `B_TDM_Alarm`，AlarmDelay 0.4 与原引信取先到者。踢雷撤销旧位置的线和感应，重新落地可再布设，已触发的倒计时继续。
 - `Fire` 用 `AArenaGroundAreaEffect` 创建 6 秒半径 300 的地火。绊线落地后改用实际线段的中点、朝向、半长与 StripHalfWidth 约束火带。详见 [地表区域效果](GroundAreaEffects.md)。`Split` 生成三枚独立触爆子雷，空中斜向下，地面向周围，报警后朝触发位置扇形射出。子雷和召唤载荷使用 `B_TDM_Impact`，不会递归继承玩家天赋。
 - `UArenaGrenadeDefinitionData::DamagePolicy` 默认为 Unrestricted，兼容原资产。死斗主雷、补投和召唤载荷使用 Enemies，副雷和分裂子雷使用 EnemiesAndSelf。友军由队伍子系统过滤。对带生命组件的角色，两种受限策略还要求生命值大于零、未进入死亡并且是 ASC 的当前 Avatar。致命直击后的同次爆炸会跳过死者，避免重复施加效果或将旧身体上的伤害转交新生命。离手副雷保留引信与来源，死亡后不能遥控。地火只影响敌人。
+- 战术手雷在客户端 `BeginPlay` 关闭本地运动与碰撞，即使客户端进入同步范围时已错过发射广播，仍只使用服务器复制的位姿。分裂子雷和部署载荷生成时优先取投掷角色的队伍，角色已失效或没有队伍时取 Owner 的队伍。客户端外观和尾迹使用首次复制的 `ThrowerTeamId`。
 
 ### 5.3 Shift 与 Q
 
@@ -226,7 +229,7 @@
 
 | 定义与 Behavior | 运行方式和主要调节项 |
 | --- | --- |
-| `DA_TDM_Spider` · Pursuit | 复用 B_SpiderBot，使用通用 AIController，自爆后是否生成火场取决于施放时的 GroundArea 参数。LifetimeSeconds 10、TravelSpeed 800、PounceDistance 420、PounceSeconds 0.35。直视时直接追击，遮挡时请求导航。埋伏只在 500 内发现可见敌人后扑击。 |
+| `DA_TDM_Spider` · Pursuit | 复用 B_SpiderBot。组件在自爆或到期时回收自己生成的 AIController，即使它已提前解绑。控制器已接管其他角色时保留。自爆后是否生成火场取决于施放时的 GroundArea 参数。LifetimeSeconds 10、TravelSpeed 800、PounceDistance 420、PounceSeconds 0.35。直视时直接追击，遮挡时请求导航。埋伏只在 500 内发现可见敌人后扑击。 |
 | `DA_TDM_Drone` · Bombardment | `B_TDM_Drone` 用原雷雨飞盘美术。上方偏移 550，TravelSpeed 600、DropInterval 1、DropCount 6、TargetRange 3500。定点根据施放时视线选点，保持飞行高度，路径遇障碍裁短。折返在第三次投放后沿原路返回。 |
 | `DA_TDM_Shield` · Barrier | `B_TDM_Shield` 的 `SM_BarrierSurface` 为双面查询壳，双向阻挡投射物，忽略角色。LifetimeSeconds 6、BarrierRadius 330。移动分支跟随施放者，震退分支仅展开时向外推敌人。改半径时同步调整蓝图碰撞壳和对应美术资源。 |
 

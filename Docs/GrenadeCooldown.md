@@ -12,7 +12,7 @@
 
 两槽的 Spec 都以真实物品为来源。可选 WID 只指定挂点和外观 Actor。单独卸下外观保留冷却、召回和遥控权。
 
-背包变更时，`W_GrenadeCooldownSlot` 的 `UpdateWeaponCard` 先将图标重置为锁，再通过 `FindItemForCooldownSlot` 绑定当前物品并显示其图标。同一角色移除物品后显示空槽锁，重新授予后显示新物品图标。双组冷却栏使用物品定义选择图集中的图标，未配置图集索引的物品使用自身贴图。空槽时将材质的 `Glyph` 设为负值。整个恢复期间都显示剩余时间。图标刷新不重置由 `Ability.Grenade.Duration.Message` 驱动的冷却计时。双人 PIE 测试 [`Arena.Grenade.Cooldown.InventoryCardLifecycle`](../Source/ArenaEditor/Private/Tests/ArenaProgressionNetworkTests.cpp) 覆盖这些变化和单独卸外观。
+背包变更时，`W_GrenadeCooldownSlot` 的 `UpdateWeaponCard` 先将图标重置为锁，再通过 `FindItemForCooldownSlot` 绑定当前物品并显示其图标。同一角色移除物品后显示空槽锁，重新授予后显示新物品图标。双组冷却栏使用物品定义选择图集中的图标，未配置图集索引的物品使用自身贴图。空槽时将材质的 `Glyph` 设为负值，由 `M_UI_SkillIcon` 直接使用 `T_UI_SkillGlyphs` 中的锁图标。`IconTexture` 只用于未配置图集索引的已装备物品。整个恢复期间都显示剩余时间。图标刷新不重置由 `Ability.Grenade.Duration.Message` 驱动的冷却计时。双人 PIE 测试 [`Arena.Grenade.Cooldown.InventoryCardLifecycle`](../Source/ArenaEditor/Private/Tests/ArenaProgressionNetworkTests.cpp) 覆盖这些变化和单独卸外观。
 
 `GrenadeAbilityCooldownTime` 是技能冷却秒数，`TimeBeforeExplosion` 是独立的引信时间。右键蓄雷技能在开始蓄雷时提交冷却。
 
@@ -27,7 +27,7 @@
 ## 团队死斗中的冷却与引信
 
 - 起始左键 `DA_TDM_Blade` 单发触碰即爆，冷却 2.5 秒。三连射冷却 3 秒，四散射冷却 2.5 秒。两种终阶各有弹跳和召回两份完整定义。一次出手只提交一次主槽冷却，多枚投射物共享。右键 `DA_TDM_Normal` 在按下时提交 4.5 秒副槽冷却，3.5 秒引信也从此时开始。
-- `GA_GrenadeTossingWithADS.SetTimeoutDetonationEvent` 把手内超时句柄交给 `TrackCookTimer`。松手后蒙太奇通知触发权威投掷，`SpawnGrenade` 只取消这个定时器。`SetGrenadeExplosionTimer` 接收引信总长减去从按下到出手的时间，剩余时间小于等于零直接引爆。一直按住到期则在手中引爆。悬停、落地、踢雷和警报都不能延长原引信。
+- `GA_GrenadeTossingWithADS.SetTimeoutDetonationEvent` 把手内超时句柄交给 `TrackCookTimer`。松手后蒙太奇通知触发权威投掷。`SpawnGrenade`、技能结束（含中断和取消）及移除技能都会在各自实例上清除手内计时器，避免超时回调串到下一次蓄雷。清理不会取消已离手的弹体引信。`SetGrenadeExplosionTimer` 接收引信总长减去从按下到出手的时间，剩余时间小于等于零直接引爆。一直按住到期则在手中引爆。悬停、落地、踢雷和警报都不能延长原引信。
 - 升级保留已有物品、授予和剩余冷却。只有选择翻滚装填并成功施放翻滚时，服务器才移除授予 `GrenadeSlot.Slot1` 的效果。HUD 沿用 `Ability.Grenade.Duration.Message` 的时长和槽位，刷新时发主槽 0 秒。
 
 ## 左键如何选择动作
@@ -53,6 +53,6 @@
 
 三阶首枚接住时授予本批唯一的补投。即使其他剑仍在返程，下一次按下也先补投。其余剑在同批稍后接住不会再次发放资格。补投跳过普通投掷的连发与散射流程，且不会参与召回。下一次普通投掷继续使用玩家当前定义。
 
-死亡、移除物品或失去角色控制会清理主雷物品的追踪列表与补投资格。训练场退点保留仍在外的弹体及其召回能力，同时作废旧批次的补投资格。原型测试直接生成 `DA_ShurikenGrenadeDef`，正式对局的起始剑使用 `DA_TDM_Blade`。
+死亡、移除物品或失去角色控制会清理在外的召回剑与补投资格。已投出的非召回主雷（含补投）继续按原定义飞行和结算。训练场退点保留仍在外的弹体及其召回能力，同时作废旧批次的补投资格。原型测试直接生成 `DA_ShurikenGrenadeDef`，正式对局的起始剑使用 `DA_TDM_Blade`。
 
 相关回归见 `Arena.Grenade.ReturningShuriken`、`Arena.Progression.Combat`（含无成长组件场景 `WithoutProgression`） 和 `Arena.Progression.Network`。配置方法见[局内成长技术方案](InMatchProgressionTechnicalDesign.md)。

@@ -67,6 +67,7 @@ struct ARENA_API FArenaTalentNode
 	UPROPERTY(EditAnywhere, Category = "Node")
 	FText Title;
 
+	/** Optional {Key} is formatted with the local binding for this slot in the menu and confirmation. */
 	UPROPERTY(EditAnywhere, Category = "Node", meta = (MultiLine = "true"))
 	FText Description;
 
