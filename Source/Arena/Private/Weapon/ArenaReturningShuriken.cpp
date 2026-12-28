@@ -255,3 +255,22 @@ void AArenaReturningShuriken::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	}
 	Super::EndPlay(EndPlayReason);
 }
+
+FVector AArenaReturningShuriken::GetVelocity() const
+{
+	if (!HasAuthority())
+	{
+		// Attached actors replicate their attachment instead of a fresh movement sample.
+		return GetAttachParentActor() ? FVector::ZeroVector : GetReplicatedMovement().LinearVelocity;
+	}
+
+	if (FlightState == EFlightState::Outbound)
+	{
+		return OutboundVelocity;
+	}
+	if (FlightState == EFlightState::Returning && IsValid(GetInstigator()))
+	{
+		return (GetInstigator()->GetActorLocation() - GetActorLocation()).GetSafeNormal() * ReturnSpeed;
+	}
+	return FVector::ZeroVector;
+}

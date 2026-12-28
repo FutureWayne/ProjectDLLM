@@ -24,6 +24,7 @@
 #include "Inventory/InventoryFragment_LoadoutItemData.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/DataValidation.h"
+#include "NiagaraSystem.h"
 #include "Player/ArenaPlayerState.h"
 #include "Player/ArenaProgressionComponent.h"
 #include "Player/ArenaProgressionDefinition.h"
@@ -213,7 +214,12 @@ bool FArenaProgressionAssetValidationTest::RunTest(const FString& Parameters)
 
 	using S = EArenaTalentSlot;
 	TSet<const UObject*> Resources = {Tree};
-	TSet<const UArenaGrenadeDefinitionData*> Grenades = {Tree->Resolve(S::Primary, {}, BaseKit).Grenade, Tree->Resolve(S::Secondary, {}, BaseKit).Grenade};
+	const UArenaGrenadeDefinitionData* Blade = Tree->Resolve(S::Primary, {}, BaseKit).Grenade;
+	if (!TestTrue(TEXT("Base blade has a flight actor and trail"), Blade && Blade->CosmeticActorClass && Blade->TrailEffect))
+	{
+		return false;
+	}
+	TSet<const UArenaGrenadeDefinitionData*> Grenades = {Blade, Tree->Resolve(S::Secondary, {}, BaseKit).Grenade};
 	int32 Unlocks = 0;
 	for (const FArenaTalentNode& Node : Tree->Nodes)
 	{
@@ -280,8 +286,19 @@ bool FArenaProgressionAssetValidationTest::RunTest(const FString& Parameters)
 
 	TestEqual(TEXT("Five item unlocks, all other nodes keep the existing grant"), Unlocks, 5);
 	TestEqual(TEXT("Two base definitions, twelve ranks and eight distinct finishers"), Grenades.Num(), 22);
+	int32 PrimaryCount = 0;
 	for (const UArenaGrenadeDefinitionData* Grenade : Grenades)
 	{
+		if (!TestNotNull(TEXT("Each grenade route has a definition"), Grenade))
+		{
+			return false;
+		}
+		if (Grenade->GrenadeSlotCooldownTag == TAG_GrenadeSlot_1)
+		{
+			++PrimaryCount;
+			TestTrue(FString::Printf(TEXT("%s retains the primary disc and faction trail"), *Grenade->GetName()),
+				Grenade->CosmeticActorClass == Blade->CosmeticActorClass && Grenade->TrailEffect == Blade->TrailEffect);
+		}
 		Resources.Add(Grenade);
 		if (Grenade->Tactical.GroundArea)
 		{
@@ -295,6 +312,7 @@ bool FArenaProgressionAssetValidationTest::RunTest(const FString& Parameters)
 			Resources.Add(Child);
 		}
 	}
+	TestEqual(TEXT("Base blade, six ranks and four primary finishers"), PrimaryCount, 11);
 	for (const UObject* Resource : Resources)
 	{
 		FDataValidationContext Context;

@@ -16,6 +16,9 @@ class ARENA_API AArenaReturningShuriken : public AArenaGrenadeBase
 public:
 	AArenaReturningShuriken(const FObjectInitializer& ObjectInitializer);
 
+	/** Expose the sweep velocity to movement replication while the standard movement component is inactive. */
+	virtual FVector GetVelocity() const override;
+
 	/** Starts homing from flight or a stuck surface. Only the authority can accept the request. */
 	bool RequestRecall();
 	bool CanRecall() const { return bRecallEnabled; }

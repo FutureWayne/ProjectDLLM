@@ -3,6 +3,7 @@
 #pragma once
 
 #include "GameFramework/Actor.h"
+#include "GenericTeamAgentInterface.h"
 #include "Engine/TimerHandle.h"
 #include "ArenaGrenadeBase.generated.h"
 
@@ -44,6 +45,9 @@ public:
 	 * A chain of submunitions must not lose attribution when the original Pawn is collected.
 	 */
 	void SetSourceAbilitySystem(UAbilitySystemComponent* InSourceAbilitySystem);
+
+	/** Immutable launch team, available even when the thrower's Pawn is no longer relevant. */
+	int32 GetThrowerTeamId() const;
 
 	UAbilitySystemComponent* GetSourceAbilitySystem() const;
 
@@ -129,6 +133,9 @@ protected:
 private:
 	UPROPERTY(Replicated)
 	TObjectPtr<const UArenaGrenadeDefinitionData> GrenadeDefinitionData;
+
+	UPROPERTY(Replicated)
+	FGenericTeamId ThrowerTeamId = FGenericTeamId::NoTeam;
 
 	/**
 	 * Captured at launch, before the thrower can die.

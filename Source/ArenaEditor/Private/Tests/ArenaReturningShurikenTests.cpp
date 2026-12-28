@@ -209,6 +209,7 @@ bool FArenaReturningShurikenCatchTest::RunTest(const FString&)
 	}
 
 	const FVector Stuck = Blade->GetActorLocation();
+	TestTrue(TEXT("A lodged blade has no flight velocity"), Blade->GetVelocity().IsNearlyZero());
 	TWeakObjectPtr<AActor> Cosmetic = FReturningShurikenWorld::FindAttachedBlade(Blade);
 	TestTrue(TEXT("A visible mesh remains at the actual wall contact"), Cosmetic.IsValid());
 	TestTrue(TEXT("Blade stops at the near wall surface"), Stuck.X > 1100.0 && Stuck.X <= 1200.0);
@@ -220,6 +221,8 @@ bool FArenaReturningShurikenCatchTest::RunTest(const FString&)
 	TestTrue(TEXT("Stuck blade stays in place"), Blade->GetActorLocation().Equals(Stuck, 0.1));
 	TestEqual(TEXT("No outbound blast reaches a nearby enemy"), BesideWall->Health->GetHealth(), 100.0f);
 	TestTrue(TEXT("A stuck blade accepts manual recall"), Blade->RequestRecall());
+	TestTrue(TEXT("Return velocity points back toward the thrower"),
+		Blade->GetVelocity().GetSafeNormal().Equals((Scene.Thrower->GetActorLocation() - Stuck).GetSafeNormal(), 0.001));
 	Scene.Tick(1);
 	if (!TestTrue(TEXT("Recall detaches without detonating on the original surface"), IsValid(Blade)))
 	{
@@ -449,6 +452,7 @@ namespace
 				}
 
 				Test->TestTrue(TEXT("Remote blade follows the authoritative wall stop"), ClientBlade->GetActorLocation().X > 1100.0);
+				Test->TestTrue(TEXT("Stopped flight also clears the remote velocity"), ClientBlade->GetVelocity().IsNearlyZero());
 				Test->TestFalse(TEXT("Client cannot change the projectile directly"), ClientBlade->RequestRecall());
 				ServerAbility->BuildInputEvent(*ServerSpec, FirstRecall);
 				Test->TestTrue(TEXT("A matching recall is valid before the press"), ServerAbility->ShouldAbilityRespondToEvent(ServerInfo, &FirstRecall));

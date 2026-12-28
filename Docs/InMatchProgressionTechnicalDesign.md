@@ -202,7 +202,7 @@
 
 普通按下通过 `BuildInputEvent` 携带 Avatar、来源物品、输入标签、当前定义和配置版本。主雷使用 `FArenaBladeInput`，另带动作与批次。副雷使用 `FArenaTacticalInput`，核对目标、动作和命令版本。普通投掷使用 GAS 的预测激活。召回、补投、悬停、引爆由同一 GA 的 `HandleInputCommand` 走 `ServerFollowUp`，投掷 GA 在任意一端结束后仍使用同一路径。服务器复核通用战斗输入、物品实例、配置与命令版本以及主雷批次或副雷目标。过期请求直接失效，不能按最新状态改成另一个动作。
 
-- `Weapon/ArenaReturningShuriken.cpp` 服务端逐帧对投射物通道做扫掠，客户端看复制位姿。忽略发射者和友军。反弹线按接触法线反射并消耗次数，三阶穿过首敌，下一名敌人或反弹用尽后的地形引爆。
+- `Weapon/ArenaReturningShuriken.cpp` 服务端逐帧对投射物通道做扫掠，并通过 `GetVelocity` 提供去程或回程的当前速度，停驻时速度为零。客户端读取复制的位姿与速度，不重复模拟飞行。忽略发射者和友军。反弹线按接触法线反射并消耗次数，三阶穿过首敌，下一名敌人或反弹用尽后的地形引爆。
 - 召回去程不爆炸。碰地形黏住，飞满 MaxOutboundDistance 2500 时停驻。第一阶直击用 `/Game/Blueprints/AbilitySystem/GameplayEffects/GE_TDM_BladeContact`，命中敌人固定 50 点，去程停驻、回程消失。第二阶使用 `GE_DamageInstantKill`，正数 PierceEnemies 在召回模式表示双向不限人数贯穿，每段每人至多一次。免伤标签仍有效。
 - 回程每帧直追当前施放者位置，ReturnSpeed 4000，无遮挡进入 CatchRadius 80 内接住，撞地形引爆。三阶首枚接住发放本批唯一的补投资格。补投只生成一枚基础剑，不改变物品的当前定义。散射仍有剑在返程时可以先补投，此后必须等它们离场。死亡、解除接管或移除物品时清理在外召回剑及补投资格。单独卸下外观不会清理这些状态。
 

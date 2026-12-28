@@ -85,7 +85,7 @@
 
 ## 初次评审的验证范围
 
-- **工作区现有测试。** 用现有 UE 5.9 编辑器二进制离屏运行 `Arena.Progression` 和 `Arena.Grenade.Assets`、`Arena.Grenade.Cooldown`，共 56 项通过。另跑 `Arena.CombatGym.Play` 和 `Arena.CombatGym.Cover`，3 项通过。两份报告合计 59 个不同用例，其中 11 项带警告。包含 [31 个节点与 384 套完整路线](../Source/ArenaEditor/Private/Tests/ArenaProgressionTests.cpp#L440)、授权撤销、重入换人、延迟授予、训练退点与 PIE 网络场景。
+- **工作区现有测试。** 用现有 UE 5.9 编辑器二进制离屏运行 `Arena.Progression` 和 `Arena.Grenade.Assets`、`Arena.Grenade.Cooldown`，共 56 项通过。另跑 `Arena.CombatGym.Play` 和 `Arena.CombatGym.Cover`，3 项通过。两份报告合计 59 个不同用例，其中 11 项带警告。包含 [31 个节点与 384 套完整路线](../Source/ArenaEditor/Private/Tests/ArenaProgressionTests.cpp#L458)、授权撤销、重入换人、延迟授予、训练退点与 PIE 网络场景。
 - **运行条件。** 最初 NullRHI 运行的 52 项里有 3 项失败。两项在 [检查冷却卡 Charging](../Source/ArenaEditor/Private/Tests/ArenaProgressionNetworkTests.cpp#L1340) 时失败，另一项 `PurchasedCombat` 记录了 HTTP 套接字发送错误。它们在上述完整离屏渲染运行中均通过。结果按运行条件区分，未判定根因。
 - **待跟踪警告。** `DedicatedInventoryCommands` 在多次运行中均有 `GA_TDM_Dash_C` 对象的 NetGUID 支持警告。`RoomPurchaseAndRespawn` 在完整渲染运行中有一次待激活能力超时。相关断言通过，日志无法确认该超时对应哪一槽。建议用具体 Spec 句柄、角色和物品版本关联后再定性。其余大量重复警告来自关卡 `LevelBlock` 构造脚本的空数组访问。
 - **独立复现。** 在工作区外复制工程，只追加临时测试和读取界面节点判断的入口。UE 5.9 的 `ArenaEditor Win64 Development` 编译通过。原有 `FourSlotsAfterRemoval`、`InventoryAuthority` 和 `RefundRejectsExternalRoll` 三个对照用例通过。另加的 `PartialRespawn`、`ExternalRevision`、`InsufficientStack` 分别断言了上文三项异常能发生，未计入 59 项回归。第二项直接调用界面读模型，未在远端客户端手动点击。三项复现均为人为构造的边界条件，尚未测量真实对局中的发生率。
