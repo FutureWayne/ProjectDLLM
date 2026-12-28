@@ -172,6 +172,10 @@ protected:
 	UFUNCTION(BlueprintImplementableEvent, Category = "Arena|Lobby")
 	void BP_OnReadyRequested(bool bReady);
 
+	/** Confirmed local guest state. Initial snapshots and identity changes are not new confirmations. */
+	UFUNCTION(BlueprintImplementableEvent, Category = "Arena|Lobby")
+	void BP_OnLocalReadinessUpdated(bool bReady, bool bInitial);
+
 	/** Shared feedback for a locked or taken seat. A null seat dismisses the message. */
 	UFUNCTION(BlueprintImplementableEvent, Category = "Arena|Lobby")
 	void BP_OnSlotConflict(UArenaLobbySlotWidget* Seat, int32 TeamId, const FText& Message);

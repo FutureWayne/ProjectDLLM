@@ -7,6 +7,7 @@
 #include "AudioDevice.h"
 #include "AudioThread.h"
 #include "AssetCompilingManager.h"
+#include "Audio/ArenaLobbyMusicWave.h"
 #include "Blueprint/WidgetBlueprintGeneratedClass.h"
 #include "Blueprint/WidgetTree.h"
 #include "CommonButtonBase.h"
@@ -106,21 +107,22 @@ namespace ArenaLobbyTests
 		return Animation && Row->IsAnimationPlaying(Animation);
 	}
 
+	float GetCardScalar(UArenaLobbySlotWidget* Row, FName Parameter)
+	{
+		const UImage* Card = Row ? Cast<UImage>(Row->GetWidgetFromName(TEXT("CardBackground"))) : nullptr;
+		const UMaterialInstanceDynamic* Material = Card ? Cast<UMaterialInstanceDynamic>(Card->GetBrush().GetResourceObject()) : nullptr;
+		float Value = -1.0f;
+		return Material && Material->GetScalarParameterValue(Parameter, Value) ? Value : -1.0f;
+	}
+
 	bool ShowsGuestStatus(UArenaLobbySlotWidget* Row, bool bReady)
 	{
 		const UWidget* Badge = Row ? Row->GetWidgetFromName(TEXT("ReadyBadge")) : nullptr;
 		const UTextBlock* Label = Row ? Cast<UTextBlock>(Row->GetWidgetFromName(TEXT("ReadyLabel"))) : nullptr;
 		const FText Expected = bReady ? NSLOCTEXT("ArenaLobbySlot", "GuestReady", "READY")
 			: NSLOCTEXT("ArenaLobbySlot", "GuestNotReady", "NOT READY");
-		return Badge && Badge->IsVisible() && Label && Label->IsVisible() && Label->GetText().EqualTo(Expected);
-	}
-
-	float GetReadyPhase(UArenaLobbySlotWidget* Row)
-	{
-		const UImage* Card = Cast<UImage>(Row->GetWidgetFromName(TEXT("CardBackground")));
-		const UMaterialInstanceDynamic* Material = Card ? Cast<UMaterialInstanceDynamic>(Card->GetBrush().GetResourceObject()) : nullptr;
-		float Phase = -1.0f;
-		return Material && Material->GetScalarParameterValue(TEXT("ReadyPhase"), Phase) ? Phase : -1.0f;
+		return Badge && Badge->IsVisible() && Label && Label->IsVisible() && Label->GetText().EqualTo(Expected)
+			&& GetCardScalar(Row, TEXT("Confirmed")) == (bReady ? 1.0f : 0.0f);
 	}
 
 	struct FLobbyTestContext
@@ -312,8 +314,17 @@ namespace ArenaLobbyTests
 			: TEXT("/Game/Audio/Sounds/UI/S_UI_SubMenu_Back.S_UI_SubMenu_Back"));
 	}
 
-	int32 CountLocalUISounds(UWorld* World, const USoundBase* Sound)
+	const USoundBase* LoadReadyDrums()
 	{
+		return LoadObject<USoundBase>(nullptr, TEXT("/Game/Audio/Sounds/UI/S_UI_Lobby_Ready.S_UI_Lobby_Ready"));
+	}
+
+	int32 CountLocalUISounds(UWorld* World, const USoundBase* Sound, uint32* OutInstanceId = nullptr)
+	{
+		if (OutInstanceId)
+		{
+			*OutInstanceId = 0;
+		}
 		FAudioDeviceHandle Device = World->GetAudioDevice();
 		if (!Device || !Sound)
 		{
@@ -321,13 +332,17 @@ namespace ArenaLobbyTests
 		}
 
 		int32 Count = 0;
-		FAudioThread::RunCommandOnAudioThread([&Device, &Count, Sound, WorldId = World->GetUniqueID()]()
+		FAudioThread::RunCommandOnAudioThread([&Device, &Count, Sound, OutInstanceId, WorldId = World->GetUniqueID()]()
 		{
 			for (const FActiveSound* Playing : Device->GetActiveSounds())
 			{
 				if (Playing && Playing->GetWorldID() == WorldId && Playing->GetSound() == Sound && Playing->bIsUISound)
 				{
 					++Count;
+					if (OutInstanceId)
+					{
+						*OutInstanceId = Playing->GetInstanceID();
+					}
 				}
 			}
 		});
@@ -1086,6 +1101,15 @@ bool FArenaLobbyWidgetLifecycleAndVisualsTest::RunTest(const FString& Parameters
 		UWidgetAnimation* Transition = ArenaLobbyTests::FindAnimation(StartGameButton, TEXT("ActionStateChanged"));
 		TestNotNull(TEXT("Ready button inherits a title"), Title);
 		TestNotNull(TEXT("Ready button has a transition"), Transition);
+		UWidgetAnimation* Burst = ArenaLobbyTests::FindAnimation(LobbyWidget, TEXT("ReadyBurst"));
+		UImage* BurstImage = Cast<UImage>(LobbyWidget->GetWidgetFromName(TEXT("ReadyBurstImage")));
+		if (!TestNotNull(TEXT("The lobby has a ready confirmation"), Burst)
+			|| !TestNotNull(TEXT("The lobby has a ready effect layer"), BurstImage))
+		{
+			return false;
+		}
+		TestEqual(TEXT("The effect lets pointer events reach the button"), BurstImage->GetVisibility(), ESlateVisibility::HitTestInvisible);
+		TestFalse(TEXT("Becoming a guest does not confirm readiness"), LobbyWidget->IsAnimationPlaying(Burst));
 		UArenaLobbySlotWidget* GuestRow = Cast<UArenaLobbySlotWidget>(LobbyWidget->GetWidgetFromName(TEXT("Team2Slot1")));
 		if (!TestNotNull(TEXT("Guest seat exists"), GuestRow))
 		{
@@ -1102,7 +1126,7 @@ bool FArenaLobbyWidgetLifecycleAndVisualsTest::RunTest(const FString& Parameters
 		TestTrue(TEXT("Unready label uses shared text"), ArenaLobbyTests::CheckColorClose(
 			ReadyLabel->GetColorAndOpacity().GetSpecifiedColor(), SharedPalette.Text));
 		TestFalse(TEXT("Initial sync does not sweep"), GuestRow->IsAnimationPlaying(Sweep));
-		TestEqual(TEXT("The card starts at rest"), ArenaLobbyTests::GetReadyPhase(GuestRow), 0.0f);
+		TestEqual(TEXT("The card starts at rest"), ArenaLobbyTests::GetCardScalar(GuestRow, TEXT("ReadyPhase")), 0.0f);
 		const FStructProperty* ClickSound = FindFProperty<FStructProperty>(StartGameButton->GetClass(), TEXT("ClickedSlateSoundOverride"));
 		TestTrue(TEXT("No inherited click sound on the guest action"), ClickSound
 			&& !ClickSound->ContainerPtrToValuePtr<FSlateSound>(StartGameButton)->GetResourceObject());
@@ -1121,6 +1145,7 @@ bool FArenaLobbyWidgetLifecycleAndVisualsTest::RunTest(const FString& Parameters
 			TestTrue(TEXT("Rejected request leaves the label unchanged"), !GuestRow->GetSlotSnapshot().bIsReady
 				&& ArenaLobbyTests::ShowsGuestStatus(GuestRow, false));
 			TestFalse(TEXT("Rejection does not start a sweep"), GuestRow->IsAnimationPlaying(Sweep));
+			TestFalse(TEXT("No confirmation on a rejected request"), LobbyWidget->IsAnimationPlaying(Burst));
 			++GFrameCounter;
 			Context.World->GetTimerManager().Tick(3.5f);
 			TestFalse(TEXT("Timeout clears the busy state"), StartGameButton->GetIsBusy());
@@ -1129,6 +1154,7 @@ bool FArenaLobbyWidgetLifecycleAndVisualsTest::RunTest(const FString& Parameters
 			StartGameButton->FlushAnimations();
 		}
 		TestTrue(TEXT("Guest can click Ready"), ArenaLobbyTests::InvokeCommonButtonClick(StartGameButton));
+		TestTrue(TEXT("The local confirmation starts with the accepted request"), LobbyWidget->IsAnimationPlaying(Burst));
 		TestTrue(TEXT("Confirmation switches the label immediately"), ArenaLobbyTests::ShowsGuestStatus(GuestRow, true));
 		TestTrue(TEXT("Confirmation starts a forward sweep"), GuestRow->IsAnimationPlaying(Sweep)
 			&& GuestRow->IsAnimationPlayingForward(Sweep));
@@ -1175,10 +1201,18 @@ bool FArenaLobbyWidgetLifecycleAndVisualsTest::RunTest(const FString& Parameters
 		GuestRow->SetAnimationCurrentTime(Sweep, Sweep->GetEndTime() * 0.5f);
 		GuestRow->FlushAnimations();
 		const float SweepTime = GuestRow->GetAnimationCurrentTime(Sweep);
+		LobbyWidget->SetAnimationCurrentTime(Burst, Burst->GetEndTime() * 0.25f);
+		LobbyWidget->FlushAnimations();
+		const float BurstTime = LobbyWidget->GetAnimationCurrentTime(Burst);
 		LobbyWidget->RefreshLobbySnapshot(false);
+		TestTrue(TEXT("Polling does not restart confirmation"), BurstTime > 0.0f
+			&& FMath::IsNearlyEqual(BurstTime, LobbyWidget->GetAnimationCurrentTime(Burst)));
 		TestTrue(TEXT("An unchanged refresh keeps the sweep position"), SweepTime > 0.0f
 			&& FMath::IsNearlyEqual(SweepTime, GuestRow->GetAnimationCurrentTime(Sweep)));
 		TestTrue(TEXT("Guest cancels with the same button"), ArenaLobbyTests::InvokeCommonButtonClick(StartGameButton));
+		LobbyWidget->FlushAnimations();
+		TestFalse(TEXT("Cancelling interrupts confirmation"), LobbyWidget->IsAnimationPlaying(Burst));
+		TestTrue(TEXT("Cancellation hides the effect immediately"), FMath::IsNearlyZero(BurstImage->GetRenderOpacity()));
 		TestTrue(TEXT("Cancellation restores the unready label immediately"), ArenaLobbyTests::ShowsGuestStatus(GuestRow, false));
 		TestTrue(TEXT("Cancellation interrupts the sweep in reverse"), GuestRow->IsAnimationPlaying(Sweep)
 			&& !GuestRow->IsAnimationPlayingForward(Sweep));
@@ -1186,7 +1220,7 @@ bool FArenaLobbyWidgetLifecycleAndVisualsTest::RunTest(const FString& Parameters
 		LobbyWidget->RefreshLobbySnapshot(false);
 		TestTrue(TEXT("Resync and polling keep the same label"), ArenaLobbyTests::ShowsGuestStatus(GuestRow, false));
 		TestFalse(TEXT("Resync stops the sweep"), GuestRow->IsAnimationPlaying(Sweep));
-		TestEqual(TEXT("Resync clears the material phase"), ArenaLobbyTests::GetReadyPhase(GuestRow), 0.0f);
+		TestEqual(TEXT("Resync clears the material phase"), ArenaLobbyTests::GetCardScalar(GuestRow, TEXT("ReadyPhase")), 0.0f);
 		TestFalse(TEXT("Cancellation reaches the server"), LobbyGameState->IsPlayerReady(GuestPS));
 		if (LastOrange)
 		{
@@ -1205,6 +1239,14 @@ bool FArenaLobbyWidgetLifecycleAndVisualsTest::RunTest(const FString& Parameters
 			TestEqual(TEXT("Cancellation restores Ready"), Title->GetText().ToString(),
 				NSLOCTEXT("ArenaLobbyWidget", "ReadyLabel", "READY").ToString());
 		}
+		TestTrue(TEXT("Immediately confirming again starts a new effect"),
+			ArenaLobbyTests::InvokeCommonButtonClick(StartGameButton) && LobbyWidget->IsAnimationPlaying(Burst));
+		LobbyWidget->DeactivateWidget();
+		TestFalse(TEXT("Leaving interrupts the effect"), LobbyWidget->IsAnimationPlaying(Burst));
+		LobbyWidget->ActivateWidget();
+		TestTrue(TEXT("Reopening while ready keeps the label without replaying confirmation"),
+			LobbyWidget->GetLobbySnapshot().bLocalPlayerReady && !LobbyWidget->IsAnimationPlaying(Burst));
+		TestTrue(TEXT("The guest can still cancel after reopening"), ArenaLobbyTests::InvokeCommonButtonClick(StartGameButton));
 	}
 
 	// Switch back to Host.
@@ -1219,6 +1261,10 @@ bool FArenaLobbyWidgetLifecycleAndVisualsTest::RunTest(const FString& Parameters
 	TestTrue(TEXT("The host can start without filling all seats"), LobbyWidget->GetLobbySnapshot().bCanUseLobbyAction);
 	TestTrue(TEXT("All ready enables Start and restores navigation"),
 		StartGameButton && StartGameButton->IsInteractionEnabled() && StartGameButton->GetIsFocusable());
+	LobbyWidget->RefreshLobbySnapshot(true);
+	TestTrue(TEXT("A ready guest is highlighted on initial sync without a sweep"),
+		ArenaLobbyTests::ShowsGuestStatus(Team2Slot0, true) && !ArenaLobbyTests::IsPlayingSeatAnimation(Team2Slot0, TEXT("ReadySweep")));
+	TestEqual(TEXT("All ready does not highlight the host"), ArenaLobbyTests::GetCardScalar(FirstOrange, TEXT("Confirmed")), 0.0f);
 	ArenaLobbyTests::CapturePreviewIfRendering(LobbyWidget, TEXT("Lobby_HostReady_1080p.png"));
 
 	// 5. Verify clicking real W_BoundActionButton opens Controls overlay, swaps Leave->Back, and uses shared W_ArenaButtonTab tabs.
@@ -1323,6 +1369,7 @@ bool FArenaLobbyWidgetLifecycleAndVisualsTest::RunTest(const FString& Parameters
 	if (TestNotNull(TEXT("Second cyan row exists"), MiddleCyan))
 	{
 		TestTrue(TEXT("Departure releases the hit target immediately"), MiddleCyan->IsInteractionEnabled());
+		TestEqual(TEXT("A vacated row loses its ready frame"), ArenaLobbyTests::GetCardScalar(MiddleCyan, TEXT("Confirmed")), 0.0f);
 		TestTrue(TEXT("Guest departure animates"), ArenaLobbyTests::IsPlayingSeatAnimation(MiddleCyan, TEXT("LeaveCyan")));
 		AArenaPlayerState* NewGuest = ArenaLobbyTests::SpawnLobbyPlayer(Context.World, LobbyGameState, TEXT("Nova"), 2, 9, 6);
 		if (TestNotNull(TEXT("New guest reuses departing seat"), NewGuest))
@@ -1789,6 +1836,16 @@ static bool RunSoloGuestTest(FAutomationTestBase& Test, bool bHostFromMenu)
 			{
 				Test.TestEqual(bReady ? TEXT("One ready sound") : TEXT("One cancel sound"),
 					ArenaLobbyTests::CountLocalUISounds(World, ArenaLobbyTests::LoadReadyFeedback(bReady)), 1);
+				if (bReady)
+				{
+					const USoundBase* Drums = ArenaLobbyTests::LoadReadyDrums();
+					constexpr float BeatSeconds = FArenaLobbyMusicGenerator::BarFrames / (4.0f * FArenaLobbyMusicGenerator::SampleRate);
+					Test.TestTrue(TEXT("The Ready drum fill lasts one beat of the lobby music"),
+						Drums && FMath::IsNearlyEqual(Drums->GetDuration(), BeatSeconds, 0.001f));
+					Test.TestTrue(TEXT("The Ready drum fill uses the UI sound class"),
+						Drums && GetPathNameSafe(Drums->GetSoundClass()) == TEXT("/Game/Audio/Classes/UI.UI"));
+					Test.TestEqual(TEXT("The Ready click starts one drum fill"), ArenaLobbyTests::CountLocalUISounds(World, Drums), 1);
+				}
 			}
 		};
 
@@ -1837,7 +1894,26 @@ static bool RunSoloGuestTest(FAutomationTestBase& Test, bool bHostFromMenu)
 					return false;
 				}
 				Test.TestTrue(TEXT("The whole card follows sweep playback"),
-					FMath::IsNearlyEqual(ArenaLobbyTests::GetReadyPhase(Row), Phase, 0.05f));
+					FMath::IsNearlyEqual(ArenaLobbyTests::GetCardScalar(Row, TEXT("ReadyPhase")), Phase, 0.05f));
+			}
+
+			const bool bConfirming = Step == EStep::TryMove;
+			UWidgetAnimation* Confirmation = ArenaLobbyTests::FindAnimation(View, TEXT("ReadyBurst"));
+			const UImage* Image = Cast<UImage>(View->GetWidgetFromName(TEXT("ReadyBurstImage")));
+			Test.TestTrue(TEXT("Only Ready shows the local effect"), Confirmation && Image
+				&& View->IsAnimationPlaying(Confirmation) == bConfirming && (Image->GetRenderOpacity() > 0.0f) == bConfirming);
+			if (bConfirming && Confirmation && Image)
+			{
+				const UMaterialInstanceDynamic* Material = Cast<UMaterialInstanceDynamic>(Image->GetBrush().GetResourceObject());
+				float Phase = 0.0f;
+				Test.TestTrue(TEXT("The material follows confirmation playback"), Material
+					&& Material->GetScalarParameterValue(TEXT("Phase"), Phase) && Phase > 0.0f
+					&& FMath::IsNearlyEqual(Phase, View->GetAnimationCurrentTime(Confirmation) / Confirmation->GetEndTime(), 0.05f));
+			}
+			if (!bConfirming && FApp::CanEverRenderAudio())
+			{
+				Test.TestEqual(TEXT("Cancellation leaves no active drum fill"),
+					ArenaLobbyTests::CountLocalUISounds(World, ArenaLobbyTests::LoadReadyDrums()), 0);
 			}
 		}
 		if (Step == EStep::TryMove)
@@ -1887,7 +1963,11 @@ static bool RunSoloGuestTest(FAutomationTestBase& Test, bool bHostFromMenu)
 			{
 				return false;
 			}
-			Test.TestEqual(TEXT("The ready sweep ends with no residual light"), ArenaLobbyTests::GetReadyPhase(Row), 0.0f);
+			Test.TestEqual(TEXT("The sweep returns to rest"), ArenaLobbyTests::GetCardScalar(Row, TEXT("ReadyPhase")), 0.0f);
+			Test.TestTrue(TEXT("The ready frame stays lit after the sweep"), ArenaLobbyTests::ShowsGuestStatus(Row, true));
+			const UWidget* Effect = View->GetWidgetFromName(TEXT("ReadyBurstImage"));
+			Test.TestTrue(TEXT("The effect returns to rest while the guest stays ready"),
+				Effect && FMath::IsNearlyZero(Effect->GetRenderOpacity()));
 			UWidget* Status = View->GetWidgetFromName(TEXT("StatusText"));
 			Test.TestTrue(TEXT("Lobby status returns without acknowledgement"), FMath::IsNearlyZero(Bubble->GetRenderOpacity())
 				&& Status && FMath::IsNearlyEqual(Status->GetRenderOpacity(), 1.0f));
@@ -1909,16 +1989,20 @@ static bool RunSoloGuestTest(FAutomationTestBase& Test, bool bHostFromMenu)
 		Capture(bHostFromMenu ? TEXT("Lobby_HostedGuestCancel.png") : TEXT("Lobby_SoloGuestCancel.png"));
 		Test.TestTrue(TEXT("Move after cancelling"), ArenaLobbyTests::InvokeCommonButtonClick(Destination));
 		Test.TestFalse(TEXT("Vacating a seat interrupts its sweep"), ArenaLobbyTests::IsPlayingSeatAnimation(Row, TEXT("ReadySweep")));
-		Test.TestEqual(TEXT("Vacating a seat clears its sweep"), ArenaLobbyTests::GetReadyPhase(Row), 0.0f);
+		Test.TestEqual(TEXT("Vacating a seat clears its sweep"), ArenaLobbyTests::GetCardScalar(Row, TEXT("ReadyPhase")), 0.0f);
 		Test.TestTrue(TEXT("Guest moves while unready"), Lobby->GetSlotOccupant(2, 2) == Local && !Lobby->IsPlayerReady(Local));
 		Test.TestTrue(TEXT("Ready up again in the new seat"), ArenaLobbyTests::InvokeCommonButtonClick(Action) && Lobby->IsPlayerReady(Local));
+		UWidgetAnimation* Burst = ArenaLobbyTests::FindAnimation(View, TEXT("ReadyBurst"));
+		Test.TestTrue(TEXT("A second confirmation works in the new seat"), Burst && View->IsAnimationPlaying(Burst));
 
 		PC->ConsoleCommand(Command);
+		Test.TestFalse(TEXT("Returning to host interrupts confirmation"), Burst && View->IsAnimationPlaying(Burst));
 		Test.TestTrue(TEXT("Restoring the host removes only the temporary player"), Lobby->GetHostPlayerState() == Local
 			&& Lobby->GetSlotOccupant(2, 2) == Local && Lobby->PlayerArray.Num() == 1 && Lobby->GetOccupiedSeatCount() == 1);
 		UWidget* GuestBadge = Destination ? Destination->GetWidgetFromName(TEXT("ReadyBadge")) : nullptr;
 		Test.TestFalse(TEXT("Role change stops the guest sweep"), Destination && ArenaLobbyTests::IsPlayingSeatAnimation(Destination, TEXT("ReadySweep")));
 		Test.TestTrue(TEXT("Returning to host hides the guest label"), GuestBadge && !GuestBadge->IsVisible());
+		Test.TestEqual(TEXT("Returning to host clears the ready frame"), ArenaLobbyTests::GetCardScalar(Destination, TEXT("Confirmed")), 0.0f);
 		Test.TestTrue(TEXT("Solo host cannot start"), Snapshot.bLocalPlayerIsHost && !Action->IsInteractionEnabled() && !Action->GetIsBusy());
 		FOutputDeviceNull Output;
 		Test.TestTrue(TEXT("The editor console accepts the guest command"),
@@ -1983,7 +2067,7 @@ bool FArenaLobbyReadyRosterTest::RunTest(const FString& Parameters)
 	GEditor->RequestPlaySession(Request);
 
 	auto CheckRoster =
-		[this, RequestedGuests = 0, Step = 0, CheckedPeers = TSet<TWeakObjectPtr<UArenaLobbyWidget>>(),
+		[this, RequestedGuests = 0, Step = 0, DrumInstanceId = 0u, CheckedPeers = TSet<TWeakObjectPtr<UArenaLobbyWidget>>(),
 			Deadline = FPlatformTime::Seconds() + 60.0]() mutable
 		{
 			if (FPlatformTime::Seconds() > Deadline)
@@ -2093,13 +2177,29 @@ bool FArenaLobbyReadyRosterTest::RunTest(const FString& Parameters)
 					{
 						ActingRow = Row;
 					}
-					if (!TestTrue(TEXT("Each guest label matches the replicated seat without waiting for animation"),
+					if (!TestTrue(TEXT("Each guest label and card match the replicated seat without waiting for animation"),
 						ArenaLobbyTests::ShowsGuestStatus(Row, Seat->bIsReady)))
 					{
 						return true;
 					}
 					if (Step > 0 && Index == (Step - 1) % 2 && !CheckedPeers.Contains(View))
 					{
+						// A different guest who is already ready may still be playing their own confirmation.
+						if (Seat->bIsLocalPlayer || !Snapshot.bLocalPlayerReady)
+						{
+							UWidgetAnimation* Burst = ArenaLobbyTests::FindAnimation(View, TEXT("ReadyBurst"));
+							TestTrue(TEXT("Ready confirmation plays only on the acting guest's button"),
+								Burst && View->IsAnimationPlaying(Burst) == (Seat->bIsLocalPlayer && Seat->bIsReady));
+							if (Seat->bIsReady && FApp::CanEverRenderAudio())
+							{
+								uint32 PlayingId = 0;
+								const int32 Count = ArenaLobbyTests::CountLocalUISounds(View->GetWorld(),
+									ArenaLobbyTests::LoadReadyDrums(), &PlayingId);
+								// A late confirmation may arrive after the click sound has already ended.
+								TestTrue(TEXT("Replication never starts or restarts a drum fill"), Count == 0
+									|| (Seat->bIsLocalPlayer && Count == 1 && PlayingId == DrumInstanceId));
+							}
+						}
 						UWidgetAnimation* Sweep = ArenaLobbyTests::FindAnimation(Row, TEXT("ReadySweep"));
 						TestTrue(TEXT("Each peer sweeps the changed row in the confirmed direction"),
 							Sweep && Row->IsAnimationPlaying(Sweep) && Row->IsAnimationPlayingForward(Sweep) == Seat->bIsReady);
@@ -2164,13 +2264,20 @@ bool FArenaLobbyReadyRosterTest::RunTest(const FString& Parameters)
 			}
 			if (FApp::CanEverRenderAudio())
 			{
-				TestEqual(TEXT("Only one local UI sound plays for the accepted click"),
+				TestEqual(TEXT("The accepted click plays its original UI sound once"),
 					ArenaLobbyTests::CountLocalUISounds(Guest->GetWorld(), Feedback), 1);
+				if (!Expected[Step][Step % 2])
+				{
+					TestEqual(TEXT("Ready plays one local drum fill before server confirmation"),
+						ArenaLobbyTests::CountLocalUISounds(Guest->GetWorld(), ArenaLobbyTests::LoadReadyDrums(), &DrumInstanceId), 1);
+				}
 			}
 			TestEqual(TEXT("No predicted guest state"), Guest->GetLobbySnapshot().bLocalPlayerReady, Expected[Step][Step % 2]);
 			if (Step < 2 && ActingRow)
 			{
 				TestFalse(TEXT("No sweep before first confirmation"), ArenaLobbyTests::IsPlayingSeatAnimation(ActingRow, TEXT("ReadySweep")));
+				UWidgetAnimation* Burst = ArenaLobbyTests::FindAnimation(Guest, TEXT("ReadyBurst"));
+				TestFalse(TEXT("A pending request does not confirm early"), Burst && Guest->IsAnimationPlaying(Burst));
 			}
 			TestTrue(TEXT("The pending click keeps the last confirmed label"),
 				ArenaLobbyTests::ShowsGuestStatus(ActingRow, Expected[Step][Step % 2]));

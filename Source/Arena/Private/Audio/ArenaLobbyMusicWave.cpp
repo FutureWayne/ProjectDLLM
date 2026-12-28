@@ -18,6 +18,21 @@ namespace ArenaLobbyMusic
 		const int32 Bits = Sample[0] | (Sample[1] << 8) | (Sample[2] << 16);
 		return static_cast<float>((Bits ^ 0x800000) - 0x800000) / 8388608.0f;
 	}
+
+	// Mid-phrase returns can sum above full scale. Roll off only the peaks, preserving stereo balance.
+	static void ProtectReturnPeak(float& Left, float& Right)
+	{
+		constexpr float Knee = 0.9f;
+		constexpr float Headroom = 1.0f - Knee;
+		const float Peak = FMath::Max(FMath::Abs(Left), FMath::Abs(Right));
+		if (Peak > Knee)
+		{
+			const float Excess = Peak - Knee;
+			const float Scale = (Knee + Headroom * Excess / (Headroom + Excess)) / Peak;
+			Left *= Scale;
+			Right *= Scale;
+		}
+	}
 }
 
 bool FArenaLobbyMusicGenerator::FClip::Load(const FString& Path, int32 ExpectedFrames)
@@ -48,12 +63,19 @@ bool FArenaLobbyMusicGenerator::LoadTracks(const FString& ManifestPath)
 {
 	FString Json;
 	TSharedPtr<FJsonObject> Manifest;
+	const TSharedPtr<FJsonObject>* Switching = nullptr;
+	float ToReadyGain = 0.0f;
 	if (!FFileHelper::LoadFileToString(Json, *ManifestPath)
 		|| !FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json), Manifest)
 		|| !Manifest || Manifest->GetIntegerField(TEXT("sampleRateHz")) != SampleRate
+		|| Manifest->GetIntegerField(TEXT("framesPerBar")) != BarFrames
 		|| Manifest->GetIntegerField(TEXT("framesPerSegment")) != SegmentFrames
 		|| Manifest->GetIntegerField(TEXT("loopFrames")) != LoopFrames
-		|| Manifest->GetIntegerField(TEXT("transitionFrames")) != 2 * HalfOverlayFrames)
+		|| Manifest->GetIntegerField(TEXT("transitionFrames")) != 2 * HalfOverlayFrames
+		|| !Manifest->TryGetObjectField(TEXT("switching"), Switching)
+		|| (*Switching)->GetIntegerField(TEXT("barsPerSwitch")) != SwitchFrames / BarFrames
+		|| !(*Switching)->TryGetNumberField(TEXT("midpointToReadyGain"), ToReadyGain)
+		|| !FMath::IsWithinInclusive(ToReadyGain, 0.0f, 1.0f))
 	{
 		UE_LOG(LogArena, Warning, TEXT("Invalid lobby music manifest: %s"), *ManifestPath);
 		return false;
@@ -95,24 +117,33 @@ bool FArenaLobbyMusicGenerator::LoadTracks(const FString& ManifestPath)
 		}
 	}
 
-	bLoaded.store(bStandbyLoaded || bReadyLoaded);
+	// Publish the mix setting once. A retry may fill missing clips during playback.
+	if (!bLoaded.load() && (bStandbyLoaded || bReadyLoaded))
+	{
+		MidpointToReadyGain = ToReadyGain;
+		bLoaded.store(true);
+	}
 	return bStandbyLoaded && bReadyLoaded && LoadedRoutes == 2 * SegmentCount;
 }
 
-void FArenaLobbyMusicGenerator::UpdateTransition(int32 SegmentFrame)
+void FArenaLobbyMusicGenerator::UpdateTransition(int32 FrameInWindow)
 {
 	// The pre-roll is provisional. Decide the main track when rendering the downbeat,
 	// including a request received between two buffers on either side of the cut.
 	const bool bTargetReady = bRequestedReady.load();
 	const bool bSwitch = bTargetReady != bPlayingReady && Loops[bTargetReady].Samples.load();
-	const bool bAtCut = SegmentFrame == 0;
+	const bool bAtCut = FrameInWindow == 0;
 	bFadingOutOverlay = !bSwitch;
 	if (bSwitch && !Overlay)
 	{
-		const int32 Segment = LoopFrame / SegmentFrames;
-		const int32 Source = bAtCut ? (Segment + SegmentCount - 1) % SegmentCount : Segment;
-		Overlay = Overlays[bPlayingReady][Source].Samples.load();
-		OverlayFrame = bAtCut ? HalfOverlayFrames : SegmentFrame - (SegmentFrames - HalfOverlayFrames);
+		// Both cuts use the outgoing phrase's clip, including a request exactly at loop wrap.
+		const int32 SourceFrame = bAtCut ? (LoopFrame + LoopFrames - 1) % LoopFrames : LoopFrame;
+		Overlay = Overlays[bPlayingReady][SourceFrame / SegmentFrames].Samples.load();
+		// Latch the direction before the main track changes. The quieter return needs its full attack and tail.
+		const bool bMidpoint = SourceFrame % SegmentFrames < SwitchFrames;
+		bMidpointReturn = bMidpoint && bPlayingReady;
+		OverlayGain = bMidpoint && !bPlayingReady ? MidpointToReadyGain : 1.0f;
+		OverlayFrame = bAtCut ? HalfOverlayFrames : FrameInWindow - (SwitchFrames - HalfOverlayFrames);
 		FadeFramesRemaining = OverlayFrame > 0 ? LateFadeFrames : 0;
 	}
 	if (bAtCut && bSwitch)
@@ -137,7 +168,7 @@ int32 FArenaLobbyMusicGenerator::OnGenerateAudio(float* OutAudio, int32 NumSampl
 	}
 
 	const uint8* Main = Loops[bPlayingReady].Samples.load();
-	constexpr int32 OverlayStart = SegmentFrames - HalfOverlayFrames;
+	constexpr int32 OverlayStart = SwitchFrames - HalfOverlayFrames;
 
 	if (NumSamples % 2 != 0)
 	{
@@ -145,11 +176,11 @@ int32 FArenaLobbyMusicGenerator::OnGenerateAudio(float* OutAudio, int32 NumSampl
 	}
 	for (int32 Sample = 0; Sample + 1 < NumSamples; Sample += 2)
 	{
-		const int32 SegmentFrame = LoopFrame % SegmentFrames;
+		const int32 FrameInWindow = LoopFrame % SwitchFrames;
 		// Recheck each buffer in the lead-in and both timing boundaries even inside a buffer.
-		if (SegmentFrame == 0 || SegmentFrame == OverlayStart || (Sample == 0 && SegmentFrame > OverlayStart))
+		if (FrameInWindow == 0 || FrameInWindow == OverlayStart || (Sample == 0 && FrameInWindow > OverlayStart))
 		{
-			UpdateTransition(SegmentFrame);
+			UpdateTransition(FrameInWindow);
 			Main = Loops[bPlayingReady].Samples.load();
 		}
 
@@ -158,10 +189,15 @@ int32 FArenaLobbyMusicGenerator::OnGenerateAudio(float* OutAudio, int32 NumSampl
 		OutAudio[Sample + 1] = ArenaLobbyMusic::ReadPCM24(Stereo + 3);
 		if (Overlay)
 		{
-			const float Gain = 1.0f - static_cast<float>(FadeFramesRemaining) / LateFadeFrames;
+			const float Gain = OverlayGain * (1.0f - static_cast<float>(FadeFramesRemaining) / LateFadeFrames);
 			const uint8* Extra = Overlay + OverlayFrame * 6;
 			OutAudio[Sample] += Gain * ArenaLobbyMusic::ReadPCM24(Extra);
 			OutAudio[Sample + 1] += Gain * ArenaLobbyMusic::ReadPCM24(Extra + 3);
+			if (bMidpointReturn)
+			{
+				ArenaLobbyMusic::ProtectReturnPeak(OutAudio[Sample], OutAudio[Sample + 1]);
+			}
+
 			// A renewed request during release reverses the ramp without losing phase.
 			FadeFramesRemaining = FMath::Max(0, FadeFramesRemaining + (bFadingOutOverlay ? 1 : -1));
 			++OverlayFrame;
