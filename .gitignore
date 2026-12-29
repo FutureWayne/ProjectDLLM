@@ -77,8 +77,13 @@ DerivedDataCache/*
 
 .idea/
 Content/Assets/
-# Character source assets stay local except the production CyberNinja materials.
-/Content/Characters/*
+# Character source art and optional preview meshes stay local.
+/Content/Characters/**
+!/Content/Characters/**/
+
+# The PMH mesh and Manny share this physics asset.
+!/Content/Characters/Mannequins/Rigs/PA_Mannequin.uasset
+
 !/Content/Characters/CyberNinja/
 /Content/Characters/CyberNinja/*
 !/Content/Characters/CyberNinja/Materials/
