@@ -89,7 +89,9 @@ Content/Assets/
 !/Content/Characters/CyberNinja/
 /Content/Characters/CyberNinja/*
 
-# Textured PMH mesh, team materials and textures.
+# Textured PMH mesh, disc grip animations, team materials and textures.
+!/Content/Characters/PMH_Character/Final_Chara_Textured/Runtime/ABP_PMH_DiscGrip_PostProcess.uasset
+!/Content/Characters/PMH_Character/Final_Chara_Textured/Runtime/A_PMH_DiscGrip_R.uasset
 !/Content/Characters/PMH_Character/Final_Chara_Textured/Runtime/MI_PMH_Body_Blue.uasset
 !/Content/Characters/PMH_Character/Final_Chara_Textured/Runtime/MI_PMH_Body_Red.uasset
 !/Content/Characters/PMH_Character/Final_Chara_Textured/Runtime/MI_PMH_HandnBuds_Blue.uasset
