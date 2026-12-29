@@ -7,6 +7,7 @@
 #include "UObject/SoftObjectPtr.h"
 #include "ArenaLobbyGameMode.generated.h"
 
+class AArenaLobbyGameState;
 class AArenaPlayerState;
 class UNetConnection;
 class UWorld;
@@ -48,6 +49,11 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Arena|Lobby")
 	bool TryStartGame(const APlayerController* RequestingPlayer);
 
+#if !UE_BUILD_SHIPPING
+	/** Start one test countdown for the local host without changing normal guest readiness. */
+	bool TryStartSoloGame();
+#endif
+
 	/**
 	 * Authority and host-identity gated lobby closure.
 	 * Immediately rejects new joins, disconnects remote guests with a host-left reason,
@@ -82,7 +88,7 @@ public:
 	static FString GetLobbySpectatorRejectedErrorMessage();
 
 #if WITH_DEV_AUTOMATION_TESTS
-	void FinishCountdownForTesting() { FinishCountdown(); }
+	void FinishCountdownForTesting() { FinishCountdown(false); }
 
 	/** Optional automation hook for standalone editor worlds where PIEInstanceID == -1 cannot run UWorld::SeamlessTravel. */
 	TFunction<bool(UWorld*, const FString&)> StartGameTravelOverrideForTesting;
@@ -105,7 +111,9 @@ protected:
 
 private:
 	bool IsAdmissionLocked() const;
-	void FinishCountdown();
+	bool TryBeginCountdown(const APlayerController* RequestingPlayer, bool bSolo);
+	bool IsRosterReady(const AArenaLobbyGameState& Lobby, bool bSolo) const;
+	void FinishCountdown(bool bSolo);
 	bool TryTravelToMatch(UWorld* World);
 	void RejectPendingJoins();
 	void RejectConnection(UNetConnection* Connection, const FString& FailureMessage, ENetCloseResult CloseResult) const;
