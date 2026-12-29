@@ -21,11 +21,13 @@
 #include "IpNetDriver.h"
 #include "Misc/App.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/OutputDeviceNull.h"
 #include "Misc/ScopeExit.h"
 #include "PlayInEditorDataTypes.h"
 #include "Player/ArenaPlayerState.h"
 #include "Settings/LevelEditorPlaySettings.h"
 #include "System/ArenaLobbySessionSubsystem.h"
+#include "Templates/Function.h"
 #include "Tests/AutomationEditorCommon.h"
 #include "TimerManager.h"
 
@@ -110,17 +112,73 @@ bool FArenaLobbyReadinessTest::RunTest(const FString& Parameters)
 		return false;
 	}
 	APlayerController* HostController = Host->GetPlayerController();
-	TestFalse(TEXT("A solo host cannot start"), Mode->TryStartGame(HostController));
+	TestFalse(TEXT("Normal start requires a guest"), Mode->TryStartGame(HostController));
+	FOutputDeviceNull Output;
+	auto StartSolo = [this, World, &Output]()
+	{
+		TestTrue(TEXT("Solo start command is registered"),
+			IConsoleManager::Get().ProcessUserConsoleInput(TEXT("Arena.UI.Lobby.StartSolo"), Output, World));
+	};
+	StartSolo();
+	TestTrue(TEXT("Solo command starts the regular countdown"), Lobby->GetCountdownSecondsRemaining() == 10);
+	TestFalse(TEXT("Solo countdown does not invent a ready guest"), Lobby->AreAllPlayersReady());
+	const uint32 Generation = Lobby->GetCountdownGeneration();
+	StartSolo();
+	TestEqual(TEXT("A repeated command cannot reset the timer"), Lobby->GetCountdownGeneration(), Generation);
+	AdvanceTimers(9.5f);
+	TestEqual(TEXT("Solo start waits for the deadline"), TravelCount, 0);
+	AdvanceTimers(0.6f);
+	TestEqual(TEXT("Solo countdown reaches travel once"), TravelCount, 1);
+	TestFalse(TEXT("Refused solo travel rolls back"), Lobby->IsCountingDown() || Mode->IsStartGameRequested()
+		|| Host->IsPendingLobbyTeamPreservation());
+	TestFalse(TEXT("Solo permission does not survive failure"), Mode->TryStartGame(HostController));
+	TravelCount = 0;
+
+	auto WithJoiningClient = [World](TFunctionRef<void(UIpConnection*)> Check)
+	{
+		UIpNetDriver* Driver = NewObject<UIpNetDriver>(World);
+		UIpConnection* Loading = NewObject<UIpConnection>(Driver);
+		Loading->Driver = Driver;
+		Loading->SetConnectionState(USOCK_Open);
+		Loading->SetClientLoginState(EClientLoginState::Welcomed);
+		Driver->ClientConnections.Add(Loading);
+		World->SetNetDriver(Driver);
+		ON_SCOPE_EXIT
+		{
+			Loading->SetConnectionState(USOCK_Closed);
+			Loading->SetClientLoginState(EClientLoginState::CleanedUp);
+			Loading->Driver = nullptr;
+			Driver->ClientConnections.Reset();
+			World->SetNetDriver(nullptr);
+		};
+		Check(Loading);
+	};
+
+	StartSolo();
+	TestTrue(TEXT("Solo countdown can be retried"), Lobby->IsCountingDown());
+	WithJoiningClient([&](UIpConnection* Loading)
+	{
+		AdvanceTimers(10.1f);
+		TestFalse(TEXT("Expiry rechecks pending connections"), Lobby->IsCountingDown() || TravelCount != 0);
+		StartSolo();
+		TestFalse(TEXT("An incoming client blocks solo start"), Lobby->IsCountingDown());
+		TestTrue(TEXT("Solo start never kicks the incoming client"), Loading->GetConnectionState() == USOCK_Open);
+	});
+
 	TestFalse(TEXT("The host has no guest ready flag"), Mode->TrySetLobbyReady(Host, true));
 	AArenaPlayerState* Guest = Join(false);
 	if (!TestNotNull(TEXT("Guest joined"), Guest))
 	{
 		return false;
 	}
+	StartSolo();
+	TestFalse(TEXT("Solo command cannot bypass an unready guest"), Lobby->IsCountingDown());
 	Mode->StartGame();
 	TestFalse(TEXT("Blueprint start cannot bypass guest readiness"), Lobby->IsCountingDown());
 	Guest->RequestLobbyReady(true);
 	TestTrue(TEXT("Two players including a ready guest suffice"), Lobby->AreAllPlayersReady());
+	StartSolo();
+	TestFalse(TEXT("Solo command rejects even a ready multiplayer roster"), Lobby->IsCountingDown());
 	Guest->RequestLobbyReady(false);
 	TestFalse(TEXT("Unready removes eligibility"), Lobby->AreAllPlayersReady());
 	Guest->RequestLobbyReady(true);
@@ -146,25 +204,11 @@ bool FArenaLobbyReadinessTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("A new guest blocks starting"), Mode->TryStartGame(HostController));
 	Third->RequestLobbyReady(true);
 	TestFalse(TEXT("A ready guest cannot start"), Mode->TryStartGame(Third->GetPlayerController()));
+	WithJoiningClient([&](UIpConnection* Loading)
 	{
-		UIpNetDriver* Driver = NewObject<UIpNetDriver>(World);
-		UIpConnection* Loading = NewObject<UIpConnection>(Driver);
-		Loading->Driver = Driver;
-		Loading->SetConnectionState(USOCK_Open);
-		Loading->SetClientLoginState(EClientLoginState::Welcomed);
-		Driver->ClientConnections.Add(Loading);
-		World->SetNetDriver(Driver);
-		ON_SCOPE_EXIT
-		{
-			Loading->SetConnectionState(USOCK_Closed);
-			Loading->SetClientLoginState(EClientLoginState::CleanedUp);
-			Loading->Driver = nullptr;
-			Driver->ClientConnections.Reset();
-			World->SetNetDriver(nullptr);
-		};
 		TestTrue(TEXT("Start uses the seated roster"), Mode->TryStartGame(HostController));
 		TestTrue(TEXT("A still-loading connection is rejected"), Loading->GetConnectionState() == USOCK_Closed);
-	}
+	});
 	TestTrue(TEXT("The rejected connection does not cancel"), Lobby->IsCountingDown());
 	TestEqual(TEXT("Ten seconds initially"), Lobby->GetCountdownSecondsRemaining(), 10);
 	TestFalse(TEXT("Countdown is not yet travel"), Mode->IsStartGameRequested());
@@ -361,6 +405,9 @@ bool FArenaLobbyReadyNetworkTest::RunTest(const FString& Parameters)
 			if (Stage == EStage::Join)
 			{
 				TestFalse(TEXT("Host waits for remote ready"), Server->AreAllPlayersReady());
+				Local->ConsoleCommand(TEXT("Arena.UI.Lobby.StartSolo"));
+				Server->GetHostPlayerState()->GetPlayerController()->ConsoleCommand(TEXT("Arena.UI.Lobby.StartSolo"));
+				TestFalse(TEXT("Neither side can start solo with a remote guest"), Server->IsCountingDown());
 				CheckMusic(false);
 				Guest->RequestLobbyReady(true);
 				// Same actor, reliable order. Bypass the UI to exercise the authority before replication.

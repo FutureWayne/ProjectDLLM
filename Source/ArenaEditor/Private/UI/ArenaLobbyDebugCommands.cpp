@@ -1,7 +1,6 @@
 // Copyright Ludens Studio. All Rights Reserved.
 
 #include "ArenaLogChannels.h"
-#include "Engine/Engine.h"
 #include "Engine/NetDriver.h"
 #include "Engine/World.h"
 #include "GameFramework/GameModeBase.h"
@@ -10,33 +9,11 @@
 #include "GameState/ArenaLobbyGameState.h"
 #include "HAL/IConsoleManager.h"
 #include "Player/ArenaPlayerState.h"
+#include "System/ArenaDevelopmentStatics.h"
 
 namespace ArenaLobbyDebug
 {
 	const FName VirtualHostTag(TEXT("Arena.Lobby.PIE.VirtualHost"));
-
-	UWorld* ResolvePlayWorld(UWorld* World)
-	{
-		if (!GEngine || (World && World->WorldType != EWorldType::Editor))
-		{
-			return World;
-		}
-
-		// The editor console may pass the editor world. Never guess between multiple play instances.
-		UWorld* PlayWorld = nullptr;
-		for (const FWorldContext& Context : GEngine->GetWorldContexts())
-		{
-			if (Context.WorldType == EWorldType::PIE && IsValid(Context.World()))
-			{
-				if (PlayWorld)
-				{
-					return nullptr;
-				}
-				PlayWorld = Context.World();
-			}
-		}
-		return PlayWorld;
-	}
 
 	void RestoreHost(AArenaLobbyGameState* Lobby, APlayerState* Local, APlayerState* VirtualHost)
 	{
@@ -48,7 +25,7 @@ namespace ArenaLobbyDebug
 
 	void ToggleGuest(UWorld* InWorld)
 	{
-		UWorld* World = ResolvePlayWorld(InWorld);
+		UWorld* World = UArenaDevelopmentStatics::ResolveCommandWorld(InWorld);
 		if (!IsValid(World) || World->WorldType != EWorldType::PIE || World->bIsTearingDown || !World->HasBegunPlay()
 			|| (World->GetNetMode() != NM_Standalone && World->GetNetMode() != NM_ListenServer))
 		{

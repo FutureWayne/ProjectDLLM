@@ -12,12 +12,35 @@
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerController.h"
 #include "GameState/ArenaLobbyGameState.h"
+#include "HAL/IConsoleManager.h"
 #include "Kismet/GameplayStatics.h"
 #include "Net/Core/Connection/NetCloseResult.h"
 #include "Net/DataChannel.h"
 #include "Player/ArenaPlayerState.h"
+#include "System/ArenaDevelopmentStatics.h"
 #include "Teams/ArenaTeamAgentInterface.h"
 #include "TimerManager.h"
+
+#if !UE_BUILD_SHIPPING
+namespace ArenaLobbyDebug
+{
+	void StartSolo(UWorld* InWorld)
+	{
+		UWorld* World = UArenaDevelopmentStatics::ResolveCommandWorld(InWorld);
+		AArenaLobbyGameMode* Mode = IsValid(World) && World->IsGameWorld() ? World->GetAuthGameMode<AArenaLobbyGameMode>() : nullptr;
+		if (!IsValid(Mode) || !Mode->TryStartSoloGame())
+		{
+			UE_LOG(LogArena, Display, TEXT("Arena.UI.Lobby.StartSolo requires an idle lobby with only the seated local host and no joining clients."));
+		}
+	}
+
+	FAutoConsoleCommandWithWorld StartSoloCommand(
+		TEXT("Arena.UI.Lobby.StartSolo"),
+		TEXT("Start the match countdown as the only player in a local or listen-server lobby."),
+		FConsoleCommandWithWorldDelegate::CreateStatic(&StartSolo),
+		ECVF_Cheat);
+}
+#endif
 
 AArenaLobbyGameMode::AArenaLobbyGameMode(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
@@ -217,6 +240,38 @@ void AArenaLobbyGameMode::StartGame()
 
 bool AArenaLobbyGameMode::TryStartGame(const APlayerController* RequestingPlayer)
 {
+	return TryBeginCountdown(RequestingPlayer, false);
+}
+
+#if !UE_BUILD_SHIPPING
+bool AArenaLobbyGameMode::TryStartSoloGame()
+{
+	UWorld* World = GetWorld();
+	return World && TryBeginCountdown(World->GetFirstPlayerController(), true);
+}
+#endif
+
+bool AArenaLobbyGameMode::IsRosterReady(const AArenaLobbyGameState& Lobby, bool bSolo) const
+{
+#if !UE_BUILD_SHIPPING
+	if (bSolo)
+	{
+		const UWorld* World = GetWorld();
+		const APlayerState* Host = Lobby.GetHostPlayerState();
+		const APlayerController* Local = World->GetFirstPlayerController();
+		const UNetDriver* Driver = World->GetNetDriver();
+		return !World->bIsTearingDown && World->HasBegunPlay() && !Lobby.IsLobbyClosed()
+			&& IsValid(Local) && Local->GetLocalPlayer() && Local->PlayerState == Host
+			&& IsValid(Host) && !Host->IsInactive() && !Host->IsOnlyASpectator() && Lobby.HasLobbySlot(Host)
+			&& Lobby.PlayerArray.Num() == 1 && Lobby.PlayerArray[0] == Host && World->GetNumPlayerControllers() == 1
+			&& GetCurrentLobbyOccupancy() == 1 && (!Driver || Driver->ClientConnections.IsEmpty());
+	}
+#endif
+	return Lobby.AreAllPlayersReady();
+}
+
+bool AArenaLobbyGameMode::TryBeginCountdown(const APlayerController* RequestingPlayer, bool bSolo)
+{
 	if (!HasAuthority() || bLobbyClosed || bStartGameRequested || !IsValid(RequestingPlayer) || !RequestingPlayer->HasAuthority())
 	{
 		return false;
@@ -232,12 +287,13 @@ bool AArenaLobbyGameMode::TryStartGame(const APlayerController* RequestingPlayer
 
 	UWorld* World = GetWorld();
 	if (!World || !World->NextURL.IsEmpty() || World->IsInSeamlessTravel()
-		|| LobbyState->IsCountingDown() || !LobbyState->AreAllPlayersReady())
+		|| LobbyState->IsCountingDown() || !IsRosterReady(*LobbyState, bSolo))
 	{
 		return false;
 	}
 
-	LobbyState->BeginCountdown(FTimerDelegate::CreateUObject(this, &ThisClass::FinishCountdown));
+	// Keep the exception on this timer only. Cancellation and failed travel cannot enable another solo start.
+	LobbyState->BeginCountdown(FTimerDelegate::CreateUObject(this, &ThisClass::FinishCountdown, bSolo));
 	RejectPendingJoins();
 	return true;
 }
@@ -264,7 +320,7 @@ bool AArenaLobbyGameMode::TrySetLobbyReady(AArenaPlayerState* Player, bool bRead
 	return true;
 }
 
-void AArenaLobbyGameMode::FinishCountdown()
+void AArenaLobbyGameMode::FinishCountdown(bool bSolo)
 {
 	AArenaLobbyGameState* Lobby = GetGameState<AArenaLobbyGameState>();
 	if (!HasAuthority() || !Lobby || !Lobby->IsCountingDown() || bStartGameRequested)
@@ -274,7 +330,7 @@ void AArenaLobbyGameMode::FinishCountdown()
 
 	UWorld* World = GetWorld();
 	// Seats cannot change while counting down. Releasing any seat cancels the timer.
-	if (!bLobbyClosed && World && World->NextURL.IsEmpty() && !World->IsInSeamlessTravel() && Lobby->AreAllPlayersReady())
+	if (!bLobbyClosed && World && World->NextURL.IsEmpty() && !World->IsInSeamlessTravel() && IsRosterReady(*Lobby, bSolo))
 	{
 		RejectPendingJoins();
 		if (TryTravelToMatch(World))

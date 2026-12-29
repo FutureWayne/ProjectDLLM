@@ -2,6 +2,7 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
+#include "AbilitySystem/Phases/ArenaGamePhaseSubsystem.h"
 #include "ActiveSound.h"
 #include "Animation/WidgetAnimation.h"
 #include "AudioDevice.h"
@@ -10,6 +11,7 @@
 #include "Audio/ArenaLobbyMusicWave.h"
 #include "Blueprint/WidgetBlueprintGeneratedClass.h"
 #include "Blueprint/WidgetTree.h"
+#include "Character/ArenaCharacter.h"
 #include "CommonButtonBase.h"
 #include "CommonInputBaseTypes.h"
 #include "CommonInputSubsystem.h"
@@ -1765,6 +1767,72 @@ bool FArenaLobbyEndToEndControlsAndLeaveFlowTest::RunTest(const FString& Paramet
 	return true;
 }
 
+static bool TravelToHostedLobby(APlayerController* PC)
+{
+	// Use Host Game's travel URL without advertising a session or signing in.
+	UClass* MenuClass = LoadClass<UArenaMainMenuWidget>(nullptr, TEXT("/Game/UI/Menu/W_MainMenu.W_MainMenu_C"));
+	UArenaMainMenuWidget* Menu = MenuClass ? CreateWidget<UArenaMainMenuWidget>(PC, MenuClass) : nullptr;
+	UCommonSession_HostSessionRequest* Request = Menu ? Menu->CreateHostSessionRequest() : nullptr;
+	return PC->GetWorld()->GetNetMode() == NM_Standalone && Request && PC->GetWorld()->ServerTravel(Request->ConstructTravelURL());
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaLobbyStartSoloTest, "Arena.UI.Lobby.StartSolo",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FArenaLobbyStartSoloTest::RunTest(const FString& Parameters)
+{
+	if (!StartSoloLobbyPIE(*this, TEXT("/Game/Maps/GameStartupMap")))
+	{
+		return false;
+	}
+
+	enum class EStage : uint8 { Host, Lobby, Match };
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(
+		[this, Stage = EStage::Host, Deadline = FPlatformTime::Seconds() + 120.0]() mutable
+		{
+			if (FPlatformTime::Seconds() > Deadline)
+			{
+				AddError(FString::Printf(TEXT("Solo start timed out at stage %d"), static_cast<int32>(Stage)));
+				return true;
+			}
+			UWorld* World = ArenaLobbyTests::FindActivePieWorld();
+			APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
+			if (!PC || !World->HasBegunPlay())
+			{
+				return false;
+			}
+			if (Stage == EStage::Host)
+			{
+				Stage = EStage::Lobby;
+				return !TestTrue(TEXT("Host Game travels to the lobby"), TravelToHostedLobby(PC));
+			}
+			if (Stage == EStage::Lobby)
+			{
+				const AArenaLobbyGameState* Lobby = World->GetGameState<AArenaLobbyGameState>();
+				if (!Lobby || !Lobby->HasLobbySlot(PC->PlayerState))
+				{
+					return false;
+				}
+				TestTrue(TEXT("Host is alone in the listen lobby"), World->GetNetMode() == NM_ListenServer
+					&& Lobby->GetHostPlayerState() == PC->PlayerState && Lobby->GetOccupiedSeatCount() == 1);
+				PC->ConsoleCommand(TEXT("Arena.UI.Lobby.StartSolo"));
+				Stage = EStage::Match;
+				return !TestTrue(TEXT("Console command starts the countdown"), Lobby->IsCountingDown());
+			}
+			const UArenaGamePhaseSubsystem* Phases = World->GetSubsystem<UArenaGamePhaseSubsystem>();
+			if (!World->GetMapName().EndsWith(TEXT("PVP_Resize_and_Design")) || !Phases
+				|| !Phases->IsPhaseActive(FGameplayTag::RequestGameplayTag(TEXT("GamePhase.Playing"))) || !Cast<AArenaCharacter>(PC->GetPawn()))
+			{
+				return false;
+			}
+			TestTrue(TEXT("The host reaches gameplay without a synthetic guest"),
+				World->GetGameState()->PlayerArray.Num() == 1 && PC->IsLocalController() && PC->HasAuthority());
+			return true;
+		}));
+	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+	return true;
+}
+
 static bool RunSoloGuestTest(FAutomationTestBase& Test, bool bHostFromMenu)
 {
 	if (!StartSoloLobbyPIE(Test, bHostFromMenu ? TEXT("/Game/Maps/GameStartupMap") : TEXT("/Game/Maps/Lobby")))
@@ -1790,12 +1858,7 @@ static bool RunSoloGuestTest(FAutomationTestBase& Test, bool bHostFromMenu)
 				return false;
 			}
 
-			// Use Host Game's travel URL without advertising a session or signing in.
-			UClass* MenuClass = LoadClass<UArenaMainMenuWidget>(nullptr, TEXT("/Game/UI/Menu/W_MainMenu.W_MainMenu_C"));
-			UArenaMainMenuWidget* Menu = MenuClass ? CreateWidget<UArenaMainMenuWidget>(PC, MenuClass) : nullptr;
-			UCommonSession_HostSessionRequest* Request = Menu ? Menu->CreateHostSessionRequest() : nullptr;
-			if (!Test.TestTrue(TEXT("Standalone PIE can travel using the menu host request"),
-				World->GetNetMode() == NM_Standalone && Request && World->ServerTravel(Request->ConstructTravelURL())))
+			if (!Test.TestTrue(TEXT("Standalone PIE can travel using the menu host request"), TravelToHostedLobby(PC)))
 			{
 				return true;
 			}
@@ -1868,6 +1931,8 @@ static bool RunSoloGuestTest(FAutomationTestBase& Test, bool bHostFromMenu)
 			Test.TestTrue(TEXT("Guest readiness reaches the authority and row"), Lobby->IsPlayerReady(Local)
 				&& Snapshot.bLocalPlayerReady && Row->GetSlotSnapshot().bIsReady);
 			Test.TestFalse(TEXT("A ready local guest still cannot start the match"), Mode->TryStartGame(PC));
+			PC->ConsoleCommand(TEXT("Arena.UI.Lobby.StartSolo"));
+			Test.TestFalse(TEXT("The simulated guest cannot start solo"), Lobby->IsCountingDown());
 			CheckClick(true);
 			Step = EStep::TryMove;
 			return false;
@@ -2003,7 +2068,7 @@ static bool RunSoloGuestTest(FAutomationTestBase& Test, bool bHostFromMenu)
 		Test.TestFalse(TEXT("Role change stops the guest sweep"), Destination && ArenaLobbyTests::IsPlayingSeatAnimation(Destination, TEXT("ReadySweep")));
 		Test.TestTrue(TEXT("Returning to host hides the guest label"), GuestBadge && !GuestBadge->IsVisible());
 		Test.TestEqual(TEXT("Returning to host clears the ready frame"), ArenaLobbyTests::GetCardScalar(Destination, TEXT("Confirmed")), 0.0f);
-		Test.TestTrue(TEXT("Solo host cannot start"), Snapshot.bLocalPlayerIsHost && !Action->IsInteractionEnabled() && !Action->GetIsBusy());
+		Test.TestTrue(TEXT("Normal start button stays disabled for a solo host"), Snapshot.bLocalPlayerIsHost && !Action->IsInteractionEnabled() && !Action->GetIsBusy());
 		FOutputDeviceNull Output;
 		Test.TestTrue(TEXT("The editor console accepts the guest command"),
 			IConsoleManager::Get().ProcessUserConsoleInput(Command, Output, GEditor->GetEditorWorldContext().World()));
@@ -2012,6 +2077,9 @@ static bool RunSoloGuestTest(FAutomationTestBase& Test, bool bHostFromMenu)
 		Test.TestTrue(TEXT("Re-entry does not retain the previous ready state"), ArenaLobbyTests::ShowsGuestStatus(Destination, false));
 		PC->ConsoleCommand(Command);
 		Test.TestEqual(TEXT("Repeated toggles leave a single player"), Snapshot.TotalPlayers, 1);
+		Test.TestTrue(TEXT("The editor console accepts the solo start command"),
+			IConsoleManager::Get().ProcessUserConsoleInput(TEXT("Arena.UI.Lobby.StartSolo"), Output, GEditor->GetEditorWorldContext().World()));
+		Test.TestTrue(TEXT("The restored host sees the solo countdown"), Snapshot.bIsCountingDown);
 		return true;
 	};
 	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(MoveTemp(CheckGuest)));
