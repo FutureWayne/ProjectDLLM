@@ -108,6 +108,7 @@ EArenaLobbySeatResult AArenaLobbyGameState::TrySeatPlayer(AArenaPlayerState* Pla
 		Seats[Previous] = nullptr;
 	}
 	Seats[Target] = Player;
+	Player->bHasRoomChatSlot = true;
 	Player->SetGenericTeamId(IntegerToGenericTeamId(TeamId));
 	ForceNetUpdate();
 	OnLobbyStateChanged.Broadcast();
@@ -124,6 +125,10 @@ void AArenaLobbyGameState::ReleaseSlot(APlayerState* Player)
 	if (Index != INDEX_NONE)
 	{
 		Seats[Index] = nullptr;
+		if (AArenaPlayerState* Member = Cast<AArenaPlayerState>(Player))
+		{
+			Member->bHasRoomChatSlot = false;
+		}
 		ReadyPlayers.Remove(Player);
 		ClearCountdown();
 		ForceNetUpdate();

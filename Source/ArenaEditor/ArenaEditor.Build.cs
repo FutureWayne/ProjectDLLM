@@ -16,6 +16,7 @@ public class ArenaEditor : ModuleRules
 			"InputCore",
 			"Arena",
 			"CommonGame",
+			"CommonLoadingScreen",
 			"GameSettings",
 			"AudioModulation",
 			"AudioMixer",

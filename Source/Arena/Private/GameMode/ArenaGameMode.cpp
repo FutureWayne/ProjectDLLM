@@ -3,7 +3,9 @@
 
 #include "GameMode/ArenaGameMode.h"
 
+#include "GameFramework/PlayerController.h"
 #include "GameState/ArenaGameState.h"
+#include "GameState/ArenaLobbyGameState.h"
 #include "Player/ArenaPlayerSpawningManagerComponent.h"
 #include "Player/ArenaPlayerState.h"
 
@@ -18,7 +20,34 @@ void AArenaGameMode::GenericPlayerInitialization(AController* NewPlayer)
 {
 	Super::GenericPlayerInitialization(NewPlayer);
 
+	// Reserve slots carried by players still loading the match before accepting late joins.
+	AArenaPlayerState* Member = NewPlayer ? NewPlayer->GetPlayerState<AArenaPlayerState>() : nullptr;
+	if (Member && GameState && NewPlayer->IsA<APlayerController>() && !Member->IsOnlyASpectator()
+		&& !Member->IsInactive() && !Member->IsABot() && !Member->bHasRoomChatSlot)
+	{
+		int32 Occupied = 0;
+		for (APlayerState* Player : GameState->PlayerArray)
+		{
+			const AArenaPlayerState* Other = Cast<AArenaPlayerState>(Player);
+			if (IsValid(Other) && Other->bHasRoomChatSlot)
+			{
+				++Occupied;
+			}
+		}
+		Member->bHasRoomChatSlot = Occupied < 2 * AArenaLobbyGameState::SlotsPerTeam;
+	}
+
 	OnGameModePlayerInitialized.Broadcast(this, NewPlayer);
+}
+
+void AArenaGameMode::Logout(AController* Exiting)
+{
+	if (AArenaPlayerState* Member = Exiting ? Exiting->GetPlayerState<AArenaPlayerState>() : nullptr)
+	{
+		Member->bHasRoomChatSlot = false;
+	}
+
+	Super::Logout(Exiting);
 }
 
 AActor* AArenaGameMode::ChoosePlayerStart_Implementation(AController* Player)
@@ -51,6 +80,12 @@ bool AArenaGameMode::UpdatePlayerStartSpot(AController* Player, const FString& P
 void AArenaGameMode::PostLogin(APlayerController* NewPlayer)
 {
 	Super::PostLogin(NewPlayer);
+
+	// PostLogin runs on a fresh connection. Seamless travel also calls GenericPlayerInitialization.
+	if (AArenaPlayerState* Member = NewPlayer->GetPlayerState<AArenaPlayerState>())
+	{
+		Member->AnnounceRoomChatJoin();
+	}
 }
 
 bool AArenaGameMode::ShouldSpawnAtStartSpot(AController* Player)

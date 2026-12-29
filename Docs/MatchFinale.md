@@ -40,6 +40,8 @@ WBP 在普通界面 Tick 中校准活动阶段动画的播放位置，避免 Sla
 
 结算控件通过 `bShowHUD = false` 隐藏原生 HUD，并单独折叠 `UI.Layer.Game`。结算数据或阶段仍有效时，`UArenaUIManagerSubsystem` 必须保留根布局，供 `UI.Layer.GameMenu` 中的比分板和 `UI.Layer.Modal` 中的退出确认继续显示；不能仅根据 `bShowHUD` 折叠整个根布局。结算结束后恢复通常的 HUD 可见性同步规则。
 
+[房间聊天](RoomChat.md)位于根布局，结算隐藏战斗 HUD 时依然可用。`W_MatchDecided_Message.KeyHints` 在 Tab 和 Esc 旁显示 Enter 提示。控件仅订阅本地快捷键可用状态，Enter 的处理仍由聊天控件负责。
+
 结束阶段技能时清空结算数据，并移除评分组件在启动阶段前添加的 `GameplayCue.UserMessage.MatchDecided`。该 Cue 不属于技能自动清理的阶段 Cue 列表，需要单独移除。
 
 控件收到 `None` 阶段立即从视口移除、解绑 GameState 和 ESC、恢复 HUD 及原先隐藏的控件。清理与 `NativeDestruct` 共用幂等路径；即使 Slate 或其他对象继续保留控件，后续 Tick 和延迟确认回调也不得重新隐藏 HUD 或注册输入。

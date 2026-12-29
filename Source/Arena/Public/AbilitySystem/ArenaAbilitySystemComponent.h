@@ -42,7 +42,7 @@ public:
 	/** Whether an ability for this input is active and its input is still held locally. */
 	bool IsAbilityInputActive(const FGameplayTag& InputTag) const;
 
-	void ProcessAbilityInput(float DeltaTime, bool bGamePaused);
+	void ProcessAbilityInput(float DeltaTime, bool bGamePaused, bool bChatOpen = false);
 	void ClearAbilityInput();
 
 	typedef TFunctionRef<bool(const UArenaGameplayAbility* ArenaAbility, FGameplayAbilitySpecHandle Handle)> TShouldCancelAbilityFunc;

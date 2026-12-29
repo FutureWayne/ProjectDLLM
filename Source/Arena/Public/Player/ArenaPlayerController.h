@@ -94,6 +94,7 @@ protected:
 	//~End of IArenaCameraAssistInterface interface
 
 private:
+	bool IsRoomChatOpen() const;
 	void HandleLookInput(FVector2D Value, bool bGamepad);
 
 	UPROPERTY()
