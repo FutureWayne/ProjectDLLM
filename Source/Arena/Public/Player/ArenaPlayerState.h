@@ -7,6 +7,7 @@
 #include "AbilitySystem/ArenaAbilitySet.h"
 #include "AbilitySystem/ArenaAbilitySystemComponent.h"
 #include "GameFramework/PlayerState.h"
+#include "Messages/ArenaRoomChat.h"
 #include "Teams/ArenaTeamAgentInterface.h"
 #include "Teams/ArenaTeamInfo.h"
 #include "ArenaPlayerState.generated.h"
@@ -17,6 +18,7 @@ DECLARE_MULTICAST_DELEGATE_OneParam(FArenaLoadoutChanged, APawn*);
 class UArenaCombatSet;
 class UArenaProgressionComponent;
 class UArenaHealthSet;
+class UArenaRoomChatSubsystem;
 
 /**
  * 
@@ -31,6 +33,10 @@ public:
 	
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	virtual void CopyProperties(APlayerState* PlayerState) override;
+	virtual void SeamlessTravelTo(APlayerState* NewPlayerState) override;
+	virtual void ClientInitialize(AController* C) override;
+
+	bool CanUseRoomChat() const;
 
 	// Implement IAbilitySystemInterface
 	virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override;
@@ -116,6 +122,30 @@ protected:
 private:
 	UPROPERTY(VisibleAnywhere)
 	TObjectPtr<UArenaProgressionComponent> Progression;
+
+	friend class AArenaGameMode;
+	friend class AArenaLobbyGameMode;
+	friend class AArenaLobbyGameState;
+	friend class UArenaRoomChatSubsystem;
+
+	UFUNCTION(Server, Reliable)
+	void ServerSendRoomChat(const FString& Body);
+
+	UFUNCTION(Client, Reliable)
+	void ClientReceiveRoomChat(const FArenaRoomChatMessage& Message);
+
+	UFUNCTION(Client, Reliable)
+	void ClientRoomChatRejected(EArenaRoomChatResult Reason);
+
+	void AnnounceRoomChatJoin();
+	void BroadcastRoomChat(FArenaRoomChatMessage Message);
+	UArenaRoomChatSubsystem* GetLocalChat() const;
+
+	UPROPERTY(Replicated)
+	bool bHasRoomChatSlot = false;
+
+	FArenaRoomChatRules RoomChatRules;
+	TArray<FArenaRoomChatMessage> PendingRoomChat;
 
 	UFUNCTION(Server, Reliable)
 	void ServerRequestLobbySlot(int32 TeamId, int32 SlotIndex, uint32 RequestId, uint32 CountdownGeneration);

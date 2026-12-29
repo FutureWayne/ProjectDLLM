@@ -220,6 +220,10 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Arena|Lobby", meta = (RowType = "/Script/CommonUI.CommonInputActionDataBase"))
 	FDataTableRowHandle ControlsActionData;
 
+	/** Keyboard chat uses the same CommonUI action row as the combat hints. */
+	UPROPERTY(EditDefaultsOnly, Category = "Arena|Lobby", meta = (RowType = "/Script/CommonUI.CommonInputActionDataBase"))
+	FDataTableRowHandle ChatActionData;
+
 	/** CommonUI action row displayed in W_BottomActionBar for leaving the lobby (ESC / Gamepad B, destructive). */
 	UPROPERTY(EditDefaultsOnly, Category = "Arena|Lobby", meta = (RowType = "/Script/CommonUI.CommonInputActionDataBase"))
 	FDataTableRowHandle LeaveLobbyActionData;
@@ -253,6 +257,8 @@ private:
 
 	void ApplyButtonMetadata();
 	void RegisterLobbyActions();
+	void UpdateChatAction();
+	void HandleChatAction();
 	void UpdateActionBarBindingsForOverlay();
 	void EnsureControlsTabsRegistered();
 	void SyncControlsTabSelection();
@@ -283,6 +289,7 @@ private:
 	FArenaLobbySnapshot LobbySnapshot;
 
 	FUIActionBindingHandle ControlsActionHandle;
+	FUIActionBindingHandle ChatActionHandle;
 	FUIActionBindingHandle LeaveLobbyActionHandle;
 	FUIActionBindingHandle CloseControlsActionHandle;
 

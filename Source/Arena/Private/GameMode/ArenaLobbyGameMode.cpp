@@ -165,7 +165,11 @@ void AArenaLobbyGameMode::PostLogin(APlayerController* NewPlayer)
 
 	if (AArenaPlayerState* ArenaPlayerState = NewPlayer->GetPlayerState<AArenaPlayerState>())
 	{
-		if (!ServerAssignTeamForPlayer(ArenaPlayerState) && !NewPlayer->IsLocalController())
+		if (ServerAssignTeamForPlayer(ArenaPlayerState))
+		{
+			ArenaPlayerState->AnnounceRoomChatJoin();
+		}
+		else if (!NewPlayer->IsLocalController())
 		{
 			RejectRemotePlayerController(NewPlayer, GetLobbyFullErrorMessage(), ENetCloseResult::JoinFailure);
 		}
