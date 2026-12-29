@@ -77,10 +77,45 @@ DerivedDataCache/*
 
 .idea/
 Content/Assets/
-# Character source assets stay local except the production CyberNinja materials.
-/Content/Characters/*
+# Character source art and optional preview meshes stay local.
+/Content/Characters/**
+!/Content/Characters/**/
+
+# The PMH mesh and Manny share this physics asset.
+!/Content/Characters/Mannequins/Rigs/PA_Mannequin.uasset
+
 !/Content/Characters/CyberNinja/
 /Content/Characters/CyberNinja/*
+
+# Textured PMH mesh, team materials and textures.
+!/Content/Characters/PMH_Character/Final_Chara_Textured/Runtime/MI_PMH_Body_Blue.uasset
+!/Content/Characters/PMH_Character/Final_Chara_Textured/Runtime/MI_PMH_Body_Red.uasset
+!/Content/Characters/PMH_Character/Final_Chara_Textured/Runtime/MI_PMH_HandnBuds_Blue.uasset
+!/Content/Characters/PMH_Character/Final_Chara_Textured/Runtime/MI_PMH_HandnBuds_Red.uasset
+!/Content/Characters/PMH_Character/Final_Chara_Textured/Runtime/MI_PMH_Helmet_Blue.uasset
+!/Content/Characters/PMH_Character/Final_Chara_Textured/Runtime/MI_PMH_Helmet_Red.uasset
+!/Content/Characters/PMH_Character/Final_Chara_Textured/Runtime/M_PMH_Textured.uasset
+!/Content/Characters/PMH_Character/Final_Chara_Textured/Runtime/M_PMH_Textured_Assembly.uasset
+!/Content/Characters/PMH_Character/Final_Chara_Textured/Runtime/SK_Character_UVed.uasset
+!/Content/Characters/PMH_Character/Final_Chara_Textured/Runtime/T_CharaBody_ORM_Linear.uasset
+!/Content/Characters/PMH_Character/Final_Chara_Textured/T_CharaBody_Color.uasset
+!/Content/Characters/PMH_Character/Final_Chara_Textured/T_CharaBody_Emissive.uasset
+!/Content/Characters/PMH_Character/Final_Chara_Textured/T_CharaBody_NM.uasset
+!/Content/Characters/PMH_Character/Final_Chara_Textured/T_HandnBuds_Color.uasset
+!/Content/Characters/PMH_Character/Final_Chara_Textured/T_HandnBuds_Emissive.uasset
+!/Content/Characters/PMH_Character/Final_Chara_Textured/T_HandnBuds_NM.uasset
+!/Content/Characters/PMH_Character/Final_Chara_Textured/T_HandnBuds_ORM.uasset
+!/Content/Characters/PMH_Character/Final_Chara_Textured/T_Helmet_Color.uasset
+!/Content/Characters/PMH_Character/Final_Chara_Textured/T_Helmet_Emissive.uasset
+!/Content/Characters/PMH_Character/Final_Chara_Textured/T_Helmet_NM.uasset
+!/Content/Characters/PMH_Character/Final_Chara_Textured/T_Helmet_ORM.uasset
+
+# Skeleton for the PMH runtime mesh.
+!/Content/Characters/CyberNinja/Meshes/
+/Content/Characters/CyberNinja/Meshes/*
+!/Content/Characters/CyberNinja/Meshes/SK_Mannequin.uasset
+
+# Shared CyberNinja materials
 !/Content/Characters/CyberNinja/Materials/
 /Content/Characters/CyberNinja/Materials/*
 !/Content/Characters/CyberNinja/Materials/M_Body.uasset
