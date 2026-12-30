@@ -68,6 +68,7 @@
 #include "Tests/AutomationEditorCommon.h"
 #include "UI/ArenaConfirmationScreen.h"
 #include "UI/Widget/ArenaTalentScreen.h"
+#include "UObject/UnrealType.h"
 #include "UserSettings/EnhancedInputUserSettings.h"
 #include "Weapon/ArenaDeploymentDefinitionData.h"
 #include "Weapon/ArenaGrenadeDefinitionData.h"
@@ -1547,6 +1548,11 @@ namespace ArenaProgressionNetwork
 				}
 				const float Glyph = Material->K2_GetScalarParameterValue(TEXT("Glyph"));
 				Test->TestTrue(Label + TEXT(" shows the lock only on empty slots"), bShouldLock ? Glyph < -0.5f : Glyph >= 0.f);
+				if (bShouldLock)
+				{
+					const auto* Timer = Cast<UTextBlock>(It->GetWidgetFromName(TEXT("CooldownTime")));
+					Test->TestTrue(Label + TEXT(" hides the countdown on an empty slot"), Timer && !Timer->IsVisible());
+				}
 				Test->TestEqual(Label + TEXT(" preserves charging"), bCharging, bGrenade ? bCooling && Slot == TAG_GrenadeSlot_1 : bSkillsCooling);
 				Found.Add(Slot);
 			}
@@ -1879,6 +1885,7 @@ namespace ArenaProgressionNetwork
 				Test->TestTrue(TEXT("Duplicate input suspends once without a rejected prediction"),
 					Shots->Num() == 3 && IsValid(Tactical->GetTacticalCommand().Target) && Tactical->GetTacticalCommand().Target->IsSuspended() &&
 					Second->GetCurrentActivationInfo().ActivationMode != EGameplayAbilityActivationMode::Rejected);
+				CheckCooldown(Local->GetWorld(), TAG_GrenadeSlot_2);
 				Capture(Local->GetWorld(), TEXT("DirectSuspend"));
 				Press(Local, Secondary.GetTagName());
 				Next();
@@ -2009,6 +2016,8 @@ namespace ArenaProgressionNetwork
 					ASC->HasMatchingGameplayTag(Dash) && ASC->HasMatchingGameplayTag(Deploy) &&
 					LocalASC->HasMatchingGameplayTag(Dash) && LocalASC->HasMatchingGameplayTag(Deploy));
 				CheckCards(Local, Replica, false, false, true, true);
+				CheckCooldown(Local->GetWorld(), TAG_LoadoutType_Ability_MovementAbility);
+				CheckCooldown(Local->GetWorld(), TAG_LoadoutType_Ability_DeploymentAbility);
 				Capture(Local->GetWorld(), TEXT("SkillsRegranted"));
 				Press(Local, TEXT("InputTag.Mobility"));
 				Press(Local, TEXT("InputTag.Deploy"));
@@ -2123,7 +2132,7 @@ namespace ArenaProgressionNetwork
 			case 4:
 				Test->TestTrue(TEXT("Empty grenade slots keep the original cooldown"), Cooldowns.Num() == 1 && Cooldowns[0] == CardCooldown);
 				CheckCards(Local, Replica, true, true);
-				CheckCooldown(Local->GetWorld(), TAG_GrenadeSlot_1);
+				CheckCooldown(Local->GetWorld(), TAG_GrenadeSlot_1, /*bExpectLocked=*/true);
 				Capture(Local->GetWorld(), TEXT("CardsEmpty"));
 				Primary = Inventory->TryGrantItem(Inventory->StartingLoadout.PrimaryItem);
 				Secondary = Inventory->TryGrantItem(Inventory->StartingLoadout.SecondaryItem);
@@ -2706,7 +2715,6 @@ namespace ArenaProgressionNetwork
 					{
 						return false;
 					}
-					// The paired HUD keeps the remaining time visible throughout recovery.
 					CheckCooldown(Client, TAG_LoadoutType_Ability_MovementAbility);
 					Next();
 					return false;
@@ -3185,7 +3193,7 @@ namespace ArenaProgressionNetwork
 			return true;
 		}
 
-		void CheckCooldown(UWorld* World, FGameplayTag Slot) const
+		void CheckCooldown(UWorld* World, FGameplayTag Slot, bool bExpectLocked = false) const
 		{
 			if (!bCapture)
 			{
@@ -3203,14 +3211,29 @@ namespace ArenaProgressionNetwork
 				if (Tag && *Tag->ContainerPtrToValuePtr<FGameplayTag>(*It) == Slot)
 				{
 					const FBoolProperty* Charging = FindFProperty<FBoolProperty>(WidgetClass, TEXT("Charging"));
+					const FNumericProperty* Duration = FindFProperty<FNumericProperty>(WidgetClass, TEXT("Duration"));
 					const UTextBlock* Label = Cast<UTextBlock>(It->GetWidgetFromName(TEXT("CooldownTime")));
-					const bool bCharging = Charging && Charging->GetPropertyValue_InContainer(*It);
-					Test->AddInfo(FString::Printf(TEXT("HUD slot %s, charging %d, label %s, visible %d"), *Slot.ToString(),
-						bCharging, Label ? *Label->GetText().ToString() : TEXT("null"), Label && Label->IsVisible()));
-					bFound |= bCharging && Label && Label->IsVisible() && !Label->GetText().IsEmpty();
+					const auto* Image = Cast<UImage>(It->GetWidgetFromName(TEXT("WeaponCard")));
+					auto* Material = Image ? Cast<UMaterialInstanceDynamic>(Image->GetBrush().GetResourceObject()) : nullptr;
+					if (!Charging || !Duration || !Label || !Material)
+					{
+						continue;
+					}
+
+					const float Progress = Material->K2_GetScalarParameterValue(TEXT("Animate_CoolDown"));
+					const double Seconds = Duration->GetFloatingPointPropertyValue(Duration->ContainerPtrToValuePtr<void>(*It));
+					const double Remaining = Seconds * (1.0 - Progress);
+					const bool bLocked = Material->K2_GetScalarParameterValue(TEXT("Glyph")) < -0.5f;
+					const bool bShowTime = !bExpectLocked && Remaining > 0.0 && Remaining <= 3.0;
+					const bool bReadoutVisible = Material->K2_GetScalarParameterValue(TEXT("ReadoutVisible")) > 0.5f;
+					const bool bCharging = Charging->GetPropertyValue_InContainer(*It);
+					Test->AddInfo(FString::Printf(TEXT("HUD slot %s, charging %d, locked %d, progress %.3f, remaining %.3f, visible %d"),
+						*Slot.ToString(), bCharging, bLocked, Progress, Remaining, Label->IsVisible()));
+					bFound |= bCharging && bLocked == bExpectLocked && Progress > 0.0f && Progress < 1.0f && Seconds > 0.0 &&
+						bReadoutVisible == bShowTime && Label->IsVisible() == bShowTime && (!bShowTime || !Label->GetText().IsEmpty());
 				}
 			}
-			Test->TestTrue(FString::Printf(TEXT("Cooldown displayed on owner for %s"), *Slot.ToString()), bFound);
+			Test->TestTrue(FString::Printf(TEXT("Cooldown advances and only equipped slots count down the final three seconds for %s"), *Slot.ToString()), bFound);
 		}
 
 		void Capture(UWorld* World, const FString& Name) const
