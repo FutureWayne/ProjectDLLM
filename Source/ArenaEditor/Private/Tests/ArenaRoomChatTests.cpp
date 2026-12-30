@@ -1266,7 +1266,7 @@ bool FArenaChatInteractionTest::RunTest(const FString& Parameters)
 			{
 				if (FApp::CanEverRender())
 				{
-					// The server replaces the warmup loadout when the playing phase starts.
+					// Wait for the remote client to receive the start of combat.
 					Advance(EStep::Fire, 1.5);
 				}
 				else

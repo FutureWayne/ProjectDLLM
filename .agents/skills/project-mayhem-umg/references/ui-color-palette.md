@@ -65,10 +65,10 @@ TeamId 1 固定为橙红，TeamId 2 固定为青蓝。图标、血条、标记�
 - `Border` / `CommonBorder` 的材质位于背景画刷中，需要调用边框自身的 `GetDynamicMaterial`；不能只检查 `Image.Brush`。替换画刷或材质后重新应用调色板，避免丢弃已经设置颜色的动态实例。共用遮罩背景使用共用中性色，阵营面板的底色与边框分别使用 `Surface`、`Edge`。
 - 富文本的内联 `color` 会覆盖控件默认文字色。需要分段着色时，在 WBP 中把查询结果通过 `ToHex (LinearColor)` 转成 sRGB RGBA 字符串，作为 `Format Text` 的参数；不得在文本模板中写死 HEX。正文和单位分别读取 `Shared.Text`、`Shared.TextMuted`。
 - 击杀确认条目按事件快照设置显示阵营：击杀/友杀/自杀使用被显示的 `VictimTeamId`，被击杀提示使用 `KillerTeamId`。每次复用条目时先更新阵营，再应用材质颜色。准星和命中反馈使用所属玩家阵营，保留原有反馈类型与播放逻辑。
-- 等待玩家提示由 `Phase_Warmup` 应用 `GE_PregameLobby`，通过 `GameplayCue.UserMessage.WaitingForPlayers` 找到 `GCNL_WaitingForPlayers`，再由 `GCNL_Widget_Base` 创建 `W_WaitingForPlayers_Message`。这类按标签加载的入口也需要纳入 UI 取色检查。提示复用所属玩家的队伍监听，在后续分配阵营或切队时刷新文字和颜色。
+- 开赛倒计时的中心播报由 `Phase_Warmup` 应用 `GE_PregameLobby`，通过 `GameplayCue.UserMessage.WaitingForPlayers` 找到 `GCNL_WaitingForPlayers`，再由 `GCNL_Widget_Base` 创建 `W_WaitingForPlayers_Message`。这类按标签加载的入口也需要纳入 UI 取色检查。控件仅在最后 10 秒显示数字。光环和辉光监听所属玩家的阵营变化，数字和描边使用共用文字色与背景色。
 
 ## 验证入口
 
-- `Arena.UI.Colors` 验证配置加载、21 个色值与本文件规则表的一致性、线性转换、阵营映射、中性回退、反射查询与缺失配置处理；`Consumers` 检查计分板背景、富文本、等待提示入口、切队和准星材质。
+- `Arena.UI.Colors` 验证配置加载、21 个色值与本文件规则表的一致性、线性转换、阵营映射、中性回退、反射查询与缺失配置处理；`Consumers` 检查计分板背景、富文本、开赛倒计时入口、切队和准星材质。
 - `Arena.UI.EliminationFeed.PersonalConfirmation` 同时检查真实列表条目的材质取色和复用。
 - 视觉、材质叠加、动画和双客户端阵营一致性还需要在实际界面验证。

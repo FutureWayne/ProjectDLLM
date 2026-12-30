@@ -423,7 +423,8 @@ bool AArenaLobbyGameMode::ExecuteStartGameTravel(UWorld* World, const FString& T
 	}
 #endif
 
-	const bool bTravelAccepted = World->ServerTravel(TargetURL, false, false);
+	// Entering from the lobby always uses the full match flow, even in quick-play PIE.
+	const bool bTravelAccepted = World->ServerTravel(TargetURL + TEXT("?FromLobby"), false, false);
 	return bTravelAccepted && (!World->NextURL.IsEmpty() || World->IsInSeamlessTravel());
 }
 

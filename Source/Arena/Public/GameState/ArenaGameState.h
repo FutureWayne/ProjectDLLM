@@ -13,6 +13,7 @@ struct FArenaVerbMessage;
 class UArenaAbilitySystemComponent;
 class AArenaPlayerState;
 
+DECLARE_MULTICAST_DELEGATE_TwoParams(FArenaRosterChanged, APlayerState* /*Player*/, bool /*bAdded*/);
 DECLARE_MULTICAST_DELEGATE_TwoParams(FArenaMatchFinaleStageChangedNative, EArenaMatchFinaleStage /*NewStage*/, EArenaMatchFinaleStage /*OldStage*/);
 
 /**
@@ -56,6 +57,17 @@ public:
 	
 	UFUNCTION(BlueprintCallable, Category = "Arena|GameState")
 	UArenaAbilitySystemComponent* GetArenaAbilitySystemComponent() const { return AbilitySystemComponent; }
+
+	/** Local membership changes, including players who join during a round. */
+	FArenaRosterChanged OnRosterChanged;
+
+	/** Clients display this clock, but only the server's Playing phase opens the gates. */
+	bool IsPreparingForMatch() const { return PreparationEndServerTime > 0.0 && !bLocalPlayPhaseStarted; }
+
+	UFUNCTION(BlueprintPure, Category = "Arena|GameState")
+	int32 GetPreparationSecondsRemaining() const;
+
+	void SetPreparationEndServerTime(double EndTime);
 
 	/** Local notification from the existing replicated match start time, including late joins. */
 	UFUNCTION(BlueprintCallable, Category = "Arena|GameState", meta = (BlueprintProtected))
@@ -134,6 +146,9 @@ private:
 
 	uint64 RateSampleStartFrame = 0;
 	double RateSampleStartSeconds = -1.0;
+
+	UPROPERTY(Replicated, Transient)
+	double PreparationEndServerTime = 0.0;
 
 	FSimpleMulticastDelegate LocalPlayPhaseStarted;
 	bool bLocalPlayPhaseStarted = false;

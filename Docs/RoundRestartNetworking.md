@@ -44,11 +44,15 @@ UE 5.8.3 的 `FNetGUIDCache::GetObjectFromNetGUID` 可以重新找到已加载�
 
 `Config/DefaultEngine.ini` 启用引擎现有的 `net.AllowClientRemapCacheObject=1`。客户端重新解析静态路径或重新使用已有对象时，可以恢复同一 NetGUID 并清除过期标记。该开关不让客户端成为 GUID 分配权威，不跳过网络校验，也不关闭超时或缓存清理。
 
-## 热身切换到正式对局
+## 出生室准备和开战
+
+`Phase_Warmup` 继承 `UArenaGamePhaseAbility_Preparation`。服务器启动一次定时器，向 GameState 写入 `PreparationEndServerTime`，经全局能力系统施加 `GE_PregameLobby`。晚加入者沿用同一截止时间。玩家可在舱内移动和观察，背包物品的战斗输入暂时停用。计时到期进入 `Phase_Playing`，退出准备阶段会清理定时器、截止时间和效果。快速 PIE 直接打开对局地图时仍可跳过准备，训练场继续独立启动。
+
+`B_ArenaDeathMatchScoring` 监听 `GamePhase.Playing` 才计算目标并启动战斗时钟，开门时保留原角色和位置。只有战斗阶段的击杀事件会计入比分。`B_RespawnWall` 的原生父类 `AArenaRespawnGate` 收到本地开战通知后，通知蓝图撤下内侧屏障，按玩家队伍更新角色胶囊体的移动忽略列表。对方和投射物仍受阻挡。门通过 GameState 的 `OnRosterChanged` 跟踪成员进出，监听 PlayerState 的 `OnPawnSet` 和队伍变更。重生时先撤销旧角色的通行权，再按当前队伍给新角色授权。
 
 `B_ArenaGameState.OnRep_MatchStartTime` 在启动战斗音乐前调用 `AArenaGameState::NotifyLocalPlayPhaseStarted`。每个 GameState 只广播一次。较晚登记到 `WhenLocalPlayPhaseStarts` 的回调会立即执行。该通知只转发已有时间字段的本地事件，不额外复制阶段或修改计时。
 
-热身结束可能替换角色，不能只依赖旧角色 GameplayCue 的移除事件。`GCNL_WaitingForPlayers` 创建等待控件后通过 `UArenaUIMessaging::ExpireAtPlayPhase` 弱绑定到本局通知。已移除的控件不再处理。新地图的 GameState 重新开始接收登记。可用 [两个独立游戏进程的测试](InMatchProgressionTechnicalDesign.md#两个独立本机游戏进程) 验证延迟和丢包时的显示、移除及后续技能使用。
+[顶部开赛时钟](TopBar.md)贯穿准备阶段。最后 10 秒在准星上方同步播报，归零即收起。中心播报的移除兼容 GameplayCue 与开战通知的不同到达顺序。`GCNL_WaitingForPlayers` 创建播报控件后通过 `UArenaUIMessaging::ExpireAtPlayPhase` 弱绑定到本局通知。已移除的控件不再处理。新地图的 GameState 重新开始接收登记。可用 [两个独立游戏进程的测试](InMatchProgressionTechnicalDesign.md#两个独立本机游戏进程) 验证延迟和丢包时的显示、移除及后续技能使用。
 
 ## 玩家能力生命周期保护
 

@@ -24,7 +24,7 @@
 4. 3 点可以先买翻滚，或者先花 2 点试「手动召回」。后者按左键投出，再按左键召回。升到「往返贯穿」后对敌人双向贯穿秒杀。三阶接住后可补投一枚。右键空爆线依次支持飞行中再按悬停、悬停后再按提前引爆。
 5. 下一次死亡验证余额、配装和技能保留。用正式再来一局流程验证清零。双人对局原有目标为 10 分，正常 9 比 9 互换时个人最多有 27 点可花。计分蓝图在热身结束时统计场上的角色，有至少 3 名角色时目标为 20 分。**35 点是四槽满配成本**，保留现有胜负目标和计时。要快速验证所有终阶组合可运行第 8 节的自动化，无需修改正式点数。
 
-**三人满配试用。** 开始三人 PIE 前，在编辑器设置里搜索 `Test Full Game Flow in PIE` 并启用。对应 `UArenaDeveloperSettings::bTestFullGameFlowInPIE`。让两名客户端在约 33 秒热身期内连接并出生。默认的快速 PIE 会在远端接入前就执行 `B_ArenaDeathMatchScoring.CalculateTargetScoreAndTime`，即使最终来了三人也可能仍是 10 分局。正式游戏默认走完整热身。
+**三人满配试用。** 开始三人 PIE 前，在编辑器设置里搜索 `Test Full Game Flow in PIE` 并启用。对应 `UArenaDeveloperSettings::bTestFullGameFlowInPIE`。让两名客户端在 30 秒出生室准备期内连接并出生。默认的快速 PIE 会在远端接入前就执行 `B_ArenaDeathMatchScoring.CalculateTargetScoreAndTime`，即使最终来了三人也可能仍是 10 分局。正式游戏默认走完整热身。
 
 ## 2. 一次购买如何改变下一次施放
 
@@ -236,7 +236,7 @@
 - 天赋页面将 `SlotBindings` 与本地背包的授予句柄、配置版本和实际参数逐槽比较。新物品先到或新快照先到时都要等两边对齐，期间显示「同步中」。已确认的外部变更会关闭该节点的确认框，重开菜单仍受保护。训练场只在已购槽受影响时提示重生后退点。其他槽仍可升级，正常重生后重新确定关联。
 - [AArenaHUD](../Source/Arena/Private/UI/HUD/ArenaHUD.cpp) 按 `HintClass` 创建 `/Game/UI/Menu/Progression/W_TDMProgressionHint`，负责开始和停止观察。[UArenaCombatHint](../Source/Arena/Private/UI/Widget/ArenaCombatHint.cpp) 监听 Pawn、PlayerState、开战、结算、死亡、战斗输入阻断和 ASC 的 `OnCombatActionChanged`。召回、补投、悬停、提前引爆和冲刺回返读取物品和技能的当前动作。手雷动作由服务器更新给本人，冲刺窗口跟随本地预测技能。
 - `UArenaProgressionHint` 在本人快照与当前角色匹配时附加余额、重生室或训练加点提示。没有成长组件或快照晚到时，仍显示通用战斗动作。提示只作展示，购买由服务器授权。
-- 热身提示有两条结束路径。`/Game/GameplayCueNotifies/GCNL_WaitingForPlayers` 异步加载完先检查目标 ASC 的 `GameplayCue.UserMessage.WaitingForPlayers` 是否仍生效，创建后将自己的 SpawnedWidget 交给 `UArenaUIMessaging::ExpireAtPlayPhase`。常规 OnRemoval 照旧，若热身角色被替换，`/Game/Blueprints/Game/GameState/B_ArenaGameState` 的 `OnRep_MatchStartTime` 还会调用 `AArenaGameState::NotifyLocalPlayPhaseStarted`。通过一次性弱绑定移除尚在视口的热身提示。若开局通知先到，则注册时立即移除。死斗客户端的 `CanShop()` 也读取 `HasLocalPlayPhaseStarted()`，在热身结束时通过 `WhenLocalPlayPhaseStarts()` 刷新本地提示。服务器用 `GamePhase.Playing` 独立校验发点和购买，胜负仍由计分逻辑决定。
+- [最后 10 秒的中心播报](TopBar.md)有两条清理路径。`/Game/GameplayCueNotifies/GCNL_WaitingForPlayers` 异步加载完先检查目标 ASC 的 `GameplayCue.UserMessage.WaitingForPlayers` 是否仍生效，创建后将自己的 SpawnedWidget 交给 `UArenaUIMessaging::ExpireAtPlayPhase`。常规 OnRemoval 照旧，`/Game/Blueprints/Game/GameState/B_ArenaGameState` 的 `OnRep_MatchStartTime` 还会调用 `AArenaGameState::NotifyLocalPlayPhaseStarted`。通过一次性弱绑定移除尚在视口的热身提示。若开局通知先到，则注册时立即移除。死斗客户端的 `CanShop()` 也读取 `HasLocalPlayPhaseStarted()`，在热身结束时通过 `WhenLocalPlayPhaseStarts()` 刷新本地提示。服务器用 `GamePhase.Playing` 独立校验发点和购买，胜负仍由计分逻辑决定。
 - `/Game/UI/Hud/GrenadeBar/W_GrenadeCooldownSlot` 在未解锁的技能槽显示锁，随背包变更通过 `FindItemForCooldownSlot` 刷新图标。沿用 `Ability.Grenade.Duration.Message` 和既有显示规则，充能进度持续更新，剩余时间小于 3 秒才显示数字。
 
 ## 7. 两个可直接复现的纯配置实验
@@ -314,7 +314,7 @@ $common = @(
 & $ue $project '127.0.0.1:17959' @common -port=17960 -ModelContextProtocolPort=19662 -RenderOffscreen -Windowed -ForceRes -ResX=1920 -ResY=1080 -NoVSync -NoScreenMessages -NoLoadingScreen "-ReportExportPath=$reports\LoopbackClient" "-abslog=$reports\LoopbackClient.log"
 ```
 
-两端分别在启动参数增加 `-PktLag=65 -PktLoss=2` 可测试注入延迟和丢包。在日志里核实模拟参数和本机绑定地址。两端检查开局通知恰好收到一次，渲染端同时记录是否看到热身提示，并检查购买、部署和击杀后没有残留的等人提示。若要核对开局的提示，监听端改用客户端的渲染参数，等待写出 `Warmup.png` 后再让客户端加入。
+两端分别在启动参数增加 `-PktLag=65 -PktLoss=2` 可测试注入延迟和丢包。在日志里核实模拟参数和本机绑定地址。两端检查开局通知恰好收到一次，渲染端同时记录是否看到中心倒数，检查购买、部署和击杀后没有残留。若要核对开赛前的显示，监听端改用客户端的渲染参数。最后 10 秒内尚无访客时会写出 `Warmup.png`。
 
 分别检查两个报告目录的 `index.json`。本机用例只在游戏客户端或服务器上下文，同时带有 `-ArenaTalentLoopback`、`-NoSteam` 且显式指定 IPv4 回环地址时列出。普通 PIE 与默认测试列表不依赖第二个进程。
 

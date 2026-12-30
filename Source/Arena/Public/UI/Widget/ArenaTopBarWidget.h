@@ -16,7 +16,8 @@ enum class EArenaTopBarClockState : uint8
 	Normal,
 	Warning,
 	Critical,
-	Expired
+	Expired,
+	Preparing
 };
 
 /**

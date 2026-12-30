@@ -6,10 +6,10 @@
 #include "AbilitySystem/ArenaHealthSet.h"
 #include "AbilitySystem/Phases/ArenaGamePhaseSubsystem.h"
 #include "Actor/ArenaGroundAreaEffect.h"
-#include "Blueprint/UserWidget.h"
 #include "Character/ArenaCharacter.h"
 #include "Character/ArenaHealthComponent.h"
 #include "Components/SceneComponent.h"
+#include "Components/Widget.h"
 #include "Engine/Engine.h"
 #include "Engine/NetConnection.h"
 #include "Engine/NetDriver.h"
@@ -31,6 +31,8 @@
 #include "Player/ArenaPlayerController.h"
 #include "Player/ArenaPlayerState.h"
 #include "Player/ArenaProgressionComponent.h"
+#include "Tests/ArenaSpawnGateTests.h"
+#include "UI/Widget/ArenaPreparationWidget.h"
 #include "UnrealClient.h"
 #include "Weapon/ArenaDeploymentDefinitionData.h"
 
@@ -44,17 +46,23 @@ namespace ArenaProgressionProcess
 			FParse::Value(Args, TEXT("MULTIHOME="), Bind) && Bind == TEXT("127.0.0.1");
 	}
 
-	bool WaitingMessageVisible(const UWorld* World)
+	const UArenaPreparationWidget* FindPreparationWidget(const UWorld* World)
 	{
-		for (TObjectIterator<UUserWidget> It; It; ++It)
+		for (TObjectIterator<UArenaPreparationWidget> It; It; ++It)
 		{
-			if (It->GetWorld() == World && It->GetClass()->GetFName() == TEXT("W_WaitingForPlayers_Message_C") &&
-				It->IsInViewport() && It->IsVisible())
+			if (It->GetWorld() == World && It->IsInViewport())
 			{
-				return true;
+				return *It;
 			}
 		}
-		return false;
+		return nullptr;
+	}
+
+	bool CountdownVisible(const UWorld* World)
+	{
+		const UArenaPreparationWidget* Widget = FindPreparationWidget(World);
+		const UWidget* Countdown = Widget ? Widget->GetWidgetFromName(TEXT("CenterCountdown")) : nullptr;
+		return Countdown && Widget->IsVisible() && Countdown->IsVisible();
 	}
 
 	/** The server and clients synchronize through replicated game state only. */
@@ -114,17 +122,21 @@ namespace ArenaProgressionProcess
 				const int32 ExpectedClients = bDedicated ? 2 : 1;
 				UNetConnection* Connection = bHost && Driver->ClientConnections.Num() == ExpectedClients ?
 					Driver->ClientConnections.Last().Get() : Driver->ServerConnection.Get();
-				if (FApp::CanEverRender() && !bSawWarmup && *StartNotifications == 0 && WaitingMessageVisible(World))
+				if (FApp::CanEverRender() && !bSawCountdown && *StartNotifications == 0 && CountdownVisible(World))
 				{
-					bSawWarmup = true;
+					bSawCountdown = true;
+					if (const AArenaGameState* Match = World->GetGameState<AArenaGameState>())
+					{
+						Test->AddInfo(FString::Printf(TEXT("Spawn gate countdown: %d seconds"), Match->GetPreparationSecondsRemaining()));
+					}
 					if (bHost && !Connection)
 					{
-						Test->AddInfo(TEXT("Visible warmup message before the remote player connected"));
+						Test->AddInfo(TEXT("Visible start countdown before the remote player connected"));
 						FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir() / TEXT("Automation/Progression/Warmup.png"), true, false);
 					}
 					else
 					{
-						Test->AddInfo(TEXT("Visible warmup message while connected"));
+						Test->AddInfo(TEXT("Visible start countdown while connected"));
 					}
 				}
 				if (!Connection)
@@ -153,10 +165,14 @@ namespace ArenaProgressionProcess
 					Status = FString::Printf(TEXT("Playing %d, local %s, buyer %s, avatar %s, balance %d, owned %d, can shop %d, outside %d"),
 						bPlaying, *GetNameSafe(Local->GetPawn()), *GetNameSafe(Buyer->GetPawn()), *GetNameSafe(Snapshot.Avatar),
 						Snapshot.Balance, Snapshot.Owned.Num(), Shop->CanShop(), bOutside);
+					if (Snapshot.Avatar)
+					{
+						Status += FString::Printf(TEXT(", distance to launch %.0f"), FVector::Dist2D(Snapshot.Avatar->GetActorLocation(), Launch));
+					}
 					Test->AddInfo(Status);
 					ReportAt = GetCurrentRunTime() + 5.0;
 				}
-				// Standalone games replace their warmup pawns when all connections are ready.
+				// The server unlocks combat and purchases when spawn preparation ends.
 				if (!bPlaying)
 				{
 					return false;
@@ -271,6 +287,7 @@ namespace ArenaProgressionProcess
 				return false;
 			}
 			Test->TestTrue(TEXT("Two remote purchases used eight points"), Wallet.Balance == 1 && Wallet.Owned.Num() == 2 && Shop->CanShop());
+			ArenaLobbyFlow::CheckGates(*Test, Caster, Buyer->GetArenaPlayerState()->GetTeamId(), true);
 			// Use the clear diagonal of the center platform to see the chase after the assembly cue.
 			Target->SetActorLocation(Launch + Lane, false, nullptr, ETeleportType::TeleportPhysics);
 			Caster->SetActorLocation(Launch, false, nullptr, ETeleportType::TeleportPhysics);
@@ -287,6 +304,10 @@ namespace ArenaProgressionProcess
 			const FArenaProgressionSnapshot& Wallet = Shop->GetSnapshot();
 			if (Shop->CanShop() && Wallet.Owned.Num() == Requests && Requests < 2 && Wallet.Balance == 9 - Requests * 4)
 			{
+				if (Requests == 0)
+				{
+					ArenaLobbyFlow::CheckGates(*Test, Buyer->GetPawn<AArenaCharacter>(), Buyer->GetArenaPlayerState()->GetTeamId(), true);
+				}
 				const FName Id = Requests == 0 ? TEXT("Spider") : TEXT("SpiderFire");
 				Test->AddInfo(FString::Printf(TEXT("Remote purchase: %s, balance %d"), *Id.ToString(), Wallet.Balance));
 				Shop->RequestPurchase(Id);
@@ -352,10 +373,10 @@ namespace ArenaProgressionProcess
 			Test->TestEqual(TEXT("The production match start notification reached this peer once"), *StartNotifications, 1);
 			if (FApp::CanEverRender())
 			{
-				const bool bStillWaiting = WaitingMessageVisible(World);
-				Test->AddInfo(FString::Printf(TEXT("Waiting message seen during warmup: %d, after remote purchases: %d, phase notifications: %d"),
-					bSawWarmup, bStillWaiting, *StartNotifications));
-				Test->TestFalse(TEXT("No stale warmup message after remote purchases"), bStillWaiting);
+				const bool bCueInViewport = FindPreparationWidget(World) != nullptr;
+				Test->AddInfo(FString::Printf(TEXT("Center countdown seen during warmup: %d, cue in viewport after remote purchases: %d, phase notifications: %d"),
+					bSawCountdown, bCueInViewport, *StartNotifications));
+				Test->TestFalse(TEXT("No stale countdown after remote purchases"), bCueInViewport);
 			}
 			Test->TestTrue(TEXT("A spider appeared before the new field"), bSawSpider);
 			Test->TestTrue(TEXT("The spider crossed the lane on this peer"), bSawChase);
@@ -407,7 +428,7 @@ namespace ArenaProgressionProcess
 		bool bDeployed = false;
 		bool bWatchingStart = false;
 		TSharedRef<int32> StartNotifications = MakeShared<int32>(0);
-		bool bSawWarmup = false;
+		bool bSawCountdown = false;
 		bool bSawSpider = false;
 		bool bSawChase = false;
 		bool bSavedImage = false;

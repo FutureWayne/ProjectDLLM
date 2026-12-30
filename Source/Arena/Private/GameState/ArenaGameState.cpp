@@ -28,6 +28,7 @@ void AArenaGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutL
 
 	DOREPLIFETIME(ThisClass, MatchFinaleData);
 	DOREPLIFETIME(ThisClass, ServerFrameRate);
+	DOREPLIFETIME(ThisClass, PreparationEndServerTime);
 }
 
 void AArenaGameState::UpdateServerTimeSeconds()
@@ -95,6 +96,20 @@ void AArenaGameState::HandleGameplayCue(UObject* Self, FGameplayTag GameplayCueT
 	if (EventType != EGameplayCueEvent::Removed && EventType != EGameplayCueEvent::Executed && Stage > LocalFinaleStage)
 	{
 		EnterLocalFinaleStage(Stage, Parameters.RawMagnitude);
+	}
+}
+
+int32 AArenaGameState::GetPreparationSecondsRemaining() const
+{
+	return IsPreparingForMatch() ? FMath::Max(0, FMath::CeilToInt(PreparationEndServerTime - GetServerWorldTimeSeconds())) : 0;
+}
+
+void AArenaGameState::SetPreparationEndServerTime(double EndTime)
+{
+	if (HasAuthority())
+	{
+		PreparationEndServerTime = EndTime;
+		ForceNetUpdate();
 	}
 }
 
@@ -252,6 +267,7 @@ void AArenaGameState::MulticastReliableMessageToClients_Implementation(const FAr
 void AArenaGameState::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	LocalPlayPhaseStarted.Clear();
+	OnRosterChanged.Clear();
 	OnMatchFinaleStageChanged.Clear();
 
 	Super::EndPlay(EndPlayReason);
@@ -259,12 +275,22 @@ void AArenaGameState::EndPlay(const EEndPlayReason::Type EndPlayReason)
 
 void AArenaGameState::AddPlayerState(APlayerState* PlayerState)
 {
+	const int32 PreviousCount = PlayerArray.Num();
 	Super::AddPlayerState(PlayerState);
+	if (PlayerArray.Num() > PreviousCount)
+	{
+		OnRosterChanged.Broadcast(PlayerState, true);
+	}
 }
 
 void AArenaGameState::RemovePlayerState(APlayerState* PlayerState)
 {
+	const int32 PreviousCount = PlayerArray.Num();
 	Super::RemovePlayerState(PlayerState);
+	if (PlayerArray.Num() < PreviousCount)
+	{
+		OnRosterChanged.Broadcast(PlayerState, false);
+	}
 }
 
 void AArenaGameState::SeamlessTravelTransitionCheckpoint(bool bToTransitionMap)
