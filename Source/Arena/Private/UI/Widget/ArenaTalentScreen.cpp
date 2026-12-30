@@ -282,7 +282,6 @@ void UArenaProgressionHint::SetPlayerState(AArenaPlayerState* Player)
 	}
 	if (ObservedASC.IsValid())
 	{
-		ObservedASC->UnregisterGameplayTagEvent(ShopHandle, ArenaGameplayTags::Gameplay_Progression_CanShop);
 		ObservedASC->UnregisterGameplayTagEvent(RefundHandle, ArenaGameplayTags::Gameplay_Progression_CanRefund);
 		ObservedASC->AbilityActivatedCallbacks.Remove(ActivatedHandle);
 		ObservedASC->AbilityEndedCallbacks.Remove(EndedHandle);
@@ -295,7 +294,6 @@ void UArenaProgressionHint::SetPlayerState(AArenaPlayerState* Player)
 		Source->OnChanged.AddWeakLambda(this, [this]() { Refresh(); });
 		ObservedASC = Player->GetArenaAbilitySystemComponent();
 		const auto RefreshHint = [this](FGameplayTag, int32) { Refresh(); };
-		ShopHandle = ObservedASC->RegisterGameplayTagEvent(ArenaGameplayTags::Gameplay_Progression_CanShop).AddWeakLambda(this, RefreshHint);
 		RefundHandle = ObservedASC->RegisterGameplayTagEvent(ArenaGameplayTags::Gameplay_Progression_CanRefund).AddWeakLambda(this, RefreshHint);
 		ActivatedHandle = ObservedASC->AbilityActivatedCallbacks.AddWeakLambda(this, [this](UGameplayAbility*)
 		{
@@ -312,8 +310,10 @@ void UArenaProgressionHint::SetPlayerState(AArenaPlayerState* Player)
 
 FText UArenaProgressionHint::GetHint(const AArenaCharacter* Character) const
 {
+	// Read the active cue on every refresh, including when the HUD binds after the cue arrived.
 	FText Tip = Super::GetHint(Character);
-	if (!Source.IsValid() || !Source->GetDefinition() || Source->GetSnapshot().Avatar != Character)
+	if (!Source.IsValid() || !Source->GetDefinition() || Source->GetSnapshot().Avatar != Character ||
+		!ObservedASC.IsValid() || !ObservedASC->IsGameplayCueActive(ArenaGameplayTags::GameplayCue_UserMessage_TalentHint))
 	{
 		return Tip;
 	}
@@ -336,10 +336,6 @@ FText UArenaProgressionHint::GetHint(const AArenaCharacter* Character) const
 			{
 				Tip = FText::Format(LOCTEXT("OpenMenu", "{0}  Open talents"), Key);
 			}
-		}
-		else if (ObservedASC.IsValid() && !ObservedASC->HasMatchingGameplayTag(ArenaGameplayTags::Gameplay_Progression_CanShop))
-		{
-			Tip = LOCTEXT("ShopLocation", "Upgrade in spawn");
 		}
 		else
 		{

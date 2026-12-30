@@ -116,7 +116,7 @@
 
 ### 3.3 重生室效果与交易
 
-重生室蓝图 `/Game/Blueprints/Actor/B_RespawnChamber` 使用 `/Game/Blueprints/AbilitySystem/GameplayEffects/GE_RespawnChamber`。在蓝图中检查 `InfiniteGameplayEffectClass`、`ApplyOnOverlap` 和 `RemoveOnEndOverlap`，在 GE 的 `TargetTags` 中检查两项授予标签。重生室负责重叠和 GE 的增删。成长组件只读取购买标签，不保存房间引用，也不订阅碰撞事件。
+重生室蓝图 `/Game/Blueprints/Actor/B_RespawnChamber` 使用 `/Game/Blueprints/AbilitySystem/GameplayEffects/GE_RespawnChamber`。在蓝图中检查 `InfiniteGameplayEffectClass`、`ApplyOnOverlap` 和 `RemoveOnEndOverlap`，在 GE 的 `TargetTags` 中检查免伤和购买标签，在 `GameplayCues` 中检查 `GameplayCue.UserMessage.TalentHint`。重生室负责重叠和 GE 的增删。成长组件只读取购买标签，不保存房间引用，也不订阅碰撞事件。
 
 | 时点 | 成长组件、背包与客户端如何协作 |
 | --- | --- |
@@ -235,7 +235,7 @@
 - `UI/Widget/ArenaTalentScreen.cpp` 从同一个定义和本人快照生成得分规则、余额、四槽配装、费用、所缺前置、点数差或互斥原因。规则说明读取 KillAward、DeathAward。互斥提示通过 `Evaluate` 返回的冲突 Id 显示已选节点名。点击可购节点通过 `UArenaUIMessaging::ShowTrackedConfirmation` 显示 `W_ConfirmationDefault`，确认前可见机制、价格和剩余点数。返回、H 或 Esc 退出，CommonUI 负责焦点和输入恢复。菜单不会抢走正在蓄力的投掷释放事件。
 - 天赋页面将 `SlotBindings` 与本地背包的授予句柄、配置版本和实际参数逐槽比较。新物品先到或新快照先到时都要等两边对齐，期间显示「同步中」。已确认的外部变更会关闭该节点的确认框，重开菜单仍受保护。训练场只在已购槽受影响时提示重生后退点。其他槽仍可升级，正常重生后重新确定关联。
 - [AArenaHUD](../Source/Arena/Private/UI/HUD/ArenaHUD.cpp) 按 `HintClass` 创建 `/Game/UI/Menu/Progression/W_TDMProgressionHint`，负责开始和停止观察。[UArenaCombatHint](../Source/Arena/Private/UI/Widget/ArenaCombatHint.cpp) 监听 Pawn、PlayerState、开战、结算、死亡、战斗输入阻断和 ASC 的 `OnCombatActionChanged`。召回、补投、悬停、提前引爆和冲刺回返读取物品和技能的当前动作。手雷动作由服务器更新给本人，冲刺窗口跟随本地预测技能。
-- `UArenaProgressionHint` 在本人快照与当前角色匹配时附加余额、重生室或训练加点提示。没有成长组件或快照晚到时，仍显示通用战斗动作。提示只作展示，购买由服务器授权。
+- `GE_RespawnChamber` 和 `GE_CombatGymCanShop` 通过 `GameplayCue.UserMessage.TalentHint` 控制天赋提示。`/Game/GameplayCueNotifies/GCN_TalentHint` 在 `WhileActive` 和 `Removed` 时通知本机 HUD 刷新。[UArenaProgressionHint](../Source/Arena/Private/UI/Widget/ArenaTalentScreen.cpp) 在首次绑定和刷新时读取当前 ASC 的 `IsGameplayCueActive`，仅在 Cue 生效且快照与角色匹配时附加余额和可用操作。Cue 移除后仍可显示召回、提前引爆等战斗动作。`CanShop` 独立控制天赋树访问和购买权限，单独触发 Cue 不会授予权限。
 - 热身提示有两条结束路径。`/Game/GameplayCueNotifies/GCNL_WaitingForPlayers` 异步加载完先检查目标 ASC 的 `GameplayCue.UserMessage.WaitingForPlayers` 是否仍生效，创建后将自己的 SpawnedWidget 交给 `UArenaUIMessaging::ExpireAtPlayPhase`。常规 OnRemoval 照旧，若热身角色被替换，`/Game/Blueprints/Game/GameState/B_ArenaGameState` 的 `OnRep_MatchStartTime` 还会调用 `AArenaGameState::NotifyLocalPlayPhaseStarted`。通过一次性弱绑定移除尚在视口的热身提示。若开局通知先到，则注册时立即移除。死斗客户端的 `CanShop()` 也读取 `HasLocalPlayPhaseStarted()`，在热身结束时通过 `WhenLocalPlayPhaseStarts()` 刷新本地提示。服务器用 `GamePhase.Playing` 独立校验发点和购买，胜负仍由计分逻辑决定。
 - `/Game/UI/Hud/GrenadeBar/W_GrenadeCooldownSlot` 在未解锁的技能槽显示锁，随背包变更通过 `FindItemForCooldownSlot` 刷新图标。沿用 `Ability.Grenade.Duration.Message` 和既有显示规则，充能进度持续更新，剩余时间小于 3 秒才显示数字。
 

@@ -12,6 +12,7 @@ namespace ArenaGameplayTags
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Gameplay_Progression_CanRefund, "Gameplay.Progression.CanRefund", "Allows training pickups and refunds while the training effect is active.");
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Gameplay_CombatInputBlocked, "Gameplay.CombatInputBlocked", "Suppress combat commands while a local menu owns input.");
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Gameplay_Progression_CanShop, "Gameplay.Progression.CanShop", "Grants access to the talent tree while the gameplay effect is active.");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(GameplayCue_UserMessage_TalentHint, "GameplayCue.UserMessage.TalentHint", "Shows the owner's balance and talent prompt while the cue is active.");
 
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(InputTag_Move, "InputTag.Move", "Move input.");
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(InputTag_GrenadePrimary, "InputTag.Grenade.Primary", "Throw or recall the primary grenade.");

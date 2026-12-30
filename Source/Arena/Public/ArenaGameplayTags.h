@@ -13,6 +13,7 @@ namespace ArenaGameplayTags
 	ARENA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Gameplay_CombatInputBlocked);
 	ARENA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Gameplay_Progression_CanShop);
 	ARENA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Gameplay_Progression_CanRefund);
+	ARENA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(GameplayCue_UserMessage_TalentHint);
 
 	ARENA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(InputTag_Move);
 	ARENA_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(InputTag_GrenadePrimary);
