@@ -136,6 +136,13 @@ namespace ArenaProgressionNetwork
 		return nullptr;
 	}
 
+	bool ShowsTalentShortcut(const AArenaPlayerController* Local, const FKey& Key)
+	{
+		const UTextBlock* Hint = FindVisibleHint(Local);
+		const FText Shortcut = FText::Format(NSLOCTEXT("ArenaTalentScreen", "OpenMenu", "{0}  Open talents"), Key.GetDisplayName(false));
+		return Hint && Hint->GetText().ToString().Contains(Shortcut.ToString(), ESearchCase::CaseSensitive);
+	}
+
 	int32 CountInputs(const UAbilitySystemComponent* ASC, FName Input)
 	{
 		const FGameplayTag Tag = FGameplayTag::RequestGameplayTag(Input);
@@ -1031,7 +1038,7 @@ namespace ArenaProgressionNetwork
 					CheckChamberEffect(RemoteASC);
 					Test->TestTrue(TEXT("Returning alive restores shopping on both peers"), ServerShop->CanShop() && ClientShop->CanShop());
 					Test->TestTrue(TEXT("Returning alive restores the owner's talent cue"), LocalASC->IsGameplayCueActive(HintCue));
-					Test->TestNotNull(TEXT("Returning alive restores the talent hint"), FindVisibleHint(Local));
+					Test->TestTrue(TEXT("Returning alive restores the talent shortcut"), ShowsTalentShortcut(Local, EKeys::H));
 					Capture(Client, TEXT("BackInChamber"));
 					SetMenuKey(Local, IE_Pressed);
 					RequestBounce(ClientShop);
@@ -1286,12 +1293,26 @@ namespace ArenaProgressionNetwork
 					const FText Balance = FText::Format(NSLOCTEXT("ArenaTalentScreen", "BalanceOnly", "Charge  {0}"), FText::AsNumber(Owner.Balance));
 					Test->TestTrue(TEXT("The cue alone presents the balance without granting shop access"),
 						Hint && Hint->GetText().EqualTo(Balance) && !ClientShop->CanShop() && !ServerShop->CanShop());
-					RemoteASC->RemoveGameplayCue(HintCue);
+					Capture(Client, TEXT("TalentCueOnly"));
+					// The owning client can receive the cue before the shop tag.
 					RemoteASC->AddLooseGameplayTag(ShopTag, 1, EGameplayTagReplicationState::TagOnly);
 					Next();
 					return false;
 				}
 			case 124:
+				{
+					if (!LocalASC->HasMatchingGameplayTag(ShopTag) || Wait < 0.3)
+					{
+						return false;
+					}
+					Test->TestTrue(TEXT("Late shop permission adds the shortcut without replaying the cue"),
+						LocalASC->IsGameplayCueActive(HintCue) && ClientShop->CanOpenTalentTree() && ShowsTalentShortcut(Local, EKeys::H));
+					Capture(Client, TEXT("TalentPermissionArrived"));
+					RemoteASC->RemoveGameplayCue(HintCue);
+					Next();
+					return false;
+				}
+			case 125:
 				{
 					if (LocalASC->IsGameplayCueActive(HintCue) || !LocalASC->HasMatchingGameplayTag(ShopTag) || Wait < 0.3)
 					{
@@ -1510,11 +1531,7 @@ namespace ArenaProgressionNetwork
 			{
 			case 1:
 				{
-					const FString ExpectedTip = FText::Format(NSLOCTEXT("ArenaTalentScreen", "OpenMenu", "{0}  Open talents"),
-						EKeys::B.GetDisplayName(false)).ToString();
-					const UTextBlock* Hint = FindVisibleHint(Local);
-					Test->TestTrue(TEXT("The active HUD refreshes after remapping"),
-						Hint && Hint->GetText().ToString().Contains(ExpectedTip, ESearchCase::CaseSensitive));
+					Test->TestTrue(TEXT("The active HUD refreshes after remapping"), ShowsTalentShortcut(Local, EKeys::B));
 					Capture(Local->GetWorld(), TEXT("RemappedHint"));
 					SetMenuKey(Local, IE_Pressed, EKeys::B);
 					Next();

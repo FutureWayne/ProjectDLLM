@@ -282,6 +282,7 @@ void UArenaProgressionHint::SetPlayerState(AArenaPlayerState* Player)
 	}
 	if (ObservedASC.IsValid())
 	{
+		ObservedASC->UnregisterGameplayTagEvent(ShopHandle, ArenaGameplayTags::Gameplay_Progression_CanShop);
 		ObservedASC->UnregisterGameplayTagEvent(RefundHandle, ArenaGameplayTags::Gameplay_Progression_CanRefund);
 		ObservedASC->AbilityActivatedCallbacks.Remove(ActivatedHandle);
 		ObservedASC->AbilityEndedCallbacks.Remove(EndedHandle);
@@ -294,6 +295,8 @@ void UArenaProgressionHint::SetPlayerState(AArenaPlayerState* Player)
 		Source->OnChanged.AddWeakLambda(this, [this]() { Refresh(); });
 		ObservedASC = Player->GetArenaAbilitySystemComponent();
 		const auto RefreshHint = [this](FGameplayTag, int32) { Refresh(); };
+		// The owning client can receive the talent cue before the shop permission.
+		ShopHandle = ObservedASC->RegisterGameplayTagEvent(ArenaGameplayTags::Gameplay_Progression_CanShop).AddWeakLambda(this, RefreshHint);
 		RefundHandle = ObservedASC->RegisterGameplayTagEvent(ArenaGameplayTags::Gameplay_Progression_CanRefund).AddWeakLambda(this, RefreshHint);
 		ActivatedHandle = ObservedASC->AbilityActivatedCallbacks.AddWeakLambda(this, [this](UGameplayAbility*)
 		{

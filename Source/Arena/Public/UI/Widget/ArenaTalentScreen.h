@@ -37,6 +37,7 @@ private:
 
 	TWeakObjectPtr<UArenaProgressionComponent> Source;
 	TWeakObjectPtr<UArenaAbilitySystemComponent> ObservedASC;
+	FDelegateHandle ShopHandle;
 	FDelegateHandle RefundHandle;
 	FDelegateHandle ActivatedHandle;
 	FDelegateHandle EndedHandle;
