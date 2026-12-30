@@ -431,7 +431,7 @@ namespace ArenaProgressionNetwork
 				{
 					continue;
 				}
-				const auto* Item = HostInventory->FindItemForCooldownSlot(Socket == TEXT("Toss_r") ? TAG_GrenadeSlot_1 : TAG_GrenadeSlot_2);
+				const auto* Item = HostInventory->FindItemForCooldownSlot(Socket == TEXT("Toss_l") ? TAG_GrenadeSlot_1 : TAG_GrenadeSlot_2);
 				const auto* Fragment = Item ? Item->FindFragmentByClass<UInventoryFragment_EquippableItem>() : nullptr;
 				const auto* Definition = Fragment ? Fragment->EquipmentDefinition.GetDefaultObject() : nullptr;
 				if (Definition && Definition->ActorsToSpawn.ContainsByPredicate([Actor, Socket](const FArenaEquipmentActorToSpawn& Expected)
@@ -758,8 +758,8 @@ namespace ArenaProgressionNetwork
 						!Active<UArenaTalentScreen>(Client) && !IsTalentTreeActive(LocalASC) && ClientShop->CanShop());
 					CheckCards(Local, LocalInventory, false, false);
 					Capture(Client, TEXT("Opening"));
-					// Record even a projectile which hits scenery and is destroyed in the same frame.
-					WatchProjectiles(Server);
+					// Capture each launch in the thrower's frame before the pawn can turn or the projectile can hit scenery.
+					WatchProjectiles(Server, Pawn);
 					Press(Local, TEXT("InputTag.Grenade.Primary"));
 					Next(101);
 					return false;
@@ -771,6 +771,8 @@ namespace ArenaProgressionNetwork
 						return false;
 					}
 					Test->TestEqual(TEXT("One primary press spawns a single projectile"), Shots->Num(), 1);
+					Test->TestTrue(TEXT("The disc launches on the left even without cosmetics"),
+						Origins->IsValidIndex(0) && (*Origins)[0].Y < 0.0);
 					const auto* Primary = UArenaShurikenItemInstance::Find(Pawn);
 					Test->TestTrue(TEXT("Opening projectile has no recall"), Primary && !IsValid(Primary->GetActiveShuriken()));
 					Press(Local, TEXT("InputTag.Grenade.Primary"));
@@ -806,6 +808,13 @@ namespace ArenaProgressionNetwork
 					if (Shots->Num() < 2)
 					{
 						return false;
+					}
+					Test->TestTrue(TEXT("The cooked grenade launches on the right even without cosmetics"),
+						Origins->IsValidIndex(1) && (*Origins)[1].Y > 0.0);
+					if (Origins->Num() == 2)
+					{
+						Test->AddInfo(FString::Printf(TEXT("Launch offsets relative to the thrower: disc %s, grenade %s"),
+							*(*Origins)[0].ToString(), *(*Origins)[1].ToString()));
 					}
 					AArenaGrenadeBase* Shot = (*Shots)[1].Get();
 					if (!Test->TestTrue(TEXT("Montage spawns the real tactical grenade"), IsValid(Shot) && Shot->IsA<AArenaTacticalGrenade>() &&
@@ -2268,15 +2277,17 @@ namespace ArenaProgressionNetwork
 			Shop->RequestPurchase(TEXT("Bounce1"));
 		}
 
-		void WatchProjectiles(UWorld* Server)
+		void WatchProjectiles(UWorld* Server, APawn* RelativeTo = nullptr)
 		{
 			Origins->Reset();
-			SpawnHandle = Server->AddOnActorSpawnedHandler(FOnActorSpawned::FDelegate::CreateLambda([Tracked = Shots, Starts = Origins](AActor* Actor)
+			const TWeakObjectPtr<APawn> Thrower = RelativeTo;
+			SpawnHandle = Server->AddOnActorSpawnedHandler(FOnActorSpawned::FDelegate::CreateLambda([Tracked = Shots, Starts = Origins, Thrower](AActor* Actor)
 			{
 				if (auto* Grenade = Cast<AArenaGrenadeBase>(Actor))
 				{
 					Tracked->Add(Grenade);
-					Starts->Add(Grenade->GetActorLocation());
+					const FVector Origin = Grenade->GetActorLocation();
+					Starts->Add(Thrower.IsValid() ? Thrower->GetActorTransform().InverseTransformPosition(Origin) : Origin);
 				}
 			}));
 		}

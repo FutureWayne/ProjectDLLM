@@ -95,9 +95,9 @@ bool FArenaGrenadeGrantAssetsTest::RunTest(const FString& Parameters)
 		{
 			const auto& Attachment = Definition->ActorsToSpawn[0];
 			const AActor* Actor = Attachment.ActorToSpawn.GetDefaultObject();
-			TestTrue(TEXT("The cosmetic is replicated beyond the owner on its original socket"),
+			TestTrue(TEXT("The replicated cosmetic uses the left hand for the disc and the right hand for the grenade"),
 				Actor && Actor->GetIsReplicated() && !Actor->bOnlyRelevantToOwner &&
-				Attachment.AttachSocket == (bPrimary ? TEXT("Toss_r") : TEXT("Toss_l")));
+				Attachment.AttachSocket == (bPrimary ? TEXT("Toss_l") : TEXT("Toss_r")));
 		}
 
 		const int32 DirectIndex = Item->Fragments.IndexOfByPredicate([](const UArenaInventoryItemFragment* Fragment)
