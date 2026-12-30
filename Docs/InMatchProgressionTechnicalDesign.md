@@ -181,6 +181,8 @@
 
 ## 5. 战斗执行与复制
 
+主雷去程扫掠和副雷的移动碰撞均由服务器先检查[手雷传送接口](../Source/Arena/Public/Interfaces/ArenaGrenadePortal.h)。只有命中入口触发盒且找到有效目标时，才按 `B_Teleport` 的出口位置和箭头方向传送原弹体，出射速度为入射速率的一半。穿门保留投掷者、引信和剩余弹跳次数，两门之间的距离不计入召回剑射程。命中门框或目标失效时仍按原有碰撞规则处理。穿门成功时，`MulticastPortalExit` 将出口位置和速度同步给客户端，后续飞行仍由常规移动复制更新。
+
 ### 5.1 手里剑
 
 手雷定义和实体集中在 `/Game/Blueprints/Weapon/Progression/`。[UArenaGrenadeDefinitionData](../Source/Arena/Public/Weapon/ArenaGrenadeDefinitionData.h) 保留公共投掷与伤害参数，在 `Shuriken` 和 `Tactical` 两个结构中分开配置特殊行为。
@@ -277,6 +279,7 @@
 | 复制与双端输入 | `Network.InventoryCommands`、`Network.DedicatedInventoryCommands`、`Network.DelayedPassive` | 移除成长和外观后四槽命令仍有效，旁观者收不到对手授予。核对[延迟激活](RoundRestartNetworking.md#玩家能力生命周期保护)。 |
 | 实战与满配 | `Network.PurchasedCombat`、`Network.FullKitByPurchase` | 双方不同升级互不干扰，终局能重开。三人完整热身后目标为 20 分，远端可满配并在重生后恢复。 |
 | 训练场 | `Arena.CombatGym` | 真人训练权限、外部改装保护、RESET 和晚加入，见[训练场测试条件](CombatGym.md#实现边界与回归)。 |
+| 手雷穿门 | `Arena.Grenade.Portal.Network.Match` | 在对战地图从两端分别投出主雷和副雷，检查红蓝两对出口、出射速度、投掷者和客户端位置。 |
 | 主副雷与部署物 | `Combat.PosthumousBlade`、`Combat.CookCancellation`、`Combat.SpiderControllerLifetime`、`Combat.DelayedPayloadTeam`、`Arena.Grenade.Tactical.LateRelevance` | 施放者阵亡后的命中与归属、取消蓄雷、控制器回收、晚同步弹体的运动与碰撞。 |
 | 界面和改键 | `Network.RemappedTalentMenu`、`Arena.Grenade.Cooldown.InventoryCardLifecycle` | 改键后用新键开关菜单，释放输入阻断。空槽显示锁，重新授予沿用当前冷却。 |
 
