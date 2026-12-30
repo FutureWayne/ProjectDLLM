@@ -4,6 +4,7 @@
 
 #include "AbilitySystem/Ability/ArenaGameplayAbility_GrenadeFire.h"
 #include "AbilitySystem/ArenaAbilitySet.h"
+#include "Animation/AnimMontage.h"
 #include "Engine/Blueprint.h"
 #include "Equipment/ArenaEquipmentDefinition.h"
 #include "Equipment/ArenaEquipmentInstance.h"
@@ -15,6 +16,7 @@
 #include "K2Node_CallFunction.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "Misc/AutomationTest.h"
+#include "Weapon/ArenaGrenadeDefinitionData.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaGrenadeBlueprintTest, "Arena.Grenade.Assets.Blueprints",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -86,6 +88,15 @@ bool FArenaGrenadeGrantAssetsTest::RunTest(const FString& Parameters)
 		const UClass* Ability = Grant.AbilitySet->GetAbilityGrants()[0].Ability.Get();
 		TestEqual(TEXT("Production throw graph"), Ability->GetFName(),
 			FName(bPrimary ? TEXT("GA_GrenadeTossingInstant_C") : TEXT("GA_GrenadeTossingWithADS_C")));
+
+		const UAnimMontage* Montage = Grant.Grenade ? Grant.Grenade->ThrowMontage.Get() : nullptr;
+		const FAnimTrack* Track = Montage ? Montage->GetAnimationData(TEXT("UpperBody")) : nullptr;
+		if (TestTrue(TEXT("The equipped throw has an upper-body animation"), Track && Track->AnimSegments.Num() == 1))
+		{
+			const UAnimSequenceBase* Sequence = Track->AnimSegments[0].GetAnimReference();
+			TestEqual(TEXT("The disc flick and grenade lob use separate hand-specific sequences"), GetFNameSafe(Sequence),
+				FName(bPrimary ? TEXT("A_DiscFlick_L") : TEXT("MM_Rifle_GrenadeToss_R")));
+		}
 
 		auto* Item = NewObject<UArenaInventoryItemDefinition>(GetTransientPackage(), ItemClass);
 		const auto* Cosmetic = Cast<UInventoryFragment_EquippableItem>(Item->FindFragmentByClass(UInventoryFragment_EquippableItem::StaticClass()));

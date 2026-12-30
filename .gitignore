@@ -214,7 +214,9 @@ Content/Assets/
 !/Content/Characters/UEFN_Mannequin/Textures/T_UEFN_Mannequin_D.uasset
 !/Content/Characters/UEFN_Mannequin/Textures/T_UEFN_Mannequin_N.uasset
 
-# Grenade, dash and aim offsets
+# Disc, grenade, dash and aim offsets
+!/Content/Characters/UEFN_Mannequin/Animations/A_DiscFlick_L.uasset
+!/Content/Characters/UEFN_Mannequin/Animations/AM_DiscFlick_L.uasset
 !/Content/Characters/UEFN_Mannequin/Animations/AM_GrenadeToss.uasset
 !/Content/Characters/UEFN_Mannequin/Animations/AM_GrenadeToss_R.uasset
 !/Content/Characters/UEFN_Mannequin/Animations/MM_Dash_Forward.uasset
