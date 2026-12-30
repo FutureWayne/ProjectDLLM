@@ -431,7 +431,7 @@ namespace ArenaProgressionNetwork
 				{
 					continue;
 				}
-				const auto* Item = HostInventory->FindItemForCooldownSlot(Socket == TEXT("Toss_r") ? TAG_GrenadeSlot_1 : TAG_GrenadeSlot_2);
+				const auto* Item = HostInventory->FindItemForCooldownSlot(Socket == TEXT("Toss_l") ? TAG_GrenadeSlot_1 : TAG_GrenadeSlot_2);
 				const auto* Fragment = Item ? Item->FindFragmentByClass<UInventoryFragment_EquippableItem>() : nullptr;
 				const auto* Definition = Fragment ? Fragment->EquipmentDefinition.GetDefaultObject() : nullptr;
 				if (Definition && Definition->ActorsToSpawn.ContainsByPredicate([Actor, Socket](const FArenaEquipmentActorToSpawn& Expected)
@@ -451,6 +451,7 @@ namespace ArenaProgressionNetwork
 		Room,
 		Cards,
 		MenuBinding,
+		GrenadePortal,
 		LateGrenade,
 		InventoryCommands,
 		DedicatedCommands,
@@ -619,6 +620,10 @@ namespace ArenaProgressionNetwork
 				return false;
 			}
 
+			if (MatchScenario == EMatchScenario::GrenadePortal)
+			{
+				return bReady && CheckGrenadePortal(Host, Local, Wait);
+			}
 			if (MatchScenario == EMatchScenario::LateGrenade)
 			{
 				return bReady && CheckLateGrenade(Host, Remote, Local, Wait);
@@ -753,8 +758,8 @@ namespace ArenaProgressionNetwork
 						!Active<UArenaTalentScreen>(Client) && !IsTalentTreeActive(LocalASC) && ClientShop->CanShop());
 					CheckCards(Local, LocalInventory, false, false);
 					Capture(Client, TEXT("Opening"));
-					// Record even a projectile which hits scenery and is destroyed in the same frame.
-					WatchProjectiles(Server);
+					// Capture each launch in the thrower's frame before the pawn can turn or the projectile can hit scenery.
+					WatchProjectiles(Server, Pawn);
 					Press(Local, TEXT("InputTag.Grenade.Primary"));
 					Next(101);
 					return false;
@@ -766,6 +771,8 @@ namespace ArenaProgressionNetwork
 						return false;
 					}
 					Test->TestEqual(TEXT("One primary press spawns a single projectile"), Shots->Num(), 1);
+					Test->TestTrue(TEXT("The disc launches on the left even without cosmetics"),
+						Origins->IsValidIndex(0) && (*Origins)[0].Y < 0.0);
 					const auto* Primary = UArenaShurikenItemInstance::Find(Pawn);
 					Test->TestTrue(TEXT("Opening projectile has no recall"), Primary && !IsValid(Primary->GetActiveShuriken()));
 					Press(Local, TEXT("InputTag.Grenade.Primary"));
@@ -801,6 +808,13 @@ namespace ArenaProgressionNetwork
 					if (Shots->Num() < 2)
 					{
 						return false;
+					}
+					Test->TestTrue(TEXT("The cooked grenade launches on the right even without cosmetics"),
+						Origins->IsValidIndex(1) && (*Origins)[1].Y > 0.0);
+					if (Origins->Num() == 2)
+					{
+						Test->AddInfo(FString::Printf(TEXT("Launch offsets relative to the thrower: disc %s, grenade %s"),
+							*(*Origins)[0].ToString(), *(*Origins)[1].ToString()));
 					}
 					AArenaGrenadeBase* Shot = (*Shots)[1].Get();
 					if (!Test->TestTrue(TEXT("Montage spawns the real tactical grenade"), IsValid(Shot) && Shot->IsA<AArenaTacticalGrenade>() &&
@@ -1319,6 +1333,79 @@ namespace ArenaProgressionNetwork
 		}
 
 	private:
+		bool CheckGrenadePortal(AArenaPlayerController* Host, AArenaPlayerController* Local, double Wait)
+		{
+			// Fire through both ends of each pair. The primary sweeps manually and the secondary uses projectile movement.
+			const bool bPrimary = Stage % 4 < 2;
+			if (Stage % 2 == 0)
+			{
+				UClass* GateClass = LoadClass<AActor>(nullptr, Stage < 4
+					? TEXT("/Game/Blueprints/Actor/B_Teleport_Red.B_Teleport_Red_C")
+					: TEXT("/Game/Blueprints/Actor/B_Teleport_Blue.B_Teleport_Blue_C"));
+				if (!Test->TestNotNull(TEXT("The portal class loads"), GateClass))
+				{
+					return true;
+				}
+				TArray<AActor*> Gates;
+				for (TActorIterator<AActor> It(Host->GetWorld(), GateClass); It; ++It)
+				{
+					Gates.Add(*It);
+				}
+				if (!Test->TestEqual(TEXT("TDM has two linked gates of this color"), Gates.Num(), 2))
+				{
+					return true;
+				}
+
+				AActor* Entry = Gates[bPrimary ? 0 : 1];
+				PortalExit = Gates[bPrimary ? 1 : 0];
+				const UBoxComponent* Trigger = Entry->FindComponentByClass<UBoxComponent>();
+				const FGameplayTag Slot = bPrimary ? TAG_LoadoutType_Grenade_PrimaryGrenade : TAG_LoadoutType_Grenade_SecondaryGrenade;
+				const UArenaInventoryManagerComponent* Inventory = Host->FindComponentByClass<UArenaInventoryManagerComponent>();
+				const UArenaInventoryItemInstance* Item = Inventory ? Inventory->FindGrantedItem(Slot) : nullptr;
+				const UArenaGrenadeDefinitionData* Definition = Item ? Item->GetCurrentGrenadeDef() : nullptr;
+				if (!Test->TestNotNull(TEXT("The gate has an entrance"), Trigger) || !Test->TestNotNull(TEXT("The slot grants a grenade"), Definition))
+				{
+					return true;
+				}
+				const FVector Facing = Entry->GetActorForwardVector();
+				const FTransform Launch((-Facing).Rotation(), Trigger->GetComponentLocation() + Facing * 300.0);
+				PortalShot = UArenaSystemStatics::SpawnGrenadeByGrenadeDefinition(Host, Launch, Definition, Host->GetArenaPlayerState(), Host->GetPawn());
+				Status = FString::Printf(TEXT("Launched %s at %s"), *GetNameSafe(Definition), *GetNameSafe(Entry));
+				Next();
+				return false;
+			}
+
+			if (!PortalShot.IsValid() || !PortalExit.IsValid() || Wait > 3.0)
+			{
+				Test->AddError(FString::Printf(TEXT("Stage %d failed to deliver the grenade to %s on both peers"), Stage, *GetNameSafe(PortalExit.Get())));
+				return true;
+			}
+			const FVector Location = PortalShot->GetActorLocation();
+			if (FVector::DistSquared(Location, PortalExit->GetActorLocation()) > FMath::Square(900.0))
+			{
+				return false;
+			}
+
+			const UArenaGrenadeDefinitionData* Definition = PortalShot->GetGrenadeDefinitionData();
+			for (AArenaGrenadeBase* Proxy : TActorRange<AArenaGrenadeBase>(Local->GetWorld()))
+			{
+				if (Proxy->GetGrenadeDefinitionData() == Definition && FVector::DistSquared(Proxy->GetActorLocation(), Location) < FMath::Square(400.0))
+				{
+					const FVector Direction = PortalExit->GetActorForwardVector();
+					const double Speed = FVector::DotProduct(PortalShot->GetVelocity(), Direction);
+					const double ClientSpeed = FVector::DotProduct(Proxy->GetReplicatedMovement().LinearVelocity, Direction);
+					Test->TestTrue(TEXT("The grenade leaves along the exit arrow at half speed"), FMath::IsNearlyEqual(Speed, Definition->ProjectileSpeed * 0.5, 5.0));
+					Test->TestTrue(TEXT("The client receives the redirected velocity"), FMath::IsNearlyEqual(ClientSpeed, Speed, 5.0));
+					Test->TestTrue(TEXT("The grenade retains its original instigator"), PortalShot->GetInstigator() == Host->GetPawn());
+					Status = FString::Printf(TEXT("Replicated %s at %s, speed %.1f"), *GetNameSafe(Definition), *GetNameSafe(PortalExit.Get()), Speed);
+					PortalShot->Destroy();
+					Next();
+					return Stage == 8;
+				}
+			}
+			return false;
+		}
+
 		bool CheckLateGrenade(AArenaPlayerController* Host, AArenaPlayerController* Remote, AArenaPlayerController* Local, double Wait)
 		{
 			const auto* Shop = Host->GetArenaPlayerState()->GetProgression();
@@ -2190,15 +2277,17 @@ namespace ArenaProgressionNetwork
 			Shop->RequestPurchase(TEXT("Bounce1"));
 		}
 
-		void WatchProjectiles(UWorld* Server)
+		void WatchProjectiles(UWorld* Server, APawn* RelativeTo = nullptr)
 		{
 			Origins->Reset();
-			SpawnHandle = Server->AddOnActorSpawnedHandler(FOnActorSpawned::FDelegate::CreateLambda([Tracked = Shots, Starts = Origins](AActor* Actor)
+			const TWeakObjectPtr<APawn> Thrower = RelativeTo;
+			SpawnHandle = Server->AddOnActorSpawnedHandler(FOnActorSpawned::FDelegate::CreateLambda([Tracked = Shots, Starts = Origins, Thrower](AActor* Actor)
 			{
 				if (auto* Grenade = Cast<AArenaGrenadeBase>(Actor))
 				{
 					Tracked->Add(Grenade);
-					Starts->Add(Grenade->GetActorLocation());
+					const FVector Origin = Grenade->GetActorLocation();
+					Starts->Add(Thrower.IsValid() ? Thrower->GetActorTransform().InverseTransformPosition(Origin) : Origin);
 				}
 			}));
 		}
@@ -3242,6 +3331,8 @@ namespace ArenaProgressionNetwork
 		FAutomationTestBase* Test;
 		const bool bUpgrades;
 		const EMatchScenario MatchScenario;
+		TWeakObjectPtr<AArenaGrenadeBase> PortalShot;
+		TWeakObjectPtr<AActor> PortalExit;
 		TWeakObjectPtr<AArenaTacticalGrenade> LateGrenade;
 		TWeakObjectPtr<UEnhancedInputUserSettings> MenuSettings;
 		TArray<FMapPlayerKeyArgs> OriginalBindings;
@@ -3381,6 +3472,14 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaTalentMenuBindingTest, "Arena.Progression
 bool FArenaTalentMenuBindingTest::RunTest(const FString& Parameters)
 {
 	return StartProgressionMatch(this, ArenaProgressionNetwork::EMatchScenario::MenuBinding);
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaGrenadePortalTest, "Arena.Grenade.Portal.Network.Match",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FArenaGrenadePortalTest::RunTest(const FString& Parameters)
+{
+	return StartProgressionMatch(this, ArenaProgressionNetwork::EMatchScenario::GrenadePortal);
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaLateTacticalGrenadeTest, "Arena.Grenade.Tactical.LateRelevance",

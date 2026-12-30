@@ -20,7 +20,6 @@
 #include "Materials/MaterialInterface.h"
 #include "Misc/App.h"
 #include "Misc/AutomationTest.h"
-#include "Misc/PackageName.h"
 #include "Misc/ScopeExit.h"
 #include "NiagaraComponent.h"
 #include "NiagaraSimCache.h"
@@ -29,7 +28,6 @@
 #include "System/ArenaSystemStatics.h"
 #include "Teams/ArenaTeamAgentInterface.h"
 #include "UI/ArenaUIColorLibrary.h"
-#include "UObject/SoftObjectPath.h"
 #include "Weapon/ArenaGrenadeBase.h"
 #include "Weapon/ArenaGrenadeDefinitionData.h"
 
@@ -67,12 +65,16 @@ bool FArenaGrenadeFactionTest::RunTest(const FString& Parameters)
 	{
 		return false;
 	}
-	// The hero art pack is optional in a source-only workspace.
-	const FSoftObjectPath HeroPath(TEXT("/Game/Characters/CyberNinja/Meshes/SK_CyberNinja.SK_CyberNinja"));
-	if (FPackageName::DoesPackageExist(HeroPath.GetLongPackageName()))
+	USkeletalMesh* Hero = LoadObject<USkeletalMesh>(nullptr,
+		TEXT("/Game/Characters/PMH_Character/Final_Chara_Textured/Runtime/SK_Character_UVed.SK_Character_UVed"));
+	if (!TestNotNull(TEXT("The playable character mesh loads"), Hero))
 	{
-		DisplayMesh->SetSkeletalMeshAsset(Cast<USkeletalMesh>(HeroPath.TryLoad()));
+		return false;
 	}
+	DisplayMesh->SetSkeletalMeshAsset(Hero);
+	TestEqual(TEXT("The disc socket follows the left hand"), DisplayMesh->GetSocketBoneName(TEXT("Toss_l")), FName(TEXT("hand_l")));
+	TestEqual(TEXT("The grenade socket follows the right hand IK bone"), DisplayMesh->GetSocketBoneName(TEXT("Toss_r")), FName(TEXT("ik_hand_r")));
+
 	IArenaTeamAgentInterface* Agent = CastChecked<IArenaTeamAgentInterface>(Wielder);
 	const auto CheckDisc = [this, Disc](AActor* Actor, const FLinearColor& Expected)
 	{
@@ -135,15 +137,12 @@ bool FArenaGrenadeFactionTest::RunTest(const FString& Parameters)
 		}
 		const USceneComponent* Grip = Held[0]->GetRootComponent();
 		TestTrue(TEXT("Disc attached to the displayed character"), Grip && Grip->GetAttachParent() == DisplayMesh);
-		if (Grip && DisplayMesh->GetSkeletalMeshAsset())
-		{
-			TestTrue(TEXT("Grip uses a socket on the hero"), DisplayMesh->DoesSocketExist(Grip->GetAttachSocketName()));
-		}
 		const UStaticMeshComponent* HeldBody = CheckDisc(Held[0], UArenaUIColorLibrary::GetTeamColor(INDEX_NONE, EArenaFactionColorRole::Primary));
 		if (!Grip || !HeldBody)
 		{
 			return false;
 		}
+		TestEqual(TEXT("Every primary disc attaches to the left hand"), Grip->GetAttachSocketName(), FName(TEXT("Toss_l")));
 		const auto GripRotation = [DisplayMesh, Grip, HeldBody]()
 		{
 			return DisplayMesh->GetSocketTransform(Grip->GetAttachSocketName()).GetRotation().Inverse() * HeldBody->GetComponentQuat();

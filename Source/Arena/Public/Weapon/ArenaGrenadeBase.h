@@ -4,6 +4,7 @@
 
 #include "GameFramework/Actor.h"
 #include "GenericTeamAgentInterface.h"
+#include "Engine/NetSerialization.h"
 #include "Engine/TimerHandle.h"
 #include "ArenaGrenadeBase.generated.h"
 
@@ -68,6 +69,9 @@ protected:
 	/** Called after the definition, initial velocity and shared cosmetic setup are ready. */
 	virtual void StartFlight();
 
+	/** Resolve the hit before normal impact handling. The caller owns the current flight velocity. */
+	bool TryTraversePortal(const FHitResult& Hit, FVector& FlightVelocity);
+
 	void ApplyDamageToTarget(const AActor* Target, const FHitResult& HitResult, bool bIsDirectHit) const;
 
 	UFUNCTION(BlueprintCallable)
@@ -91,6 +95,10 @@ protected:
 	void SpawnSecondaryGrenade(const FTransform& SpawnTransform, const UArenaGrenadeDefinitionData* GrenadeDefinition, int32 SpawnCount);
 
 private:
+	/** Send the discontinuity even when a proxy misses the first movement sample after the exit. */
+	UFUNCTION(NetMulticast, Reliable)
+	void MulticastPortalExit(FVector_NetQuantize10 ExitLocation, FVector_NetQuantize10 ExitVelocity);
+
 	/** Dispatch EffectActorsToSpawn entries matching Policy to SpawnEffectActor. */
 	void ProcessEffectActorEntries(const FTransform& SpawnTransform, ESpawnPolicy Policy);
 
