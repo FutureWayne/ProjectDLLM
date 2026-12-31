@@ -13,6 +13,7 @@
 #include "GameplayCueManager.h"
 #include "GameplayCueSet.h"
 #include "GameplayEffect.h"
+#include "Interfaces/ArenaGrenadePortal.h"
 #include "DrawDebugHelpers.h"
 #include "Engine/World.h"
 #include "TimerManager.h"
@@ -32,6 +33,7 @@
 #include "UI/ArenaUIColorLibrary.h"
 #include "Weapon/ArenaGrenadeCosmetic.h"
 #include "Weapon/ArenaGrenadeDefinitionData.h"
+#include "Weapon/ArenaGrenadeMovementComponent.h"
 
 // Sets default values
 AArenaGrenadeBase::AArenaGrenadeBase(const FObjectInitializer& ObjectInitializer)
@@ -47,7 +49,7 @@ AArenaGrenadeBase::AArenaGrenadeBase(const FObjectInitializer& ObjectInitializer
 	CollisionComponent->SetCollisionResponseToChannel(ECC_GameTraceChannel2, ECR_Ignore);
 	SetRootComponent(CollisionComponent);
 
-	ProjectileMovementComponent = CreateDefaultSubobject<UProjectileMovementComponent>(TEXT("ProjectileMovementComponent"));
+	ProjectileMovementComponent = CreateDefaultSubobject<UArenaGrenadeMovementComponent>(TEXT("ProjectileMovementComponent"));
 	ProjectileMovementComponent->bAutoActivate = true;
 	ProjectileMovementComponent->bInterpMovement = true;
 	ProjectileMovementComponent->bInterpRotation = true;
@@ -507,11 +509,66 @@ void AArenaGrenadeBase::ApplyDamageToTarget(const AActor* Target, const FHitResu
 	}
 }
 
+bool AArenaGrenadeBase::TryTraversePortal(const FHitResult& Hit, FVector& FlightVelocity)
+{
+	AActor* Portal = Hit.GetActor();
+	if (!HasAuthority() || !IsValid(Portal) || !Portal->Implements<UArenaGrenadePortal>() ||
+		!GrenadeDefinitionData || bDetonationFired || FlightVelocity.IsNearlyZero())
+	{
+		return false;
+	}
+
+	FVector ExitLocation = FVector::ZeroVector;
+	FVector ExitDirection = FVector::ZeroVector;
+	if (!IArenaGrenadePortal::Execute_RouteGrenade(Portal, this, Hit.GetComponent(), ExitLocation, ExitDirection) ||
+		ExitLocation.ContainsNaN() || ExitDirection.ContainsNaN() || !ExitDirection.Normalize())
+	{
+		return false;
+	}
+
+	// The original teleporter launches grenades along its exit arrow at half their incoming speed.
+	if (!SetActorLocationAndRotation(ExitLocation, ExitDirection.Rotation(), false, nullptr, ETeleportType::TeleportPhysics))
+	{
+		return false;
+	}
+	FlightVelocity = ExitDirection * (0.5 * FlightVelocity.Size());
+	MulticastPortalExit(FRepMovement::RebaseOntoZeroOrigin(ExitLocation, this), FlightVelocity);
+	ForceNetUpdate();
+	return true;
+}
+
+void AArenaGrenadeBase::MulticastPortalExit_Implementation(FVector_NetQuantize10 ExitLocation, FVector_NetQuantize10 ExitVelocity)
+{
+	if (HasAuthority() || bDetonationFired)
+	{
+		return;
+	}
+
+	// A fast projectile can already be well beyond the exit when regular movement replication catches up.
+	FRepMovement& Movement = GetReplicatedMovement_Mutable();
+	Movement.Location = ExitLocation;
+	Movement.Rotation = ExitVelocity.Rotation();
+	Movement.LinearVelocity = ExitVelocity;
+	OnRep_ReplicatedMovement();
+
+	if (ProjectileMovementComponent->IsActive())
+	{
+		ProjectileMovementComponent->Velocity = ExitVelocity;
+		ProjectileMovementComponent->UpdateComponentVelocity();
+	}
+}
+
 void AArenaGrenadeBase::NotifyHit(UPrimitiveComponent* MyComp, AActor* Other, UPrimitiveComponent* OtherComp,
 	bool bSelfMoved, FVector HitLocation, FVector HitNormal, FVector NormalImpulse, const FHitResult& Hit)
 {
 	if (!GrenadeDefinitionData || bDetonationFired)
 	{
+		return;
+	}
+
+	if (bSelfMoved && TryTraversePortal(Hit, ProjectileMovementComponent->Velocity))
+	{
+		CastChecked<UArenaGrenadeMovementComponent>(ProjectileMovementComponent)->OnPortalPassed(Hit);
 		return;
 	}
 

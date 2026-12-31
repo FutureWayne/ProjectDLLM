@@ -2,7 +2,7 @@
 
 #include "UI/ArenaRoomChatWidget.h"
 
-#include "AbilitySystem/ArenaAbilitySystemComponent.h"
+#include "CommonActivatableWidget.h"
 #include "CommonInputSubsystem.h"
 #include "Components/EditableTextBox.h"
 #include "Components/ScrollBox.h"
@@ -22,7 +22,6 @@
 #include "InputCoreTypes.h"
 #include "LoadingScreenManager.h"
 #include "NativeGameplayTags.h"
-#include "Player/ArenaPlayerState.h"
 #include "PrimaryGameLayout.h"
 #include "System/ArenaRoomChatSubsystem.h"
 #include "UI/ArenaHUDLayout.h"
@@ -37,7 +36,6 @@ namespace ArenaRoomChat
 	UE_DEFINE_GAMEPLAY_TAG_STATIC(MenuLayer, "UI.Layer.Menu");
 	UE_DEFINE_GAMEPLAY_TAG_STATIC(GameMenuLayer, "UI.Layer.GameMenu");
 	UE_DEFINE_GAMEPLAY_TAG_STATIC(ModalLayer, "UI.Layer.Modal");
-	UE_DEFINE_GAMEPLAY_TAG_STATIC(ScoreboardInput, "InputTag.ShowScoreboard");
 
 	constexpr int32 PreviewCount = 4;
 
@@ -234,17 +232,12 @@ bool UArenaRoomChatWidget::CanOpen() const
 		return false;
 	}
 
-	// The held scoreboard shares GameMenu with interactive screens such as loadout.
-	// Enter may release the scoreboard, but must leave the other screens in control.
+	// The scoreboard stays on GameMenu during its exit animation after Tab is released.
+	// Only screens that take activation focus, such as loadout, own Enter on this layer.
 	const UCommonActivatableWidget* GameMenu = GetTop(ArenaRoomChat::GameMenuLayer);
-	if (GameMenu)
+	if (GameMenu && GameMenu->SupportsActivationFocus())
 	{
-		const AArenaPlayerState* State = GetOwningPlayerState<AArenaPlayerState>();
-		const UArenaAbilitySystemComponent* Abilities = State ? State->GetArenaAbilitySystemComponent() : nullptr;
-		if (!Abilities || !Abilities->IsAbilityInputActive(ArenaRoomChat::ScoreboardInput))
-		{
-			return false;
-		}
+		return false;
 	}
 
 	const UCommonActivatableWidget* Menu = GetTop(ArenaRoomChat::MenuLayer);

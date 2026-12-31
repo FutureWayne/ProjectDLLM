@@ -11,7 +11,7 @@
 | 谁能买、买了什么 | 玩家 ASC 上的 `CanShop` 标签和本人的 `FArenaProgressionSnapshot` | 房间或训练场施加 GE，服务器结算并更新快照 |
 | 玩家实际拿到哪个 GA | 四槽均看物品的 `AddAbilitySet.AbilitySetToApply` | 服务器背包授予，移除物品时按句柄撤销 |
 | 本次施放使用哪个版本 | 物品实例的 `CurrentGrenadeDef` 或 `SkillSettings`，以及 `ConfigurationRevision` | 背包创建物品时初始化，服务器将升级写入该玩家的物品。GA 从实际来源读取 |
-| 谁显示提示、打开菜单 | `Config/DefaultGame.ini` → `ArenaCombatUISettings` | HUD 管理战斗提示，通用菜单 GA 调用配置的界面，天赋界面订阅个人状态 |
+| 谁显示提示、打开菜单 | `GCNL_TalentHint` 和 [ArenaCombatUISettings](../Config/DefaultGame.ini) | 天赋提示由 GE 的 Gameplay Cue 创建和移除，战斗动作提示由 HUD 管理，通用菜单 GA 打开天赋树 |
 | 为什么旧弹体或召唤物没有变化 | 查看施放时选定的 GrenadeDef 和部署行为组件保存的数据 | 弹体与已部署实体沿用生成时的参数 |
 
 ## 1. 在引擎里试用
@@ -116,7 +116,7 @@
 
 ### 3.3 重生室效果与交易
 
-重生室蓝图 `/Game/Blueprints/Actor/B_RespawnChamber` 使用 `/Game/Blueprints/AbilitySystem/GameplayEffects/GE_RespawnChamber`。在蓝图中检查 `InfiniteGameplayEffectClass`、`ApplyOnOverlap` 和 `RemoveOnEndOverlap`，在 GE 的 `TargetTags` 中检查两项授予标签。重生室负责重叠和 GE 的增删。成长组件只读取购买标签，不保存房间引用，也不订阅碰撞事件。
+重生室蓝图 `/Game/Blueprints/Actor/B_RespawnChamber` 使用 `/Game/Blueprints/AbilitySystem/GameplayEffects/GE_RespawnChamber`。在蓝图中检查 `InfiniteGameplayEffectClass`、`ApplyOnOverlap` 和 `RemoveOnEndOverlap`，在 GE 的 `TargetTags` 中检查免伤和购买标签，在 `GameplayCues` 中检查 `GameplayCue.UserMessage.TalentHint`。重生室负责重叠和 GE 的增删。成长组件只读取购买标签，不保存房间引用，也不订阅碰撞事件。
 
 | 时点 | 成长组件、背包与客户端如何协作 |
 | --- | --- |
@@ -181,6 +181,8 @@
 
 ## 5. 战斗执行与复制
 
+主雷去程扫掠和副雷的移动碰撞均由服务器先检查[手雷传送接口](../Source/Arena/Public/Interfaces/ArenaGrenadePortal.h)。只有命中入口触发盒且找到有效目标时，才按 `B_Teleport` 的出口位置和箭头方向传送原弹体，出射速度为入射速率的一半。穿门保留投掷者、引信和剩余弹跳次数，两门之间的距离不计入召回剑射程。命中门框或目标失效时仍按原有碰撞规则处理。穿门成功时，`MulticastPortalExit` 将出口位置和速度同步给客户端，后续飞行仍由常规移动复制更新。
+
 ### 5.1 手里剑
 
 手雷定义和实体集中在 `/Game/Blueprints/Weapon/Progression/`。[UArenaGrenadeDefinitionData](../Source/Arena/Public/Weapon/ArenaGrenadeDefinitionData.h) 保留公共投掷与伤害参数，在 `Shuriken` 和 `Tactical` 两个结构中分开配置特殊行为。
@@ -236,8 +238,9 @@
 - `/Game/UI/Menu/Progression/W_TDMTalentTree` 是 CommonUI 可激活界面，放在 `UI.Layer.GameMenu`。四区、连线、图标、状态指示和底栏均保存在 WBP，按钮使用 `/Game/UI/Foundation/BasicUMG/Buttons/W_ArenaMenuNavBlade`，颜色通过共享调色板查询。每个节点有对应的 `Node_<Id>`、`Caption_<Id>` 和 `Status_<Id>`。锁定、余额不足、互斥节点仍能检查详情。鼠标悬停和键盘焦点切换更新同一份详情，回车键可打开购买确认。
 - `UI/Widget/ArenaTalentScreen.cpp` 从同一个定义和本人快照生成得分规则、余额、四槽配装、费用、所缺前置、点数差或互斥原因。规则说明读取 KillAward、DeathAward。互斥提示通过 `Evaluate` 返回的冲突 Id 显示已选节点名。点击可购节点通过 `UArenaUIMessaging::ShowTrackedConfirmation` 显示 `W_ConfirmationDefault`，确认前可见机制、价格和剩余点数。返回、H 或 Esc 退出，CommonUI 负责焦点和输入恢复。菜单不会抢走正在蓄力的投掷释放事件。
 - 天赋页面将 `SlotBindings` 与本地背包的授予句柄、配置版本和实际参数逐槽比较。新物品先到或新快照先到时都要等两边对齐，期间显示「同步中」。已确认的外部变更会关闭该节点的确认框，重开菜单仍受保护。训练场只在已购槽受影响时提示重生后退点。其他槽仍可升级，正常重生后重新确定关联。
-- [AArenaHUD](../Source/Arena/Private/UI/HUD/ArenaHUD.cpp) 按 `HintClass` 创建 `/Game/UI/Menu/Progression/W_TDMProgressionHint`，负责开始和停止观察。[UArenaCombatHint](../Source/Arena/Private/UI/Widget/ArenaCombatHint.cpp) 监听 Pawn、PlayerState、开战、结算、死亡、战斗输入阻断和 ASC 的 `OnCombatActionChanged`。召回、补投、悬停、提前引爆和冲刺回返读取物品和技能的当前动作。手雷动作由服务器更新给本人，冲刺窗口跟随本地预测技能。
-- `UArenaProgressionHint` 在本人快照与当前角色匹配时附加余额、重生室或训练加点提示。没有成长组件或快照晚到时，仍显示通用战斗动作。提示只作展示，购买由服务器授权。
+- `GE_RespawnChamber` 和 `GE_CombatGymCanShop` 通过 [GameplayCue.UserMessage.TalentHint](../Config/DefaultGameplayTags.ini) 触发 `/Game/GameplayCueNotifies/GCNL_TalentHint`。该蓝图沿用 `GCNL_Widget_Base`，只为本地玩家在 `OnLoopingStart` 创建 `WidgetToSpawn` 指定的 `/Game/UI/Hud/Hint/W_TalentHint`，在 `OnRemoval` 移除控件。离开重生室或单独移除 GE 都会撤下提示。
+- [UArenaProgressionHint](../Source/Arena/Private/UI/Widget/ArenaTalentScreen.cpp) 在挂载期间订阅本人快照、权限、输入和 HUD 状态，通过 `PresentTalentHint` 分别提供充能余额、当前键位和操作文案。`W_TalentHint` 沿用原 Loadout 的阵营边框和 `InputActionWidget`，默认按键取自 `DT_UniversalActions.Loadout`，改键后显示实际键位。单独触发 Cue 只显示余额，`CanShop` 随后到达时在同一控件上补充快捷键。单独授予 `CanShop` 不会创建提示。开树、隐藏 HUD 时暂时收起提示，恢复时复用当前控件。
+- [AArenaHUD](../Source/Arena/Private/UI/HUD/ArenaHUD.cpp) 按 `HintClass` 创建单独的 `/Game/UI/Hud/Hint/W_CombatHint`。[UArenaCombatHint](../Source/Arena/Private/UI/Widget/ArenaCombatHint.cpp) 监听本人 Pawn、PlayerState、开战、结算、死亡、输入阻断和 ASC 的 `OnCombatActionChanged`。召回、补投、悬停、提前引爆和冲刺回返在准星下方独立显示，可与天赋栏同时出现，不占用余额或天赋键位。手雷动作由服务器更新给本人，冲刺窗口跟随本地预测技能。
 - 热身提示有两条结束路径。`/Game/GameplayCueNotifies/GCNL_WaitingForPlayers` 异步加载完先检查目标 ASC 的 `GameplayCue.UserMessage.WaitingForPlayers` 是否仍生效，创建后将自己的 SpawnedWidget 交给 `UArenaUIMessaging::ExpireAtPlayPhase`。常规 OnRemoval 照旧，若热身角色被替换，`/Game/Blueprints/Game/GameState/B_ArenaGameState` 的 `OnRep_MatchStartTime` 还会调用 `AArenaGameState::NotifyLocalPlayPhaseStarted`。通过一次性弱绑定移除尚在视口的热身提示。若开局通知先到，则注册时立即移除。死斗客户端的 `CanShop()` 也读取 `HasLocalPlayPhaseStarted()`，在热身结束时通过 `WhenLocalPlayPhaseStarts()` 刷新本地提示。服务器用 `GamePhase.Playing` 独立校验发点和购买，胜负仍由计分逻辑决定。
 - `/Game/UI/Hud/GrenadeBar/W_GrenadeCooldownSlot` 在未解锁的技能槽显示锁，随背包变更通过 `FindItemForCooldownSlot` 刷新图标。沿用 `Ability.Grenade.Duration.Message` 和既有显示规则，充能进度持续更新，剩余时间小于 3 秒才显示数字。
 
@@ -279,6 +282,7 @@
 | 复制与双端输入 | `Network.InventoryCommands`、`Network.DedicatedInventoryCommands`、`Network.DelayedPassive` | 移除成长和外观后四槽命令仍有效，旁观者收不到对手授予。核对[延迟激活](RoundRestartNetworking.md#玩家能力生命周期保护)。 |
 | 实战与满配 | `Network.PurchasedCombat`、`Network.FullKitByPurchase` | 双方不同升级互不干扰，终局能重开。三人完整热身后目标为 20 分，远端可满配并在重生后恢复。 |
 | 训练场 | `Arena.CombatGym` | 真人训练权限、外部改装保护、RESET 和晚加入，见[训练场测试条件](CombatGym.md#实现边界与回归)。 |
+| 手雷穿门 | `Arena.Grenade.Portal.Network.Match` | 在对战地图从两端分别投出主雷和副雷，检查红蓝两对出口、出射速度、投掷者和客户端位置。 |
 | 主副雷与部署物 | `Combat.PosthumousBlade`、`Combat.CookCancellation`、`Combat.SpiderControllerLifetime`、`Combat.DelayedPayloadTeam`、`Arena.Grenade.Tactical.LateRelevance` | 施放者阵亡后的命中与归属、取消蓄雷、控制器回收、晚同步弹体的运动与碰撞。 |
 | 界面和改键 | `Network.RemappedTalentMenu`、`Arena.Grenade.Cooldown.InventoryCardLifecycle` | 改键后用新键开关菜单，释放输入阻断。空槽显示锁，重新授予沿用当前冷却。 |
 

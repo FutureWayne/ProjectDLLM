@@ -123,7 +123,6 @@ void AArenaReturningShuriken::Tick(float DeltaSeconds)
 			const float Remaining = FMath::Max(0.0f, MaxOutboundDistance - DistanceTravelled);
 			bReachedLimit = Delta.SizeSquared() >= FMath::Square(Remaining);
 			Delta = Delta.GetClampedToMaxSize(Remaining);
-			DistanceTravelled += Delta.Size();
 		}
 	}
 
@@ -135,8 +134,19 @@ void AArenaReturningShuriken::Tick(float DeltaSeconds)
 		return;
 	}
 
+	if (bRecallEnabled && !bReturning)
+	{
+		// Neither the jump between gates nor the unused part of the sweep consumes throw range.
+		DistanceTravelled += Delta.Size() * (bBlocked ? Hit.Time : 1.0f);
+	}
+
 	if (bBlocked)
 	{
+		if (!bReturning && TryTraversePortal(Hit, OutboundVelocity))
+		{
+			return;
+		}
+
 		// Stay just clear of the surface so the first returning sweep can move away from it.
 		SetActorLocation(Hit.Location + Hit.Normal * (Hit.PenetrationDepth + 1.0f));
 		const bool bCharacterHit = Cast<ACharacter>(Hit.GetActor()) != nullptr;
