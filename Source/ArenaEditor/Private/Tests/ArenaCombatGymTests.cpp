@@ -1064,10 +1064,12 @@ namespace ArenaCombatGymTests
 				{
 					if (It->GetWorld() == Client && It->IsInViewport())
 					{
-						const auto* Label = Cast<UTextBlock>(It->GetWidgetFromName(TEXT("ProgressionText")));
-						bExplained |= Label && Label->GetText().EqualTo(FText::Format(
-							NSLOCTEXT("ArenaTalentScreen", "GymRefundBlocked", "CP {0} · {1} Talents · Respawn to refund"),
-							FText::AsNumber(Owner.Balance), EKeys::H.GetDisplayName(false)));
+						const auto* Balance = Cast<UTextBlock>(It->GetWidgetFromName(TEXT("ChargeText")));
+						const auto* Action = Cast<UTextBlock>(It->GetWidgetFromName(TEXT("ActionText")));
+						const auto* Shortcut = It->GetWidgetFromName(TEXT("Shortcut"));
+						bExplained |= It->IsVisible() && Shortcut && Shortcut->IsVisible() && Balance && Action &&
+							Balance->GetText().EqualTo(FText::Format(NSLOCTEXT("ArenaTalentScreen", "BalanceOnly", "Charge  {0}"), FText::AsNumber(Owner.Balance))) &&
+							Action->GetText().EqualTo(NSLOCTEXT("ArenaTalentScreen", "TalentRefundBlocked", "Talents   ·   Respawn to refund"));
 					}
 				}
 				Test->TestTrue(TEXT("The owner's HUD explains the blocked refund outside the menu"), bExplained);

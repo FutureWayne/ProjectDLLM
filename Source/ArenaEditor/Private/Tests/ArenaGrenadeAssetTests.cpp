@@ -4,6 +4,7 @@
 
 #include "AbilitySystem/Ability/ArenaGameplayAbility_GrenadeFire.h"
 #include "AbilitySystem/ArenaAbilitySet.h"
+#include "Animation/AnimMontage.h"
 #include "Engine/Blueprint.h"
 #include "Equipment/ArenaEquipmentDefinition.h"
 #include "Equipment/ArenaEquipmentInstance.h"
@@ -15,6 +16,7 @@
 #include "K2Node_CallFunction.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "Misc/AutomationTest.h"
+#include "Weapon/ArenaGrenadeDefinitionData.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaGrenadeBlueprintTest, "Arena.Grenade.Assets.Blueprints",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -87,6 +89,15 @@ bool FArenaGrenadeGrantAssetsTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("Production throw graph"), Ability->GetFName(),
 			FName(bPrimary ? TEXT("GA_GrenadeTossingInstant_C") : TEXT("GA_GrenadeTossingWithADS_C")));
 
+		const UAnimMontage* Montage = Grant.Grenade ? Grant.Grenade->ThrowMontage.Get() : nullptr;
+		const FAnimTrack* Track = Montage ? Montage->GetAnimationData(TEXT("UpperBody")) : nullptr;
+		if (TestTrue(TEXT("The equipped throw has an upper-body animation"), Track && Track->AnimSegments.Num() == 1))
+		{
+			const UAnimSequenceBase* Sequence = Track->AnimSegments[0].GetAnimReference();
+			TestEqual(TEXT("The disc flick and grenade lob use separate hand-specific sequences"), GetFNameSafe(Sequence),
+				FName(bPrimary ? TEXT("A_DiscFlick_L") : TEXT("MM_Rifle_GrenadeToss_R")));
+		}
+
 		auto* Item = NewObject<UArenaInventoryItemDefinition>(GetTransientPackage(), ItemClass);
 		const auto* Cosmetic = Cast<UInventoryFragment_EquippableItem>(Item->FindFragmentByClass(UInventoryFragment_EquippableItem::StaticClass()));
 		const auto* Definition = Cosmetic ? Cosmetic->EquipmentDefinition.GetDefaultObject() : nullptr;
@@ -95,9 +106,9 @@ bool FArenaGrenadeGrantAssetsTest::RunTest(const FString& Parameters)
 		{
 			const auto& Attachment = Definition->ActorsToSpawn[0];
 			const AActor* Actor = Attachment.ActorToSpawn.GetDefaultObject();
-			TestTrue(TEXT("The cosmetic is replicated beyond the owner on its original socket"),
+			TestTrue(TEXT("The replicated cosmetic uses the left hand for the disc and the right hand for the grenade"),
 				Actor && Actor->GetIsReplicated() && !Actor->bOnlyRelevantToOwner &&
-				Attachment.AttachSocket == (bPrimary ? TEXT("Toss_r") : TEXT("Toss_l")));
+				Attachment.AttachSocket == (bPrimary ? TEXT("Toss_l") : TEXT("Toss_r")));
 		}
 
 		const int32 DirectIndex = Item->Fragments.IndexOfByPredicate([](const UArenaInventoryItemFragment* Fragment)

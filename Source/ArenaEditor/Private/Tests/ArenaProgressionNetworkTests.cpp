@@ -14,6 +14,7 @@
 #include "Character/ArenaCharacter.h"
 #include "CollisionQueryParams.h"
 #include "Character/ArenaHealthComponent.h"
+#include "CommonActionWidget.h"
 #include "CommonButtonBase.h"
 #include "Components/BoxComponent.h"
 #include "Components/CapsuleComponent.h"
@@ -37,6 +38,7 @@
 #include "Framework/Application/SlateApplication.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/GameStateBase.h"
+#include "GameFramework/HUD.h"
 #include "GameFramework/ProjectileMovementComponent.h"
 #include "GameplayEffect.h"
 #include "GameMode/ArenaLobbyGameMode.h"
@@ -70,8 +72,10 @@
 #include "Tests/ArenaProgressionTestTypes.h"
 #include "Tests/AutomationEditorCommon.h"
 #include "UI/ArenaConfirmationScreen.h"
+#include "UI/Widget/ArenaCombatHint.h"
 #include "UI/Widget/ArenaMatchFinaleWidget.h"
 #include "UI/Widget/ArenaTalentScreen.h"
+#include "UObject/UnrealType.h"
 #include "UserSettings/EnhancedInputUserSettings.h"
 #include "Weapon/ArenaDeploymentDefinitionData.h"
 #include "Weapon/ArenaGrenadeDefinitionData.h"
@@ -125,6 +129,79 @@ namespace ArenaProgressionNetwork
 			}
 		}
 		return nullptr;
+	}
+
+	FGameplayTag TalentHintCue()
+	{
+		return FGameplayTag::RequestGameplayTag(TEXT("GameplayCue.UserMessage.TalentHint"));
+	}
+
+	template <typename T = UArenaProgressionHint>
+	TArray<const T*> FindHintWidgets(const AArenaPlayerController* Local)
+	{
+		TArray<const T*> Widgets;
+		for (TObjectIterator<T> It; It; ++It)
+		{
+			if (It->GetWorld() == Local->GetWorld() && It->GetOwningPlayer() == Local && It->IsInViewport())
+			{
+				Widgets.Add(*It);
+			}
+		}
+		return Widgets;
+	}
+
+	const UArenaProgressionHint* FindVisibleTalentPanel(const AArenaPlayerController* Local)
+	{
+		const auto Widgets = FindHintWidgets(Local);
+		return Widgets.Num() == 1 && Widgets[0]->IsVisible() ? Widgets[0] : nullptr;
+	}
+
+	const UTextBlock* FindChargeText(const AArenaPlayerController* Local)
+	{
+		const auto* Panel = FindVisibleTalentPanel(Local);
+		return Panel ? Cast<UTextBlock>(Panel->GetWidgetFromName(TEXT("ChargeText"))) : nullptr;
+	}
+
+	bool ShowsCharge(const AArenaPlayerController* Local, int32 Balance)
+	{
+		const auto* Label = FindChargeText(Local);
+		const auto Expected = FText::Format(NSLOCTEXT("ArenaTalentScreen", "BalanceOnly", "Charge  {0}"), FText::AsNumber(Balance));
+		return Label && Label->GetText().EqualTo(Expected);
+	}
+
+	const UTextBlock* FindCombatAction(const AArenaPlayerController* Local)
+	{
+		const UTextBlock* Result = nullptr;
+		for (const auto* Widget : FindHintWidgets<UArenaCombatHint>(Local))
+		{
+			if (Widget->IsVisible() && !Widget->IsA<UArenaProgressionHint>())
+			{
+				if (Result)
+				{
+					return nullptr;
+				}
+				Result = Cast<UTextBlock>(Widget->GetWidgetFromName(TEXT("CombatText")));
+			}
+		}
+		return Result;
+	}
+
+	bool ShowsTalentShortcut(const AArenaPlayerController* Local, const FKey& Key)
+	{
+		const auto* Panel = FindVisibleTalentPanel(Local);
+		const auto* Shortcut = Panel ? Panel->GetWidgetFromName(TEXT("Shortcut")) : nullptr;
+		if (!Shortcut || !Shortcut->IsVisible())
+		{
+			return false;
+		}
+		const auto* Action = Cast<UTextBlock>(Panel->GetWidgetFromName(TEXT("ActionText")));
+		const auto* KeyText = Cast<UTextBlock>(Panel->GetWidgetFromName(TEXT("KeyText")));
+		const auto* KeyChoice = Cast<UWidgetSwitcher>(Panel->GetWidgetFromName(TEXT("KeyChoice")));
+		const auto* Icon = Cast<UCommonActionWidget>(Panel->GetWidgetFromName(TEXT("InputActionWidget")));
+		return Action && Action->GetText().EqualTo(NSLOCTEXT("ArenaTalentScreen", "TalentShortcut", "Open talents")) &&
+			KeyText && KeyText->GetText().EqualTo(Key.GetDisplayName(false)) && KeyChoice &&
+			(Key == EKeys::H ? KeyChoice->GetActiveWidgetIndex() == 0 && Icon && Icon->GetIcon().GetResourceObject() :
+				KeyChoice->GetActiveWidgetIndex() == 1);
 	}
 
 	int32 CountInputs(const UAbilitySystemComponent* ASC, FName Input)
@@ -453,7 +530,7 @@ namespace ArenaProgressionNetwork
 				{
 					continue;
 				}
-				const auto* Item = HostInventory->FindItemForCooldownSlot(Socket == TEXT("Toss_r") ? TAG_GrenadeSlot_1 : TAG_GrenadeSlot_2);
+				const auto* Item = HostInventory->FindItemForCooldownSlot(Socket == TEXT("Toss_l") ? TAG_GrenadeSlot_1 : TAG_GrenadeSlot_2);
 				const auto* Fragment = Item ? Item->FindFragmentByClass<UInventoryFragment_EquippableItem>() : nullptr;
 				const auto* Definition = Fragment ? Fragment->EquipmentDefinition.GetDefaultObject() : nullptr;
 				if (Definition && Definition->ActorsToSpawn.ContainsByPredicate([Actor, Socket](const FArenaEquipmentActorToSpawn& Expected)
@@ -473,6 +550,7 @@ namespace ArenaProgressionNetwork
 		Room,
 		Cards,
 		MenuBinding,
+		GrenadePortal,
 		LateGrenade,
 		InventoryCommands,
 		DedicatedCommands,
@@ -697,6 +775,10 @@ namespace ArenaProgressionNetwork
 				return false;
 			}
 
+			if (MatchScenario == EMatchScenario::GrenadePortal)
+			{
+				return bReady && CheckGrenadePortal(Host, Local, Wait);
+			}
 			if (MatchScenario == EMatchScenario::LateGrenade)
 			{
 				return bReady && CheckLateGrenade(Host, Remote, Local, Wait);
@@ -722,6 +804,7 @@ namespace ArenaProgressionNetwork
 				return false;
 			}
 			const FGameplayTag ShopTag = ArenaGameplayTags::Gameplay_Progression_CanShop;
+			const FGameplayTag HintCue = TalentHintCue();
 			const FGameplayTag MenuOpen = ArenaGameplayTags::Ability_Type_Interface_OpenTalentTree;
 			const bool bChamberTags = RemoteASC->HasMatchingGameplayTag(ShopTag) && RemoteASC->HasMatchingGameplayTag(TAG_Gameplay_DamageImmunity) &&
 				LocalASC->HasMatchingGameplayTag(ShopTag) && LocalASC->HasMatchingGameplayTag(TAG_Gameplay_DamageImmunity);
@@ -829,10 +912,12 @@ namespace ArenaProgressionNetwork
 					}
 					Test->TestTrue(TEXT("Second H restores combat and leaves the chamber effect intact"),
 						!Active<UArenaTalentScreen>(Client) && !IsTalentTreeActive(LocalASC) && ClientShop->CanShop());
+					Test->TestTrue(TEXT("Closing the tree shows the opening balance and shortcut"),
+						ShowsCharge(Local, 0) && ShowsTalentShortcut(Local, EKeys::H));
 					CheckCards(Local, LocalInventory, false, false);
 					Capture(Client, TEXT("Opening"));
-					// Record even a projectile which hits scenery and is destroyed in the same frame.
-					WatchProjectiles(Server);
+					// Capture each launch in the thrower's frame before the pawn can turn or the projectile can hit scenery.
+					WatchProjectiles(Server, Pawn);
 					Press(Local, TEXT("InputTag.Grenade.Primary"));
 					Next(101);
 					return false;
@@ -844,6 +929,8 @@ namespace ArenaProgressionNetwork
 						return false;
 					}
 					Test->TestEqual(TEXT("One primary press spawns a single projectile"), Shots->Num(), 1);
+					Test->TestTrue(TEXT("The disc launches on the left even without cosmetics"),
+						Origins->IsValidIndex(0) && (*Origins)[0].Y < 0.0);
 					const auto* Primary = UArenaShurikenItemInstance::Find(Pawn);
 					Test->TestTrue(TEXT("Opening projectile has no recall"), Primary && !IsValid(Primary->GetActiveShuriken()));
 					Press(Local, TEXT("InputTag.Grenade.Primary"));
@@ -879,6 +966,13 @@ namespace ArenaProgressionNetwork
 					if (Shots->Num() < 2)
 					{
 						return false;
+					}
+					Test->TestTrue(TEXT("The cooked grenade launches on the right even without cosmetics"),
+						Origins->IsValidIndex(1) && (*Origins)[1].Y > 0.0);
+					if (Origins->Num() == 2)
+					{
+						Test->AddInfo(FString::Printf(TEXT("Launch offsets relative to the thrower: disc %s, grenade %s"),
+							*(*Origins)[0].ToString(), *(*Origins)[1].ToString()));
 					}
 					AArenaGrenadeBase* Shot = (*Shots)[1].Get();
 					if (!Test->TestTrue(TEXT("Montage spawns the real tactical grenade"), IsValid(Shot) && Shot->IsA<AArenaTacticalGrenade>() &&
@@ -917,6 +1011,9 @@ namespace ArenaProgressionNetwork
 					}
 					Test->TestFalse(TEXT("Leaving the initial chamber removes the shop tag from both peers"),
 						RemoteASC->HasMatchingGameplayTag(ShopTag) || LocalASC->HasMatchingGameplayTag(ShopTag));
+					Test->TestFalse(TEXT("Leaving the chamber removes the talent cue from both peers"),
+						RemoteASC->IsGameplayCueActive(HintCue) || LocalASC->IsGameplayCueActive(HintCue));
+					Test->TestTrue(TEXT("Leaving the chamber removes the talent widget"), FindHintWidgets(Local).IsEmpty());
 					// Trade kills. Both real lethal effects use the PlayerState ASC, even after the first death.
 					Eliminate(RemoteASC, HostASC);
 					Test->TestEqual(TEXT("Killer gets two"), Authority.Balance, 2);
@@ -939,6 +1036,7 @@ namespace ArenaProgressionNetwork
 					}
 					Test->TestTrue(TEXT("Respawn restores actual client room and wallet"), Owner.Balance == Authority.Balance && Owner.Owned.IsEmpty());
 					Test->TestTrue(TEXT("The chamber permits shopping again after a death"), bChamberTags && ClientShop->CanOpenTalentTree());
+					Test->TestTrue(TEXT("Respawning in the chamber shows the earned charge"), ShowsCharge(Local, Owner.Balance));
 					CheckChamberEffect(RemoteASC);
 					RoomPoint = Pawn->GetActorLocation();
 					// Exercise the project's real IMC_Default -> IA_OpenLoadoutMenu -> Enhanced Input binding.
@@ -1072,6 +1170,8 @@ namespace ArenaProgressionNetwork
 					Test->TestFalse(TEXT("Leaving the chamber ends the menu ability"), IsTalentTreeActive(LocalASC));
 					Test->TestFalse(TEXT("Closing the menu removes its active tag"), LocalASC->HasMatchingGameplayTag(MenuOpen));
 					Test->TestNull(TEXT("No modal remains after leaving"), Active<UArenaConfirmationScreen>(Client));
+					Test->TestTrue(TEXT("Exiting with the tree open removes its hint widget"), FindHintWidgets(Local).IsEmpty());
+					Capture(Client, TEXT("OutsideChamber"));
 					Test->TestTrue(TEXT("The server rejects the same RPC outside the chamber before checking balance"),
 						BounceResult.GetValue() == EArenaPurchaseResult::Locked && !ClientShop->CanShop() && Authority.Owned.Num() == 1);
 					Pawn->SetActorLocation(RoomPoint, false, nullptr, ETeleportType::TeleportPhysics);
@@ -1087,6 +1187,10 @@ namespace ArenaProgressionNetwork
 					}
 					CheckChamberEffect(RemoteASC);
 					Test->TestTrue(TEXT("Returning alive restores shopping on both peers"), ServerShop->CanShop() && ClientShop->CanShop());
+					Test->TestTrue(TEXT("Returning alive restores the owner's talent cue"), LocalASC->IsGameplayCueActive(HintCue));
+					Test->TestTrue(TEXT("Returning alive restores the shortcut with the post-purchase balance"),
+						ShowsTalentShortcut(Local, EKeys::H) && ShowsCharge(Local, Owner.Balance));
+					Capture(Client, TEXT("BackInChamber"));
 					SetMenuKey(Local, IE_Pressed);
 					RequestBounce(ClientShop);
 					Next();
@@ -1323,6 +1427,81 @@ namespace ArenaProgressionNetwork
 					Test->TestTrue(TEXT("Effect removal alone ends H and prevents shopping on both peers"),
 						!RemoteASC->HasMatchingGameplayTag(ShopTag) && !ServerShop->CanShop() && !ClientShop->CanShop() &&
 						!Active<UArenaTalentScreen>(Client) && !IsTalentTreeActive(LocalASC));
+					Test->TestTrue(TEXT("Removing the GE while still inside removes the talent widget"), FindHintWidgets(Local).IsEmpty());
+					Capture(Client, TEXT("ChamberWithoutEffect"));
+					// Separate presentation from permission without changing the pawn, inventory or balance.
+					RemoteASC->AddGameplayCue(HintCue);
+					Next();
+					return false;
+				}
+			case 123:
+				{
+					if (!LocalASC->IsGameplayCueActive(HintCue) || Wait < 0.3)
+					{
+						return false;
+					}
+					CueLabel = FindChargeText(Local);
+					const auto* Panel = FindVisibleTalentPanel(Local);
+					const auto* Shortcut = Panel ? Panel->GetWidgetFromName(TEXT("Shortcut")) : nullptr;
+					Test->TestTrue(TEXT("The cue alone presents the balance without granting shop access"),
+						ShowsCharge(Local, Owner.Balance) && Shortcut && !Shortcut->IsVisible() && !ClientShop->CanShop() && !ServerShop->CanShop());
+					Capture(Client, TEXT("TalentCueOnly"));
+					// The owning client can receive the cue before the shop tag.
+					RemoteASC->AddLooseGameplayTag(ShopTag, 1, EGameplayTagReplicationState::TagOnly);
+					Next();
+					return false;
+				}
+			case 124:
+				{
+					if (!LocalASC->HasMatchingGameplayTag(ShopTag) || Wait < 0.3)
+					{
+						return false;
+					}
+					Test->TestTrue(TEXT("Late shop permission adds the shortcut without replaying the cue"),
+						LocalASC->IsGameplayCueActive(HintCue) && ClientShop->CanOpenTalentTree() &&
+						CueLabel.Get() == FindChargeText(Local) && ShowsTalentShortcut(Local, EKeys::H));
+					Capture(Client, TEXT("TalentPermissionArrived"));
+					if (!Test->TestNotNull(TEXT("The owner has a HUD"), Local->GetHUD()))
+					{
+						return true;
+					}
+					Local->GetHUD()->bShowHUD = false;
+					Next(126);
+					return false;
+				}
+			case 126:
+				{
+					if (Wait < 0.2)
+					{
+						return false;
+					}
+					Test->TestTrue(TEXT("Hiding the HUD suppresses the hint without removing the cue widget"),
+						FindHintWidgets(Local).Num() == 1 && !FindChargeText(Local));
+					Local->GetHUD()->bShowHUD = true;
+					Next();
+					return false;
+				}
+			case 127:
+				{
+					if (Wait < 0.2)
+					{
+						return false;
+					}
+					Test->TestTrue(TEXT("Showing the HUD restores the same cue widget"),
+						CueLabel.IsValid() && CueLabel.Get() == FindChargeText(Local));
+					RemoteASC->RemoveGameplayCue(HintCue);
+					Next(125);
+					return false;
+				}
+			case 125:
+				{
+					if (LocalASC->IsGameplayCueActive(HintCue) || !LocalASC->HasMatchingGameplayTag(ShopTag) || Wait < 0.3)
+					{
+						return false;
+					}
+					Test->TestTrue(TEXT("The shop permission alone still allows purchases"), ServerShop->CanShop() && ClientShop->CanShop());
+					Test->TestTrue(TEXT("Shop permission without the cue leaves no talent widget"), FindHintWidgets(Local).IsEmpty());
+					RemoteASC->RemoveLooseGameplayTag(ShopTag, 1, EGameplayTagReplicationState::TagOnly);
 					PreviousServer = Server;
 					UArenaSystemStatics::PlayNextGame(Server);
 					Test->TestTrue(TEXT("Production restart begins seamless travel"), Server->IsInSeamlessTravel());
@@ -1347,6 +1526,7 @@ namespace ArenaProgressionNetwork
 					CheckChamberEffect(RemoteASC);
 					Test->TestTrue(TEXT("The new opening chamber allows H without carrying over the old menu"),
 						ServerShop->CanOpenTalentTree() && ClientShop->CanOpenTalentTree() && !IsTalentTreeActive(LocalASC));
+					Test->TestTrue(TEXT("The next round shows the reset balance with the chamber cue"), ShowsCharge(Local, 0));
 					Test->TestEqual(TEXT("Old roll grant gone after restart"), CountInputs(RemoteASC, TEXT("InputTag.Mobility")), 0);
 					Test->TestEqual(TEXT("Two items after restart"), RemoteInventory->GetAllItems().Num(), 2);
 					Test->TestTrue(TEXT("The restarted avatars have exactly one new grant for each starting grenade"),
@@ -1397,6 +1577,79 @@ namespace ArenaProgressionNetwork
 		}
 
 	private:
+		bool CheckGrenadePortal(AArenaPlayerController* Host, AArenaPlayerController* Local, double Wait)
+		{
+			// Fire through both ends of each pair. The primary sweeps manually and the secondary uses projectile movement.
+			const bool bPrimary = Stage % 4 < 2;
+			if (Stage % 2 == 0)
+			{
+				UClass* GateClass = LoadClass<AActor>(nullptr, Stage < 4
+					? TEXT("/Game/Blueprints/Actor/B_Teleport_Red.B_Teleport_Red_C")
+					: TEXT("/Game/Blueprints/Actor/B_Teleport_Blue.B_Teleport_Blue_C"));
+				if (!Test->TestNotNull(TEXT("The portal class loads"), GateClass))
+				{
+					return true;
+				}
+				TArray<AActor*> Gates;
+				for (TActorIterator<AActor> It(Host->GetWorld(), GateClass); It; ++It)
+				{
+					Gates.Add(*It);
+				}
+				if (!Test->TestEqual(TEXT("TDM has two linked gates of this color"), Gates.Num(), 2))
+				{
+					return true;
+				}
+
+				AActor* Entry = Gates[bPrimary ? 0 : 1];
+				PortalExit = Gates[bPrimary ? 1 : 0];
+				const UBoxComponent* Trigger = Entry->FindComponentByClass<UBoxComponent>();
+				const FGameplayTag Slot = bPrimary ? TAG_LoadoutType_Grenade_PrimaryGrenade : TAG_LoadoutType_Grenade_SecondaryGrenade;
+				const UArenaInventoryManagerComponent* Inventory = Host->FindComponentByClass<UArenaInventoryManagerComponent>();
+				const UArenaInventoryItemInstance* Item = Inventory ? Inventory->FindGrantedItem(Slot) : nullptr;
+				const UArenaGrenadeDefinitionData* Definition = Item ? Item->GetCurrentGrenadeDef() : nullptr;
+				if (!Test->TestNotNull(TEXT("The gate has an entrance"), Trigger) || !Test->TestNotNull(TEXT("The slot grants a grenade"), Definition))
+				{
+					return true;
+				}
+				const FVector Facing = Entry->GetActorForwardVector();
+				const FTransform Launch((-Facing).Rotation(), Trigger->GetComponentLocation() + Facing * 300.0);
+				PortalShot = UArenaSystemStatics::SpawnGrenadeByGrenadeDefinition(Host, Launch, Definition, Host->GetArenaPlayerState(), Host->GetPawn());
+				Status = FString::Printf(TEXT("Launched %s at %s"), *GetNameSafe(Definition), *GetNameSafe(Entry));
+				Next();
+				return false;
+			}
+
+			if (!PortalShot.IsValid() || !PortalExit.IsValid() || Wait > 3.0)
+			{
+				Test->AddError(FString::Printf(TEXT("Stage %d failed to deliver the grenade to %s on both peers"), Stage, *GetNameSafe(PortalExit.Get())));
+				return true;
+			}
+			const FVector Location = PortalShot->GetActorLocation();
+			if (FVector::DistSquared(Location, PortalExit->GetActorLocation()) > FMath::Square(900.0))
+			{
+				return false;
+			}
+
+			const UArenaGrenadeDefinitionData* Definition = PortalShot->GetGrenadeDefinitionData();
+			for (AArenaGrenadeBase* Proxy : TActorRange<AArenaGrenadeBase>(Local->GetWorld()))
+			{
+				if (Proxy->GetGrenadeDefinitionData() == Definition && FVector::DistSquared(Proxy->GetActorLocation(), Location) < FMath::Square(400.0))
+				{
+					const FVector Direction = PortalExit->GetActorForwardVector();
+					const double Speed = FVector::DotProduct(PortalShot->GetVelocity(), Direction);
+					const double ClientSpeed = FVector::DotProduct(Proxy->GetReplicatedMovement().LinearVelocity, Direction);
+					Test->TestTrue(TEXT("The grenade leaves along the exit arrow at half speed"), FMath::IsNearlyEqual(Speed, Definition->ProjectileSpeed * 0.5, 5.0));
+					Test->TestTrue(TEXT("The client receives the redirected velocity"), FMath::IsNearlyEqual(ClientSpeed, Speed, 5.0));
+					Test->TestTrue(TEXT("The grenade retains its original instigator"), PortalShot->GetInstigator() == Host->GetPawn());
+					Status = FString::Printf(TEXT("Replicated %s at %s, speed %.1f"), *GetNameSafe(Definition), *GetNameSafe(PortalExit.Get()), Speed);
+					PortalShot->Destroy();
+					Next();
+					return Stage == 8;
+				}
+			}
+			return false;
+		}
+
 		bool CheckLateGrenade(AArenaPlayerController* Host, AArenaPlayerController* Remote, AArenaPlayerController* Local, double Wait)
 		{
 			const auto* Shop = Host->GetArenaPlayerState()->GetProgression();
@@ -1532,18 +1785,7 @@ namespace ArenaProgressionNetwork
 			{
 			case 1:
 				{
-					const FString ExpectedTip = FText::Format(NSLOCTEXT("ArenaTalentScreen", "OpenMenu", "{0}  Open talents"),
-						EKeys::B.GetDisplayName(false)).ToString();
-					bool bPromptUpdated = false;
-					for (TObjectIterator<UArenaProgressionHint> It; It; ++It)
-					{
-						if (It->GetWorld() == Local->GetWorld() && It->GetOwningPlayer() == Local && It->IsInViewport())
-						{
-							const auto* Text = Cast<UTextBlock>(It->GetWidgetFromName(TEXT("ProgressionText")));
-							bPromptUpdated |= Text && Text->GetText().ToString().Contains(ExpectedTip, ESearchCase::CaseSensitive);
-						}
-					}
-					Test->TestTrue(TEXT("The active HUD refreshes after remapping"), bPromptUpdated);
+					Test->TestTrue(TEXT("The active HUD refreshes after remapping"), ShowsTalentShortcut(Local, EKeys::B));
 					Capture(Local->GetWorld(), TEXT("RemappedHint"));
 					SetMenuKey(Local, IE_Pressed, EKeys::B);
 					Next();
@@ -1625,6 +1867,11 @@ namespace ArenaProgressionNetwork
 				}
 				const float Glyph = Material->K2_GetScalarParameterValue(TEXT("Glyph"));
 				Test->TestTrue(Label + TEXT(" shows the lock only on empty slots"), bShouldLock ? Glyph < -0.5f : Glyph >= 0.f);
+				if (bShouldLock)
+				{
+					const auto* Timer = Cast<UTextBlock>(It->GetWidgetFromName(TEXT("CooldownTime")));
+					Test->TestTrue(Label + TEXT(" hides the countdown on an empty slot"), Timer && !Timer->IsVisible());
+				}
 				Test->TestEqual(Label + TEXT(" preserves charging"), bCharging, bGrenade ? bCooling && Slot == TAG_GrenadeSlot_1 : bSkillsCooling);
 				Found.Add(Slot);
 			}
@@ -1957,6 +2204,7 @@ namespace ArenaProgressionNetwork
 				Test->TestTrue(TEXT("Duplicate input suspends once without a rejected prediction"),
 					Shots->Num() == 3 && IsValid(Tactical->GetTacticalCommand().Target) && Tactical->GetTacticalCommand().Target->IsSuspended() &&
 					Second->GetCurrentActivationInfo().ActivationMode != EGameplayAbilityActivationMode::Rejected);
+				CheckCooldown(Local->GetWorld(), TAG_GrenadeSlot_2);
 				Capture(Local->GetWorld(), TEXT("DirectSuspend"));
 				Press(Local, Secondary.GetTagName());
 				Next();
@@ -2087,6 +2335,8 @@ namespace ArenaProgressionNetwork
 					ASC->HasMatchingGameplayTag(Dash) && ASC->HasMatchingGameplayTag(Deploy) &&
 					LocalASC->HasMatchingGameplayTag(Dash) && LocalASC->HasMatchingGameplayTag(Deploy));
 				CheckCards(Local, Replica, false, false, true, true);
+				CheckCooldown(Local->GetWorld(), TAG_LoadoutType_Ability_MovementAbility);
+				CheckCooldown(Local->GetWorld(), TAG_LoadoutType_Ability_DeploymentAbility);
 				Capture(Local->GetWorld(), TEXT("SkillsRegranted"));
 				Press(Local, TEXT("InputTag.Mobility"));
 				Press(Local, TEXT("InputTag.Deploy"));
@@ -2201,7 +2451,7 @@ namespace ArenaProgressionNetwork
 			case 4:
 				Test->TestTrue(TEXT("Empty grenade slots keep the original cooldown"), Cooldowns.Num() == 1 && Cooldowns[0] == CardCooldown);
 				CheckCards(Local, Replica, true, true);
-				CheckCooldown(Local->GetWorld(), TAG_GrenadeSlot_1);
+				CheckCooldown(Local->GetWorld(), TAG_GrenadeSlot_1, /*bExpectLocked=*/true);
 				Capture(Local->GetWorld(), TEXT("CardsEmpty"));
 				Primary = Inventory->TryGrantItem(Inventory->StartingLoadout.PrimaryItem);
 				Secondary = Inventory->TryGrantItem(Inventory->StartingLoadout.SecondaryItem);
@@ -2232,6 +2482,7 @@ namespace ArenaProgressionNetwork
 		{
 			const FGameplayTag ShopTag = ArenaGameplayTags::Gameplay_Progression_CanShop;
 			Test->TestEqual(TEXT("The room grants the shop tag exactly once"), ASC->GetTagCount(ShopTag), 1);
+			Test->TestEqual(TEXT("The room activates one talent hint cue"), ASC->GetTagCount(TalentHintCue()), 1);
 			const FGameplayEffectQuery Query = FGameplayEffectQuery::MakeQuery_MatchAnyOwningTags(FGameplayTagContainer(ShopTag));
 			const TArray<FActiveGameplayEffectHandle> Active = ASC->GetActiveEffects(Query);
 			if (!Test->TestEqual(TEXT("One active GE grants the chamber shop tag"), Active.Num(), 1))
@@ -2268,15 +2519,17 @@ namespace ArenaProgressionNetwork
 			Shop->RequestPurchase(TEXT("Bounce1"));
 		}
 
-		void WatchProjectiles(UWorld* Server)
+		void WatchProjectiles(UWorld* Server, APawn* RelativeTo = nullptr)
 		{
 			Origins->Reset();
-			SpawnHandle = Server->AddOnActorSpawnedHandler(FOnActorSpawned::FDelegate::CreateLambda([Tracked = Shots, Starts = Origins](AActor* Actor)
+			const TWeakObjectPtr<APawn> Thrower = RelativeTo;
+			SpawnHandle = Server->AddOnActorSpawnedHandler(FOnActorSpawned::FDelegate::CreateLambda([Tracked = Shots, Starts = Origins, Thrower](AActor* Actor)
 			{
 				if (auto* Grenade = Cast<AArenaGrenadeBase>(Actor))
 				{
 					Tracked->Add(Grenade);
-					Starts->Add(Grenade->GetActorLocation());
+					const FVector Origin = Grenade->GetActorLocation();
+					Starts->Add(Thrower.IsValid() ? Thrower->GetActorTransform().InverseTransformPosition(Origin) : Origin);
 				}
 			}));
 		}
@@ -2598,6 +2851,9 @@ namespace ArenaProgressionNetwork
 					}
 					CheckCooldown(Client, TAG_GrenadeSlot_1);
 					Test->TestTrue(TEXT("Owner is prompted to recall"), OwnerPrimary->GetCommand().Action == EArenaBladeAction::Recall);
+					Test->TestTrue(TEXT("Recall outside the chamber needs no talent widget"), FindHintWidgets(Local).IsEmpty());
+					const auto* Label = FindCombatAction(Local);
+					Test->TestTrue(TEXT("Recall still shows a combat hint outside the chamber"), Label && !Label->GetText().IsEmpty());
 					Capture(Client, TEXT("Recall"));
 					Test->TestEqual(TEXT("Burst has exactly three blades"), Shots->Num(), 3);
 					for (const TWeakObjectPtr<AArenaGrenadeBase>& Shot : *Shots)
@@ -2610,8 +2866,44 @@ namespace ArenaProgressionNetwork
 					}
 					Test->TestTrue(TEXT("Later burst shots are independently aimed"),
 						FVector::DotProduct((*Shots)[0]->GetActorForwardVector(), (*Shots)[2]->GetActorForwardVector()) < 0.9);
-					Press(Local, TEXT("InputTag.Grenade.Primary"));
+					// Keep the blades parked while exercising the two independent prompts.
+					RemoteASC->AddGameplayCue(TalentHintCue());
+					RemoteASC->AddLooseGameplayTag(ArenaGameplayTags::Gameplay_Progression_CanShop, 1, EGameplayTagReplicationState::TagOnly);
+					Next(61);
+					return false;
+				}
+			case 61:
+				{
+					if (!ClientShop->CanShop() || Wait < 0.4)
+					{
+						return false;
+					}
+					const auto* Action = FindCombatAction(Local);
+					const auto* Balance = FindChargeText(Local);
+					Test->TestTrue(TEXT("A live recall and the talent balance are visible together"),
+						Action && !Action->GetText().IsEmpty() && ShowsCharge(Local, Owner.Balance) && ShowsTalentShortcut(Local, EKeys::H));
+					if (Action && Balance && FApp::CanEverRender())
+					{
+						const auto& Upper = Action->GetCachedGeometry();
+						Test->TestTrue(TEXT("Combat action stays above the talent panel"),
+							Upper.GetAbsolutePosition().Y + Upper.GetAbsoluteSize().Y < Balance->GetCachedGeometry().GetAbsolutePosition().Y);
+					}
+					Capture(Client, TEXT("RecallAndTalents"));
+					RemoteASC->RemoveGameplayCue(TalentHintCue());
+					RemoteASC->RemoveLooseGameplayTag(ArenaGameplayTags::Gameplay_Progression_CanShop, 1, EGameplayTagReplicationState::TagOnly);
 					Next();
+					return false;
+				}
+			case 62:
+				{
+					if (ClientShop->CanShop() || Wait < 0.3)
+					{
+						return false;
+					}
+					Test->TestTrue(TEXT("Removing the talent cue leaves the live recall intact"),
+						FindHintWidgets(Local).IsEmpty() && FindCombatAction(Local) && OwnerPrimary->GetCommand().Action == EArenaBladeAction::Recall);
+					Press(Local, TEXT("InputTag.Grenade.Primary"));
+					Next(7);
 					return false;
 				}
 			case 7:
@@ -2815,7 +3107,6 @@ namespace ArenaProgressionNetwork
 					{
 						return false;
 					}
-					// The paired HUD keeps the remaining time visible throughout recovery.
 					CheckCooldown(Client, TAG_LoadoutType_Ability_MovementAbility);
 					Next();
 					return false;
@@ -3294,7 +3585,7 @@ namespace ArenaProgressionNetwork
 			return true;
 		}
 
-		void CheckCooldown(UWorld* World, FGameplayTag Slot) const
+		void CheckCooldown(UWorld* World, FGameplayTag Slot, bool bExpectLocked = false) const
 		{
 			if (!bCapture)
 			{
@@ -3312,14 +3603,29 @@ namespace ArenaProgressionNetwork
 				if (Tag && *Tag->ContainerPtrToValuePtr<FGameplayTag>(*It) == Slot)
 				{
 					const FBoolProperty* Charging = FindFProperty<FBoolProperty>(WidgetClass, TEXT("Charging"));
+					const FNumericProperty* Duration = FindFProperty<FNumericProperty>(WidgetClass, TEXT("Duration"));
 					const UTextBlock* Label = Cast<UTextBlock>(It->GetWidgetFromName(TEXT("CooldownTime")));
-					const bool bCharging = Charging && Charging->GetPropertyValue_InContainer(*It);
-					Test->AddInfo(FString::Printf(TEXT("HUD slot %s, charging %d, label %s, visible %d"), *Slot.ToString(),
-						bCharging, Label ? *Label->GetText().ToString() : TEXT("null"), Label && Label->IsVisible()));
-					bFound |= bCharging && Label && Label->IsVisible() && !Label->GetText().IsEmpty();
+					const auto* Image = Cast<UImage>(It->GetWidgetFromName(TEXT("WeaponCard")));
+					auto* Material = Image ? Cast<UMaterialInstanceDynamic>(Image->GetBrush().GetResourceObject()) : nullptr;
+					if (!Charging || !Duration || !Label || !Material)
+					{
+						continue;
+					}
+
+					const float Progress = Material->K2_GetScalarParameterValue(TEXT("Animate_CoolDown"));
+					const double Seconds = Duration->GetFloatingPointPropertyValue(Duration->ContainerPtrToValuePtr<void>(*It));
+					const double Remaining = Seconds * (1.0 - Progress);
+					const bool bLocked = Material->K2_GetScalarParameterValue(TEXT("Glyph")) < -0.5f;
+					const bool bShowTime = !bExpectLocked && Remaining > 0.0 && Remaining <= 3.0;
+					const bool bReadoutVisible = Material->K2_GetScalarParameterValue(TEXT("ReadoutVisible")) > 0.5f;
+					const bool bCharging = Charging->GetPropertyValue_InContainer(*It);
+					Test->AddInfo(FString::Printf(TEXT("HUD slot %s, charging %d, locked %d, progress %.3f, remaining %.3f, visible %d"),
+						*Slot.ToString(), bCharging, bLocked, Progress, Remaining, Label->IsVisible()));
+					bFound |= bCharging && bLocked == bExpectLocked && Progress > 0.0f && Progress < 1.0f && Seconds > 0.0 &&
+						bReadoutVisible == bShowTime && Label->IsVisible() == bShowTime && (!bShowTime || !Label->GetText().IsEmpty());
 				}
 			}
-			Test->TestTrue(FString::Printf(TEXT("Cooldown displayed on owner for %s"), *Slot.ToString()), bFound);
+			Test->TestTrue(FString::Printf(TEXT("Cooldown advances and only equipped slots count down the final three seconds for %s"), *Slot.ToString()), bFound);
 		}
 
 		void Capture(UWorld* World, const FString& Name) const
@@ -3351,6 +3657,8 @@ namespace ArenaProgressionNetwork
 		FAutomationTestBase* Test;
 		const bool bUpgrades;
 		const EMatchScenario MatchScenario;
+		TWeakObjectPtr<AArenaGrenadeBase> PortalShot;
+		TWeakObjectPtr<AActor> PortalExit;
 		TWeakObjectPtr<AArenaTacticalGrenade> LateGrenade;
 		TWeakObjectPtr<UEnhancedInputUserSettings> MenuSettings;
 		TArray<FMapPlayerKeyArgs> OriginalBindings;
@@ -3404,6 +3712,7 @@ namespace ArenaProgressionNetwork
 		bool bCancelledOnce = false;
 		bool bMenuKeyDown = false;
 		TWeakObjectPtr<UArenaProgressionComponent> ObservedShop;
+		TWeakObjectPtr<const UTextBlock> CueLabel;
 		FDelegateHandle PurchaseHook;
 		TOptional<EArenaPurchaseResult> BounceResult;
 		bool bPreparedWindow = false;
@@ -3500,6 +3809,14 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaTalentMenuBindingTest, "Arena.Progression
 bool FArenaTalentMenuBindingTest::RunTest(const FString& Parameters)
 {
 	return StartProgressionMatch(this, ArenaProgressionNetwork::EMatchScenario::MenuBinding);
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaGrenadePortalTest, "Arena.Grenade.Portal.Network.Match",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FArenaGrenadePortalTest::RunTest(const FString& Parameters)
+{
+	return StartProgressionMatch(this, ArenaProgressionNetwork::EMatchScenario::GrenadePortal);
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaLateTacticalGrenadeTest, "Arena.Grenade.Tactical.LateRelevance",

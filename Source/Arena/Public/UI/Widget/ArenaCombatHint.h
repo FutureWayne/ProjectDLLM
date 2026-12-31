@@ -11,7 +11,7 @@ class AArenaPlayerState;
 class AGameStateBase;
 class UCommonLocalPlayer;
 
-/** The HUD owns this observer even while there is no action to show in the viewport. */
+/** Observes the local player's current action and input bindings. */
 UCLASS(Abstract, Blueprintable)
 class ARENA_API UArenaCombatHint : public UUserWidget
 {
@@ -26,6 +26,7 @@ protected:
 	virtual void SetPlayerState(AArenaPlayerState* Player);
 	virtual FText GetHint(const AArenaCharacter* Character) const;
 
+	/** An empty message clears the current hint. The default implementation manages the HUD action widget. */
 	UFUNCTION(BlueprintNativeEvent, Category = "Arena|HUD")
 	void PresentHint(const FText& Text);
 
