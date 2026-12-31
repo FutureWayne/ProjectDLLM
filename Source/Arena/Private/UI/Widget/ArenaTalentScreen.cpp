@@ -28,6 +28,7 @@
 #include "Messaging/CommonGameDialog.h"
 #include "Player/ArenaPlayerState.h"
 #include "Player/ArenaProgressionComponent.h"
+#include "PrimaryGameLayout.h"
 #include "TimerManager.h"
 #include "UI/ArenaCombatInput.h"
 #include "UI/ArenaMenuNavButton.h"
@@ -269,6 +270,33 @@ namespace
 	}
 }
 
+void UArenaProgressionHint::NativeConstruct()
+{
+	Super::NativeConstruct();
+	// This widget sits directly in the viewport, outside the layout that follows ShowHUD.
+	RootLayout = UPrimaryGameLayout::GetPrimaryGameLayout(GetOwningPlayer());
+	if (RootLayout.IsValid())
+	{
+		RootLayout->OnNativeVisibilityChanged.AddWeakLambda(this, [this](ESlateVisibility)
+		{
+			SetHUDVisible(RootLayout->IsVisible());
+		});
+	}
+	SetHUDVisible(!RootLayout.IsValid() || RootLayout->IsVisible());
+	StartObserving();
+}
+
+void UArenaProgressionHint::NativeDestruct()
+{
+	if (RootLayout.IsValid())
+	{
+		RootLayout->OnNativeVisibilityChanged.RemoveAll(this);
+	}
+	RootLayout.Reset();
+	StopObserving();
+	Super::NativeDestruct();
+}
+
 void UArenaProgressionHint::SetPlayerState(AArenaPlayerState* Player)
 {
 	if (UWorld* World = GetWorld())
@@ -313,39 +341,29 @@ void UArenaProgressionHint::SetPlayerState(AArenaPlayerState* Player)
 
 FText UArenaProgressionHint::GetHint(const AArenaCharacter* Character) const
 {
-	// Read the active cue on every refresh, including when the HUD binds after the cue arrived.
-	FText Tip = Super::GetHint(Character);
+	// The HUD already presents time-sensitive combat actions in this slot.
 	if (!Source.IsValid() || !Source->GetDefinition() || Source->GetSnapshot().Avatar != Character ||
-		!ObservedASC.IsValid() || !ObservedASC->IsGameplayCueActive(ArenaGameplayTags::GameplayCue_UserMessage_TalentHint))
+		!Super::GetHint(Character).IsEmpty())
 	{
-		return Tip;
+		return FText::GetEmpty();
 	}
 
-	if (Tip.IsEmpty())
+	const FText Balance = FText::AsNumber(Source->GetSnapshot().Balance);
+	if (!Source->CanOpenTalentTree())
 	{
-		if (Source->CanOpenTalentTree())
-		{
-			const FText Key = ArenaCombatInput::GetKeyLabel(GetOwningPlayer(), ArenaGameplayTags::InputTag_OpenLoadoutMenu);
-			if (Source->HasTrainingAccess())
-			{
-				if (Source->HasBlockedTrainingRefund())
-				{
-					return FText::Format(LOCTEXT("GymRefundBlocked", "CP {0} · {1} Talents · Respawn to refund"),
-						FText::AsNumber(Source->GetSnapshot().Balance), Key);
-				}
-				Tip = FText::Format(LOCTEXT("GymHint", "{0} Talents   ·   Touch orbs"), Key);
-			}
-			else
-			{
-				Tip = FText::Format(LOCTEXT("OpenMenu", "{0}  Open talents"), Key);
-			}
-		}
-		else
-		{
-			return FText::Format(LOCTEXT("BalanceOnly", "Charge  {0}"), FText::AsNumber(Source->GetSnapshot().Balance));
-		}
+		return FText::Format(LOCTEXT("BalanceOnly", "Charge  {0}"), Balance);
 	}
-	return FText::Format(LOCTEXT("Hint", "Charge  {0}     /     {1}"), FText::AsNumber(Source->GetSnapshot().Balance), Tip);
+
+	const FText Key = ArenaCombatInput::GetKeyLabel(GetOwningPlayer(), ArenaGameplayTags::InputTag_OpenLoadoutMenu);
+	const bool bTraining = Source->HasTrainingAccess();
+	if (bTraining && Source->HasBlockedTrainingRefund())
+	{
+		return FText::Format(LOCTEXT("GymRefundBlocked", "CP {0} · {1} Talents · Respawn to refund"), Balance, Key);
+	}
+	const FText Tip = bTraining
+		? FText::Format(LOCTEXT("GymHint", "{0} Talents   ·   Touch orbs"), Key)
+		: FText::Format(LOCTEXT("OpenMenu", "{0}  Open talents"), Key);
+	return FText::Format(LOCTEXT("Hint", "Charge  {0}     /     {1}"), Balance, Tip);
 }
 
 void UArenaProgressionHint::PresentHint_Implementation(const FText& Text)

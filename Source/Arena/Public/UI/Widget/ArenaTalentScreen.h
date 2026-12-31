@@ -20,13 +20,15 @@ class UTextBlock;
 class UImage;
 struct FArenaInventoryChangeMessage;
 
-/** Optional balance and shopping prompt on top of the character's action hint. */
+/** The balance and talent shortcut observe the player only while their widget is mounted. */
 UCLASS(Abstract, Blueprintable)
 class ARENA_API UArenaProgressionHint : public UArenaCombatHint
 {
 	GENERATED_BODY()
 
 protected:
+	virtual void NativeConstruct() override;
+	virtual void NativeDestruct() override;
 	virtual void SetPlayerState(AArenaPlayerState* Player) override;
 	virtual FText GetHint(const AArenaCharacter* Character) const override;
 	virtual void PresentHint_Implementation(const FText& Text) override;
@@ -35,6 +37,7 @@ private:
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UTextBlock> ProgressionText;
 
+	TWeakObjectPtr<UUserWidget> RootLayout;
 	TWeakObjectPtr<UArenaProgressionComponent> Source;
 	TWeakObjectPtr<UArenaAbilitySystemComponent> ObservedASC;
 	FDelegateHandle ShopHandle;

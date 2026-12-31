@@ -36,6 +36,7 @@
 #include "Framework/Application/SlateApplication.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/GameStateBase.h"
+#include "GameFramework/HUD.h"
 #include "GameFramework/ProjectileMovementComponent.h"
 #include "GameplayEffect.h"
 #include "GameState/ArenaGameState.h"
@@ -67,6 +68,7 @@
 #include "Tests/ArenaProgressionTestTypes.h"
 #include "Tests/AutomationEditorCommon.h"
 #include "UI/ArenaConfirmationScreen.h"
+#include "UI/Widget/ArenaCombatHint.h"
 #include "UI/Widget/ArenaTalentScreen.h"
 #include "UObject/UnrealType.h"
 #include "UserSettings/EnhancedInputUserSettings.h"
@@ -124,16 +126,30 @@ namespace ArenaProgressionNetwork
 		return nullptr;
 	}
 
-	const UTextBlock* FindVisibleHint(const AArenaPlayerController* Local)
+	FGameplayTag TalentHintCue()
 	{
-		for (TObjectIterator<UArenaProgressionHint> It; It; ++It)
+		return FGameplayTag::RequestGameplayTag(TEXT("GameplayCue.UserMessage.TalentHint"));
+	}
+
+	template <typename T = UArenaProgressionHint>
+	TArray<const T*> FindHintWidgets(const AArenaPlayerController* Local)
+	{
+		TArray<const T*> Widgets;
+		for (TObjectIterator<T> It; It; ++It)
 		{
-			if (It->GetWorld() == Local->GetWorld() && It->GetOwningPlayer() == Local && It->IsInViewport() && It->IsVisible())
+			if (It->GetWorld() == Local->GetWorld() && It->GetOwningPlayer() == Local && It->IsInViewport())
 			{
-				return Cast<UTextBlock>(It->GetWidgetFromName(TEXT("ProgressionText")));
+				Widgets.Add(*It);
 			}
 		}
-		return nullptr;
+		return Widgets;
+	}
+
+	const UTextBlock* FindVisibleHint(const AArenaPlayerController* Local)
+	{
+		const auto Widgets = FindHintWidgets(Local);
+		const auto* Widget = Widgets.Num() == 1 ? Widgets[0] : nullptr;
+		return Widget && Widget->IsVisible() ? Cast<UTextBlock>(Widget->GetWidgetFromName(TEXT("ProgressionText"))) : nullptr;
 	}
 
 	bool ShowsTalentShortcut(const AArenaPlayerController* Local, const FKey& Key)
@@ -664,7 +680,7 @@ namespace ArenaProgressionNetwork
 				return false;
 			}
 			const FGameplayTag ShopTag = ArenaGameplayTags::Gameplay_Progression_CanShop;
-			const FGameplayTag HintCue = ArenaGameplayTags::GameplayCue_UserMessage_TalentHint;
+			const FGameplayTag HintCue = TalentHintCue();
 			const FGameplayTag MenuOpen = ArenaGameplayTags::Ability_Type_Interface_OpenTalentTree;
 			const bool bChamberTags = RemoteASC->HasMatchingGameplayTag(ShopTag) && RemoteASC->HasMatchingGameplayTag(TAG_Gameplay_DamageImmunity) &&
 				LocalASC->HasMatchingGameplayTag(ShopTag) && LocalASC->HasMatchingGameplayTag(TAG_Gameplay_DamageImmunity);
@@ -863,7 +879,7 @@ namespace ArenaProgressionNetwork
 						RemoteASC->HasMatchingGameplayTag(ShopTag) || LocalASC->HasMatchingGameplayTag(ShopTag));
 					Test->TestFalse(TEXT("Leaving the chamber removes the talent cue from both peers"),
 						RemoteASC->IsGameplayCueActive(HintCue) || LocalASC->IsGameplayCueActive(HintCue));
-					Test->TestNull(TEXT("Leaving the chamber hides the idle progression HUD"), FindVisibleHint(Local));
+					Test->TestTrue(TEXT("Leaving the chamber removes the talent widget"), FindHintWidgets(Local).IsEmpty());
 					// Trade kills. Both real lethal effects use the PlayerState ASC, even after the first death.
 					Eliminate(RemoteASC, HostASC);
 					Test->TestEqual(TEXT("Killer gets two"), Authority.Balance, 2);
@@ -1020,7 +1036,7 @@ namespace ArenaProgressionNetwork
 					Test->TestFalse(TEXT("Leaving the chamber ends the menu ability"), IsTalentTreeActive(LocalASC));
 					Test->TestFalse(TEXT("Closing the menu removes its active tag"), LocalASC->HasMatchingGameplayTag(MenuOpen));
 					Test->TestNull(TEXT("No modal remains after leaving"), Active<UArenaConfirmationScreen>(Client));
-					Test->TestNull(TEXT("Exiting with the tree open leaves no progression hint"), FindVisibleHint(Local));
+					Test->TestTrue(TEXT("Exiting with the tree open removes its hint widget"), FindHintWidgets(Local).IsEmpty());
 					Capture(Client, TEXT("OutsideChamber"));
 					Test->TestTrue(TEXT("The server rejects the same RPC outside the chamber before checking balance"),
 						BounceResult.GetValue() == EArenaPurchaseResult::Locked && !ClientShop->CanShop() && Authority.Owned.Num() == 1);
@@ -1276,7 +1292,7 @@ namespace ArenaProgressionNetwork
 					Test->TestTrue(TEXT("Effect removal alone ends H and prevents shopping on both peers"),
 						!RemoteASC->HasMatchingGameplayTag(ShopTag) && !ServerShop->CanShop() && !ClientShop->CanShop() &&
 						!Active<UArenaTalentScreen>(Client) && !IsTalentTreeActive(LocalASC));
-					Test->TestNull(TEXT("Removing the GE while still inside hides the talent hint"), FindVisibleHint(Local));
+					Test->TestTrue(TEXT("Removing the GE while still inside removes the talent widget"), FindHintWidgets(Local).IsEmpty());
 					Capture(Client, TEXT("ChamberWithoutEffect"));
 					// Separate presentation from permission without changing the pawn, inventory or balance.
 					RemoteASC->AddGameplayCue(HintCue);
@@ -1290,6 +1306,7 @@ namespace ArenaProgressionNetwork
 						return false;
 					}
 					const UTextBlock* Hint = FindVisibleHint(Local);
+					CueLabel = Hint;
 					const FText Balance = FText::Format(NSLOCTEXT("ArenaTalentScreen", "BalanceOnly", "Charge  {0}"), FText::AsNumber(Owner.Balance));
 					Test->TestTrue(TEXT("The cue alone presents the balance without granting shop access"),
 						Hint && Hint->GetText().EqualTo(Balance) && !ClientShop->CanShop() && !ServerShop->CanShop());
@@ -1306,10 +1323,39 @@ namespace ArenaProgressionNetwork
 						return false;
 					}
 					Test->TestTrue(TEXT("Late shop permission adds the shortcut without replaying the cue"),
-						LocalASC->IsGameplayCueActive(HintCue) && ClientShop->CanOpenTalentTree() && ShowsTalentShortcut(Local, EKeys::H));
+						LocalASC->IsGameplayCueActive(HintCue) && ClientShop->CanOpenTalentTree() &&
+						CueLabel.Get() == FindVisibleHint(Local) && ShowsTalentShortcut(Local, EKeys::H));
 					Capture(Client, TEXT("TalentPermissionArrived"));
-					RemoteASC->RemoveGameplayCue(HintCue);
+					if (!Test->TestNotNull(TEXT("The owner has a HUD"), Local->GetHUD()))
+					{
+						return true;
+					}
+					Local->GetHUD()->bShowHUD = false;
+					Next(126);
+					return false;
+				}
+			case 126:
+				{
+					if (Wait < 0.2)
+					{
+						return false;
+					}
+					Test->TestTrue(TEXT("Hiding the HUD suppresses the hint without removing the cue widget"),
+						FindHintWidgets(Local).Num() == 1 && !FindVisibleHint(Local));
+					Local->GetHUD()->bShowHUD = true;
 					Next();
+					return false;
+				}
+			case 127:
+				{
+					if (Wait < 0.2)
+					{
+						return false;
+					}
+					Test->TestTrue(TEXT("Showing the HUD restores the same cue widget"),
+						CueLabel.IsValid() && CueLabel.Get() == FindVisibleHint(Local));
+					RemoteASC->RemoveGameplayCue(HintCue);
+					Next(125);
 					return false;
 				}
 			case 125:
@@ -1319,7 +1365,7 @@ namespace ArenaProgressionNetwork
 						return false;
 					}
 					Test->TestTrue(TEXT("The shop permission alone still allows purchases"), ServerShop->CanShop() && ClientShop->CanShop());
-					Test->TestNull(TEXT("Shop permission without the cue leaves the hint hidden"), FindVisibleHint(Local));
+					Test->TestTrue(TEXT("Shop permission without the cue leaves no talent widget"), FindHintWidgets(Local).IsEmpty());
 					RemoteASC->RemoveLooseGameplayTag(ShopTag, 1, EGameplayTagReplicationState::TagOnly);
 					PreviousServer = Server;
 					UArenaSystemStatics::PlayNextGame(Server);
@@ -2228,7 +2274,7 @@ namespace ArenaProgressionNetwork
 		{
 			const FGameplayTag ShopTag = ArenaGameplayTags::Gameplay_Progression_CanShop;
 			Test->TestEqual(TEXT("The room grants the shop tag exactly once"), ASC->GetTagCount(ShopTag), 1);
-			Test->TestEqual(TEXT("The room activates one talent hint cue"), ASC->GetTagCount(ArenaGameplayTags::GameplayCue_UserMessage_TalentHint), 1);
+			Test->TestEqual(TEXT("The room activates one talent hint cue"), ASC->GetTagCount(TalentHintCue()), 1);
 			const FGameplayEffectQuery Query = FGameplayEffectQuery::MakeQuery_MatchAnyOwningTags(FGameplayTagContainer(ShopTag));
 			const TArray<FActiveGameplayEffectHandle> Active = ASC->GetActiveEffects(Query);
 			if (!Test->TestEqual(TEXT("One active GE grants the chamber shop tag"), Active.Num(), 1))
@@ -2564,7 +2610,11 @@ namespace ArenaProgressionNetwork
 					}
 					CheckCooldown(Client, TAG_GrenadeSlot_1);
 					Test->TestTrue(TEXT("Owner is prompted to recall"), OwnerPrimary->GetCommand().Action == EArenaBladeAction::Recall);
-					Test->TestNotNull(TEXT("Recall still shows a combat hint outside the chamber"), FindVisibleHint(Local));
+					Test->TestTrue(TEXT("Recall outside the chamber needs no talent widget"), FindHintWidgets(Local).IsEmpty());
+					const auto Widgets = FindHintWidgets<UArenaCombatHint>(Local);
+					const auto* Label = Widgets.Num() == 1 ? Cast<UTextBlock>(Widgets[0]->GetWidgetFromName(TEXT("CombatText"))) : nullptr;
+					Test->TestTrue(TEXT("Recall still shows a combat hint outside the chamber"),
+						Label && Widgets[0]->IsVisible() && !Label->GetText().IsEmpty());
 					Capture(Client, TEXT("Recall"));
 					Test->TestEqual(TEXT("Burst has exactly three blades"), Shots->Num(), 3);
 					for (const TWeakObjectPtr<AArenaGrenadeBase>& Shot : *Shots)
@@ -3383,6 +3433,7 @@ namespace ArenaProgressionNetwork
 		bool bCancelledOnce = false;
 		bool bMenuKeyDown = false;
 		TWeakObjectPtr<UArenaProgressionComponent> ObservedShop;
+		TWeakObjectPtr<const UTextBlock> CueLabel;
 		FDelegateHandle PurchaseHook;
 		TOptional<EArenaPurchaseResult> BounceResult;
 		bool bPreparedWindow = false;
