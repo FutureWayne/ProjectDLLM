@@ -178,6 +178,32 @@ void AArenaLobbyGameMode::PostLogin(APlayerController* NewPlayer)
 		return;
 	}
 
+	RegisterLobbyPlayer(NewPlayer, true);
+}
+
+void AArenaLobbyGameMode::HandleSeamlessTravelPlayer(AController*& Controller)
+{
+	// The engine replaces PlayerState here and never calls PostLogin for returning connections.
+	if (AArenaPlayerState* Previous = Controller ? Controller->GetPlayerState<AArenaPlayerState>() : nullptr)
+	{
+		Previous->SetPreserveTeamOnNextTravel(!Previous->IsOnlyASpectator() && !Previous->IsInactive());
+	}
+
+	Super::HandleSeamlessTravelPlayer(Controller);
+
+	APlayerController* Player = Cast<APlayerController>(Controller);
+	if (IsValid(Player) && !bLobbyClosed)
+	{
+		if (AArenaPlayerState* Member = Player->GetPlayerState<AArenaPlayerState>())
+		{
+			Member->ConsumePreservedLobbyTeam();
+		}
+		RegisterLobbyPlayer(Player, false);
+	}
+}
+
+void AArenaLobbyGameMode::RegisterLobbyPlayer(APlayerController* NewPlayer, bool bAnnounceJoin)
+{
 	if (AArenaLobbyGameState* LobbyGameState = GetGameState<AArenaLobbyGameState>())
 	{
 		if (NewPlayer->IsLocalController() && NewPlayer->PlayerState && !bLobbyClosed)
@@ -190,7 +216,10 @@ void AArenaLobbyGameMode::PostLogin(APlayerController* NewPlayer)
 	{
 		if (ServerAssignTeamForPlayer(ArenaPlayerState))
 		{
-			ArenaPlayerState->AnnounceRoomChatJoin();
+			if (bAnnounceJoin)
+			{
+				ArenaPlayerState->AnnounceRoomChatJoin();
+			}
 		}
 		else if (!NewPlayer->IsLocalController())
 		{
@@ -423,7 +452,8 @@ bool AArenaLobbyGameMode::ExecuteStartGameTravel(UWorld* World, const FString& T
 	}
 #endif
 
-	const bool bTravelAccepted = World->ServerTravel(TargetURL, false, false);
+	// Entering from the lobby always uses the full match flow, even in quick-play PIE.
+	const bool bTravelAccepted = World->ServerTravel(TargetURL + TEXT("?FromLobby"), false, false);
 	return bTravelAccepted && (!World->NextURL.IsEmpty() || World->IsInSeamlessTravel());
 }
 

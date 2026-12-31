@@ -34,21 +34,21 @@
 
 访客调用 `AArenaPlayerState::RequestLobbyReady(bool)` 上报目标状态。服务器确认控制器与玩家身份，`AArenaLobbyGameMode::TrySetLobbyReady` 校验大厅阶段、席位与玩家资格。`AArenaLobbyGameState::ReadyPlayers` 复制已准备访客的玩家引用，访客准备后锁定当前席位，取消准备得到确认后才可换位。离厅即移除该引用，后来者不会继承。
 
-房主开始后，服务器锁定席位、准备与新加入请求，复制 10 秒倒计时的截止时间 `CountdownEndServerTime`。客户端通过 `GetCountdownSecondsRemaining()` 按服务器时钟向上取整显示。`OnLobbyStateChanged` 通知准备和阶段变化。准备与换座请求同时携带 `CountdownGeneration`，开始和取消时更新，用于拒绝上一阶段迟到的请求。
+房主开始后，服务器锁定席位、准备与新加入请求，复制 5 秒倒计时的截止时间 `CountdownEndServerTime`。客户端通过 `GetCountdownSecondsRemaining()` 按服务器时钟向上取整显示。`OnLobbyStateChanged` 通知准备和阶段变化。准备与换座请求同时携带 `CountdownGeneration`，开始和取消时更新，用于拒绝上一阶段迟到的请求。
 
 倒计时开始时断开已通过 `PreLogin` 但仍在加载的 `Welcomed` 连接。`PreLogin`、`Login` 与 `PostLogin` 也检查加入限制。`UArenaLobbySessionSubsystem` 将此类拒绝识别为 `LobbyStarting`，先于房主掉线兜底逻辑处理。尚未入座的连接断开不会取消倒计时。
 
-任何已入座的访客退出或掉线都会清除倒计时和定时器，重新开放准备、未准备玩家换位和加入。即使仍有两人且所有访客均已准备，也要由房主重新发起 10 秒倒计时。房主在倒计时内仍可主动退出，沿用关房流程。
+任何已入座的访客退出或掉线都会清除倒计时和定时器，重新开放准备、未准备玩家换位和加入。即使仍有两人且所有访客均已准备，也要由房主重新发起 5 秒倒计时。房主在倒计时内仍可主动退出，沿用关房流程。
 
-归零时 `AArenaLobbyGameMode::FinishCountdown` 复核开局条件，随后 `TryTravelToMatch` 才设置 `bStartGameRequested` 并提交切图。切图被拒绝时同样取消倒计时，保留在场访客的准备。对局地图的热身、开战倒计时和局间重开不受影响。
+归零时 `AArenaLobbyGameMode::FinishCountdown` 复核开局条件，随后 `TryTravelToMatch` 才设置 `bStartGameRequested` 并提交切图。切图被拒绝时同样取消倒计时，保留在场访客的准备。进入对局后另有 30 秒[出生室准备](RoundRestartNetworking.md)。开局地址带 `?FromLobby`，从大厅开局即使在快速 PIE 中也执行完整准备。
 
-自动化入口 `Arena.UI.Lobby.ReadinessAndCountdown` 使用服务器定时器验证进出房、准备状态、开局锁定、取消重试与切图拒绝回滚。`Arena.UI.Lobby.ReadyRoster` 在单进程 PIE 中通过两位访客的实际按钮交替准备和取消，核对房主与两端访客的席位快照、重复输入限制和开局资格。`Arena.UI.Lobby.ReadinessNetwork` 在大厅地图启动一台 PIE 监听服与一名远端玩家，检查准备请求、倒计时同步和迟到操作。该测试临时启用单进程无缝切图和完整对局流程，在对局地图检查双方保队、热身与开战。Steam 多账号仍需另行验证。
+自动化入口 `Arena.UI.Lobby.ReadinessAndCountdown` 使用服务器定时器验证进出房、准备状态、开局锁定、取消重试与切图拒绝回滚。`Arena.UI.Lobby.ReadyRoster` 在单进程 PIE 中通过两位访客的实际按钮交替准备和取消，核对房主与两端访客的席位快照、重复输入限制和开局资格。`Arena.UI.Lobby.ReadinessNetwork` 在大厅地图启动一台 PIE 监听服与一名远端玩家，检查准备请求、倒计时同步和迟到操作。该测试先确认项目已启用单进程无缝切图，再在快速 PIE 设置下检查双方保队、出生室倒计时、实际碰撞与开战。缩短战斗剩余时间后，沿用正式超时判平、分阶段结算和回厅流程。Steam 多账号仍需另行验证。
 
 ### 房主单人开局
 
 在 PIE 或 Development 版本中，从主菜单建房或直接进入大厅。等自己成为唯一入座的房主后，按 `~` 打开游戏控制台，输入 `Arena.UI.Lobby.StartSolo` 并回车。只有一个 PIE 实例时，也可以在编辑器输出日志的命令栏执行。若正在用 `Arena.UI.Lobby.Guest` 模拟访客，先再执行一次该指令恢复房主身份。
 
-指令发起一次正常的 10 秒大厅倒计时。开始和归零时都要求只有本地房主，没有其他玩家或正在加入的连接。单人资格只绑定本次定时器，取消或切图失败后需要重新输入指令。普通开局按钮、多人的准备要求和对局热身逻辑保持原样。Shipping 版本不注册此指令。
+指令发起一次正常的 5 秒大厅倒计时。开始和归零时都要求只有本地房主，没有其他玩家或正在加入的连接。单人资格只绑定本次定时器，取消或切图失败后需要重新输入指令。普通开局按钮、多人的准备要求和对局热身逻辑保持原样。Shipping 版本不注册此指令。
 
 `Arena.UI.Lobby.StartSolo` 自动化用例使用主菜单建房地址，检查单人房主经控制台开局后在对局地图进入 `GamePhase.Playing` 并拥有角色。`Arena.UI.Lobby.ReadinessAndCountdown` 另覆盖重复输入、待加入连接、切图失败回滚和多人拒绝。
 
@@ -78,13 +78,19 @@
 
 为保证大厅展示的分队在进入对局后保持一致，同时不改变非大厅路径与局间重开（`PlayNextGame`）行为，保队采用**显式一次性交接（One-Shot Handoff）**机制：
 
-1. **标记阶段（仅大厅开局触发）**。`AArenaLobbyGameMode::TryTravelToMatch` 在调用 `ServerTravel` 前，仅为当前处于 `GameState->PlayerArray` 中、活跃、非观察者且 `TeamId` 属于 `LobbyTeamIds` 的 `AArenaPlayerState` 设置权威非复制标记 `SetPreserveTeamOnNextTravel(true)`。
+1. **进局标记阶段**。`AArenaLobbyGameMode::TryTravelToMatch` 在调用 `ServerTravel` 前，仅为当前处于 `GameState->PlayerArray` 中、活跃、非观察者且 `TeamId` 属于 `LobbyTeamIds` 的 `AArenaPlayerState` 设置权威非复制标记 `SetPreserveTeamOnNextTravel(true)`。
 2. **无缝切图复制阶段（`AArenaPlayerState::CopyProperties`）**：无缝切图进入对局地图时，目标地图 `BeginPlay`（`UArenaTeamCreationComponent::ServerAssignPlayersToTeams`）可能早于各客户端的 `HandleSeamlessTravelPlayer` 触发。在此窗口期内，尚未完成 `SwapPlayerControllers` 的旧大厅 `AArenaPlayerState` 保持 `IsPendingLobbyTeamPreservation() == true`，对局分队组件会保留其既有有效队号且不提前清空标记；随后 `HandleSeamlessTravelPlayer` 调用 `CopyProperties` 时，仅当源对象 `bPreserveTeamOnNextTravel == true`、`MyTeamID != NoTeam` 且目标对象 `HasAuthority()` 时，才将 `MyTeamID` 复制到新 `AArenaPlayerState` 并置位 `bHasPreservedLobbyTeam = true`，同时立即复位源对象的 `bPreserveTeamOnNextTravel = false`。
 3. **对局分配阶段（`UArenaTeamCreationComponent::ServerChooseTeamForPlayer`）**：每次进入对局分配时检查待交接态 `IsPendingLobbyTeamPreservation()` 并调用 `ConsumePreservedLobbyTeam()` 消费一次性标记：
    - 观察者（`IsOnlyASpectator()`）：始终强制清空 `bPreserveTeamOnNextTravel` 并置为 `FGenericTeamId::NoTeam`，不保留队伍。
    - 来自大厅且已有有效队号（`(bPendingTravelPreservation || bPreservedFromLobby)` 且 `TeamsToCreate.Contains(ExistingTeamId)`）：保留该队伍，不再重新分配（其中 `bPreservedFromLobby` 在首次进入对局时已被消费归零）。
    - 若目标模式不包含该队号，则清除待交接标记并按 `GetLeastPopulatedTeamID()` 重新分配。
-   - 其他所有情况（直接进对局地图、PIE 直接开图、局中补进、以及 `Phase_PostGame` 触发 `UArenaSystemStatics::PlayNextGame` 同图重开）：均走原有 `GetLeastPopulatedTeamID()` 均衡分队路径，不携带旧局队伍。
+   - 其他所有情况（直接进对局地图、PIE 直接开图、局中补进、以及显式调用 `UArenaSystemStatics::PlayNextGame` 同图重开）：均走原有 `GetLeastPopulatedTeamID()` 均衡分队路径，不携带旧局队伍。
+
+### 结算后重新入座
+
+`Config/DefaultEngine.ini` 启用 `net.AllowPIESeamlessTravel=1`，使单进程多人 PIE 也保留大厅与对局之间的连接和队伍。
+
+[结算](MatchFinale.md)结束后，原连接经 `AArenaLobbyGameMode::HandleSeamlessTravelPlayer` 回到大厅。服务器在引擎替换 PlayerState 之前为有效玩家设置一次保队标记，替换后立即消费。首次登录和回程共用 `RegisterLobbyPlayer`，重新登记本地监听服房主，按原队伍分配首个可用席位。回程不重复广播加入聊天。座位行号、准备名单与大厅倒计时由新大厅重新建立，访客需再次准备，房主可再次开局。
 
 ## 3. 大厅 UI 控制器生命周期与输入约定
 

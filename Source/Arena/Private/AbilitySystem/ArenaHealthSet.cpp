@@ -4,6 +4,11 @@
 #include "AbilitySystem/ArenaHealthSet.h"
 #include "AbilitySystemComponent.h"
 #include "AbilitySystem/ArenaAbilitySystemComponent.h"
+#include "AbilitySystem/Phases/ArenaGamePhaseSubsystem.h"
+#include "Engine/World.h"
+#include "GameState/ArenaGameState.h"
+#include "Messages/ArenaVerbMessageHelpers.h"
+#include "Player/ArenaPlayerState.h"
 #include "GameplayEffectExtension.h"
 #include "Player/ArenaPlayerController.h"
 #include "Teams/ArenaTeamSubsystem.h"
@@ -21,6 +26,31 @@ UE_DEFINE_GAMEPLAY_TAG(TAG_Gameplay_FellOutOfWorld, "Gameplay.Damage.FellOutOfWo
 UE_DEFINE_GAMEPLAY_TAG(TAG_Arena_Damage_Message, "Arena.Damage.Message");
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(ArenaHealthSet)
+
+namespace ArenaHealth
+{
+	// Count the confirmed hit on the server, even if its owner has already respawned or has no local controller.
+	void RecordDirectHit(UWorld* World, AActor* Instigator, AActor* Target)
+	{
+		const AArenaGameState* Game = World ? World->GetGameState<AArenaGameState>() : nullptr;
+		const UArenaGamePhaseSubsystem* Phases = UWorld::GetSubsystem<UArenaGamePhaseSubsystem>(World);
+		if (!Game || World->bIsTearingDown || World->IsInSeamlessTravel() ||
+			Game->GetMatchFinaleData().bActive || Game->GetMatchFinaleStage() != EArenaMatchFinaleStage::None ||
+			!Phases || !Phases->IsPhaseActive(FGameplayTag::RequestGameplayTag(TEXT("GamePhase.Playing"))))
+		{
+			return;
+		}
+
+		AArenaPlayerState* Source = Cast<AArenaPlayerState>(UArenaVerbMessageHelpers::GetPlayerStateFromObject(Instigator));
+		const AArenaPlayerState* Victim = Cast<AArenaPlayerState>(UArenaVerbMessageHelpers::GetPlayerStateFromObject(Target));
+		const UArenaTeamSubsystem* Teams = World->GetSubsystem<UArenaTeamSubsystem>();
+		if (IsValid(Source) && IsValid(Victim) && Source->GetWorld() == World && Teams &&
+			Teams->CompareTeams(Source, Victim) == EArenaTeamComparison::DifferentTeams)
+		{
+			Source->AddStatTagStack(FGameplayTag::RequestGameplayTag(TEXT("Score.DirectHit")), 1);
+		}
+	}
+}
 
 UArenaHealthSet::UArenaHealthSet()
 	: Health(100.0f)
@@ -127,6 +157,13 @@ void UArenaHealthSet::PostGameplayEffectExecute(const FGameplayEffectModCallback
 		// Confirm actual health loss before sending feedback to the attacker.
 		if (GetOwningActor()->HasAuthority() && GetHealth() < HealthBeforeAttributeChange)
 		{
+			// Only the current damage application can identify a direct impact.
+			const bool bDirectHit = Data.EffectSpec.GetDynamicAssetTags().HasTagExact(ArenaGameplayTags::DamageType_Grenade_DirectHit);
+			if (bDirectHit)
+			{
+				ArenaHealth::RecordDirectHit(GetWorld(), Instigator, GetOwningActor());
+			}
+
 			UAbilitySystemComponent* SourceASC = EffectContext.GetOriginalInstigatorAbilitySystemComponent();
 			const UArenaTeamSubsystem* Teams = GetWorld()->GetSubsystem<UArenaTeamSubsystem>();
 			if (SourceASC && SourceASC->AbilityActorInfo.IsValid() && Teams &&
@@ -134,8 +171,6 @@ void UArenaHealthSet::PostGameplayEffectExecute(const FGameplayEffectModCallback
 			{
 				if (AArenaPlayerController* Attacker = Cast<AArenaPlayerController>(SourceASC->AbilityActorInfo->PlayerController.Get()))
 				{
-					// Only the current damage application can identify a direct impact.
-					const bool bDirectHit = Data.EffectSpec.GetDynamicAssetTags().HasTagExact(ArenaGameplayTags::DamageType_Grenade_DirectHit);
 					const bool bKilled = GetHealth() <= 0.0f;
 					const EArenaHitFeedbackType FeedbackType = bKilled
 						? (bDirectHit ? EArenaHitFeedbackType::InstantKill : EArenaHitFeedbackType::Kill)

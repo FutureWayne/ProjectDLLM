@@ -144,7 +144,16 @@ bool FArenaUIColorConsumerTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("Ping markup reads the current shared text color"), ConnectionText->GetText().ToString().Contains(Palette->Shared.Text.ToFColorSRGB().ToHex()));
 	}
 
-	UClass* CueClass = LoadClass<AActor>(nullptr, TEXT("/Game/GameplayCueNotifies/GCNL_WaitingForPlayers.GCNL_WaitingForPlayers_C"));
+	// Loading the top bar must also load the cue class before the first replicated preparation effect.
+	UClass* TopBarClass = LoadClass<UUserWidget>(nullptr, TEXT("/Game/UI/Hud/TopBar/WBP_ArenaTopBar.WBP_ArenaTopBar_C"));
+	const FClassProperty* Preload = TopBarClass ? FindFProperty<FClassProperty>(TopBarClass, TEXT("PreparationCuePreload")) : nullptr;
+	UClass* CueClass = Preload ? Cast<UClass>(Preload->GetObjectPropertyValue_InContainer(TopBarClass->GetDefaultObject())) : nullptr;
+	if (!TestNotNull(TEXT("The match clock preloads its preparation cue"), CueClass))
+	{
+		return false;
+	}
+	TestEqual(TEXT("The preloaded cue matches the production tag"), CueClass->GetPathName(),
+		FString(TEXT("/Game/GameplayCueNotifies/GCNL_WaitingForPlayers.GCNL_WaitingForPlayers_C")));
 	UClass* WaitingClass = LoadClass<UUserWidget>(nullptr, TEXT("/Game/UI/Hud/GamePhase/W_WaitingForPlayers_Message.W_WaitingForPlayers_Message_C"));
 	const FClassProperty* SpawnClass = CueClass ? FindFProperty<FClassProperty>(CueClass, TEXT("WidgetToSpawn")) : nullptr;
 	if (!TestNotNull(TEXT("Waiting GameplayCue widget input"), SpawnClass) || !TestNotNull(TEXT("Waiting widget loads"), WaitingClass))
@@ -171,36 +180,31 @@ bool FArenaUIColorConsumerTest::RunTest(const FString& Parameters)
 		WaitingSlate.Reset();
 		Invoke(Ping, TEXT("CancelUIColorObserver"));
 	};
-	UCommonRichTextBlock* AssignmentText = Cast<UCommonRichTextBlock>(Waiting->GetWidgetFromName(TEXT("TeamNotification")));
-	if (!TestNotNull(TEXT("Production assignment rich text"), AssignmentText))
+	TestNull(TEXT("The preparation cue has no team assignment"), Waiting->GetWidgetFromName(TEXT("TeamNotification")));
+	TestNull(TEXT("The preparation cue has no waiting panel"), Waiting->GetWidgetFromName(TEXT("WaitingOvr")));
+	UImage* Ring = Cast<UImage>(Waiting->GetWidgetFromName(TEXT("Ring")));
+	UMaterialInstanceDynamic* CountdownRing = Ring ? Ring->GetDynamicMaterial() : nullptr;
+	if (!TestNotNull(TEXT("Production countdown ring"), CountdownRing))
 	{
 		return false;
 	}
-	auto CheckAssignment = [this, AssignmentText, Waiting](int32 TeamId, const TCHAR* TeamName)
+	auto CheckCountdown = [this, CountdownRing](int32 TeamId)
 	{
-		const FString Text = AssignmentText->GetText().ToString();
-		TestTrue(TEXT("Assignment markup reads the displayed team color"), Text.Contains(UArenaUIColorLibrary::GetTeamColor(TeamId, EArenaFactionColorRole::Primary).ToFColorSRGB().ToHex()));
-		TestTrue(TEXT("Assignment markup reads shared text color"), Text.Contains(UArenaUIColorLibrary::GetSharedColor(EArenaSharedColorRole::Text).ToFColorSRGB().ToHex()));
-		TestTrue(TEXT("Assignment name follows the same team"), Text.Contains(TeamName));
-		UImage* Panel = Cast<UImage>(Waiting->GetWidgetFromName(TEXT("Border")));
-		UMaterialInstanceDynamic* Material = Panel ? Panel->GetDynamicMaterial() : nullptr;
-		if (TestNotNull(TEXT("Waiting panel material is available"), Material))
-		{
-			FLinearColor Value;
-			Material->GetVectorParameterValue(FMaterialParameterInfo(TEXT("Border_Inner_RGBA")), Value);
-			TestEqual(TEXT("Waiting panel uses Surface rather than a large highlight"), Value.CopyWithNewOpacity(1.0f),
-				UArenaUIColorLibrary::GetTeamColor(TeamId, EArenaFactionColorRole::Surface));
-		}
+		FLinearColor Value;
+		TestTrue(TEXT("The ring exposes its accent"), CountdownRing->GetVectorParameterValue(FMaterialParameterInfo(TEXT("LeftSide_RGBA")), Value));
+		TestEqual(TEXT("Countdown follows the owning player's team"), Value,
+			UArenaUIColorLibrary::GetTeamColor(TeamId, EArenaFactionColorRole::Primary));
 	};
-	CheckAssignment(1, TEXT("Red Team"));
+	CheckCountdown(1);
+	Player->SetGenericTeamId(FGenericTeamId::NoTeam);
+	CheckCountdown(INDEX_NONE);
 	Player->SetGenericTeamId(FGenericTeamId(2));
-	CheckAssignment(2, TEXT("Blue Team"));
+	CheckCountdown(2);
 	{
 		TGuardValue<FLinearColor> PrimaryOverride(Palette->Cyan.Primary, Palette->Shared.TextMuted);
-		TGuardValue<FLinearColor> TextOverride(Palette->Shared.Text, Palette->Orange.Highlight);
 		Player->SetGenericTeamId(FGenericTeamId(1));
 		Player->SetGenericTeamId(FGenericTeamId(2));
-		CheckAssignment(2, TEXT("Blue Team"));
+		CheckCountdown(2);
 	}
 	UClass* ReticleClass = LoadClass<UArenaReticleWidget>(nullptr, TEXT("/Game/UI/W_Reticle.W_Reticle_C"));
 	if (!TestNotNull(TEXT("Production reticle loads"), ReticleClass))

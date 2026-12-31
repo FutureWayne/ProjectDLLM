@@ -20,6 +20,7 @@
 #include "NativeGameplayTags.h"
 #include "Player/ArenaPlayerState.h"
 #include "PrimaryGameLayout.h"
+#include "System/ArenaRoomChatSubsystem.h"
 #include "UITag.h"
 #include "Widgets/CommonActivatableWidgetContainer.h"
 
@@ -29,6 +30,8 @@
 
 UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_UI_ACTION_ESCAPE_FINALE, "UI.Action.Escape");
 UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_UI_LAYER_GAME_FINALE, "UI.Layer.Game");
+UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_UI_ACTION_FINALE_PERSONAL, "UI.Action.Finale.Personal");
+UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_UI_ACTION_FINALE_HIGHLIGHTS, "UI.Action.Finale.Highlights");
 
 namespace ArenaMatchFinaleWidget
 {
@@ -40,9 +43,95 @@ namespace ArenaMatchFinaleWidget
 		return FText::AsNumber(Value, &Options);
 	}
 
+	ECommonInputMode BindingInputMode(const UWidget& Widget)
+	{
+		const UCommonUIActionRouterBase* Router = UCommonUIActionRouterBase::Get(Widget);
+		const ECommonInputMode Mode = Router ? Router->GetActiveInputMode() : ECommonInputMode::All;
+		// All matches either kind of binding. A chat cancellation can return focus before the router leaves Menu.
+		return Mode == ECommonInputMode::All ? ECommonInputMode::Menu : Mode;
+	}
+
 	FText PlaceholderText()
 	{
-		return FText::FromString(TEXT("--"));
+		return LOCTEXT("StatPlaceholder", "--");
+	}
+
+	FText TeamName(int32 TeamId)
+	{
+		switch (TeamId)
+		{
+		case ArenaMatchFinale::BlueTeamId:
+			return NSLOCTEXT("ArenaMatchReport", "Cyan", "CYAN");
+		case ArenaMatchFinale::RedTeamId:
+			return NSLOCTEXT("ArenaMatchReport", "Orange", "ORANGE");
+		default:
+			return PlaceholderText();
+		}
+	}
+
+	FArenaFinaleLeaders DescribeLeaders(const FArenaMatchHighlight& Highlight, int32 LocalPlayerId)
+	{
+		FArenaFinaleLeaders Result;
+		const TArray<FArenaMatchLeader>& Leaders = Highlight.Leaders;
+		if (Leaders.IsEmpty())
+		{
+			Result.TeamLabel = LOCTEXT("NoRecord", "NO RECORD");
+			return Result;
+		}
+
+		Result.bHasRecord = true;
+		Result.bTied = Leaders.Num() > 1;
+		Result.bPair = Leaders.Num() == 2;
+		Result.bCrossTeamTie = Result.bTied && Highlight.TeamId == INDEX_NONE;
+		Result.FirstTeamId = Leaders[0].TeamId;
+		Result.TeamLabel = TeamName(Highlight.TeamId);
+		if (Result.bCrossTeamTie)
+		{
+			Result.TeamLabel = LOCTEXT("CrossTeamTie", "CROSS-TEAM TIE");
+		}
+		else if (Result.bTied)
+		{
+			Result.TeamLabel = FText::Format(LOCTEXT("SameTeamTie", "{0} • TIED"), Result.TeamLabel);
+		}
+
+		if (Result.bPair)
+		{
+			Result.OtherName = FText::AsCultureInvariant(Leaders[1].Name);
+			Result.SecondTeamId = Leaders[1].TeamId;
+		}
+		else if (Leaders.Num() > 2)
+		{
+			Result.OtherName = FText::Format(LOCTEXT("OtherLeaders", "+ {0} OTHERS"), IntegerText(Leaders.Num() - 1));
+		}
+
+		if (LocalPlayerId != INDEX_NONE)
+		{
+			const int32 LocalIndex = Leaders.IndexOfByPredicate([LocalPlayerId](const FArenaMatchLeader& Leader)
+			{
+				return Leader.PlayerId == LocalPlayerId;
+			});
+			Result.bLocalFirst = LocalIndex == 0;
+			Result.bLocalSecond = LocalIndex == 1 && Result.bPair;
+			Result.bLocalLeader = LocalIndex != INDEX_NONE;
+			if (Result.bLocalLeader)
+			{
+				Result.LocalRanking = Result.bTied ? LOCTEXT("TiedFirst", "TIED #1") : LOCTEXT("MatchFirst", "#1 IN MATCH");
+			}
+		}
+		return Result;
+	}
+
+	FText OutcomeText(EArenaMatchOutcome Outcome)
+	{
+		switch (Outcome)
+		{
+		case EArenaMatchOutcome::Victory:
+			return LOCTEXT("ReportVictory", "VICTORY");
+		case EArenaMatchOutcome::Defeat:
+			return LOCTEXT("ReportDefeat", "DEFEAT");
+		default:
+			return LOCTEXT("ReportDraw", "DRAW");
+		}
 	}
 
 	// Distinct from INDEX_NONE ("no value") so the first refresh always writes the placeholder.
@@ -122,6 +211,10 @@ void UArenaMatchFinaleWidget::NativeConstruct()
 	}
 
 	bWidgetConstructed = true;
+	bHighlightsReady = false;
+	bContributionReady = false;
+	bOutcomeResolved = false;
+	bExitConfirmationOpen = false;
 	CurrentStage = EArenaMatchFinaleStage::None;
 	bResultRevealed = false;
 	LastStatsSeconds = ArenaMatchFinaleWidget::UnwrittenSeconds;
@@ -155,6 +248,7 @@ void UArenaMatchFinaleWidget::NativeDestruct()
 void UArenaMatchFinaleWidget::ReleaseFinaleUI()
 {
 	bWidgetConstructed = false;
+	UpdateReportBindings();
 	UnbindFinaleGameState();
 
 	if (UCommonUIActionRouterBase* Router = UCommonUIActionRouterBase::Get(*this))
@@ -262,6 +356,7 @@ void UArenaMatchFinaleWidget::ApplyStage(EArenaMatchFinaleStage NewStage, EArena
 	RefreshTexts();
 
 	OnFinaleStageChanged(NewStage, OldStage, bSnap);
+	UpdateReportBindings();
 
 	if (NewStage == EArenaMatchFinaleStage::None)
 	{
@@ -348,12 +443,44 @@ void UArenaMatchFinaleWidget::RefreshTexts()
 
 	SetTextIfChanged(BlueScoreText, FinaleData ? IntegerText(FinaleData->BlueScore) : PlaceholderText());
 	SetTextIfChanged(RedScoreText, FinaleData ? IntegerText(FinaleData->RedScore) : PlaceholderText());
+	SetTextIfChanged(ReportOutcome, bOutcomeResolved ? OutcomeText(Outcome) : PlaceholderText());
 
 	const AArenaPlayerState* PlayerState = GetOwningPlayerState<AArenaPlayerState>();
+	const int32 LocalPlayerId = PlayerState ? PlayerState->GetPlayerId() : INDEX_NONE;
+	if (FinaleData && (!bHighlightsReady || ReportPlayerId != LocalPlayerId))
+	{
+		RefreshHighlights(*FinaleData, LocalPlayerId);
+	}
+
 	if (PlayerState != nullptr && KillStatTag.IsValid() && DeathStatTag.IsValid())
 	{
 		const int32 Kills = FMath::Max(0, PlayerState->GetStatTagStackCount(KillStatTag));
 		const int32 Deaths = FMath::Max(0, PlayerState->GetStatTagStackCount(DeathStatTag));
+		const int32 TeamId = PlayerState->GetTeamId();
+		int32 TeamEliminations = 0;
+		if (FinaleData)
+		{
+			if (TeamId == ArenaMatchFinale::BlueTeamId)
+			{
+				TeamEliminations = FinaleData->BlueEliminations;
+			}
+			else if (TeamId == ArenaMatchFinale::RedTeamId)
+			{
+				TeamEliminations = FinaleData->RedEliminations;
+			}
+		}
+
+		static const FGameplayTag DirectHits = FGameplayTag::RequestGameplayTag(TEXT("Score.DirectHit"));
+		static const FGameplayTag TeamKills = FGameplayTag::RequestGameplayTag(TEXT("Score.FriendlyKill"));
+		SetTextIfChanged(ReportPlayerName, FText::AsCultureInvariant(PlayerState->GetPlayerName()));
+		SetTextIfChanged(DirectHitsText, IntegerText(PlayerState->GetStatTagStackCount(DirectHits)));
+		const int32 FriendlyKills = PlayerState->GetStatTagStackCount(TeamKills);
+		SetTextIfChanged(TeamKillsText, IntegerText(FriendlyKills));
+		RefreshContribution(TeamId, Kills, TeamEliminations, FriendlyKills);
+		static const FNumberFormattingOptions ShareFormat = FNumberFormattingOptions().SetMaximumFractionalDigits(0);
+		SetTextIfChanged(KillShareText, TeamEliminations > 0
+			? FText::AsPercent(static_cast<double>(Kills) / TeamEliminations, &ShareFormat)
+			: PlaceholderText());
 
 		FNumberFormattingOptions RatioOptions = FNumberFormattingOptions::DefaultNoGrouping();
 		RatioOptions.SetMinimumFractionalDigits(2);
@@ -369,9 +496,84 @@ void UArenaMatchFinaleWidget::RefreshTexts()
 		SetTextIfChanged(KillsText, PlaceholderText());
 		SetTextIfChanged(DeathsText, PlaceholderText());
 		SetTextIfChanged(KDText, PlaceholderText());
+		SetTextIfChanged(ReportPlayerName, PlaceholderText());
+		SetTextIfChanged(DirectHitsText, PlaceholderText());
+		SetTextIfChanged(TeamKillsText, PlaceholderText());
+		SetTextIfChanged(KillShareText, PlaceholderText());
+		RefreshContribution(INDEX_NONE, 0, 0, 0);
 	}
 
 	RefreshCountdowns();
+}
+
+void UArenaMatchFinaleWidget::RefreshHighlights(const FArenaMatchFinaleData& Data, int32 LocalPlayerId)
+{
+	using namespace ArenaMatchFinaleWidget;
+
+	bHighlightsReady = true;
+	ReportPlayerId = LocalPlayerId;
+	SetTextIfChanged(ReportBlueScore, IntegerText(Data.BlueScore));
+	SetTextIfChanged(ReportRedScore, IntegerText(Data.RedScore));
+	const int32 ScoreTotal = Data.BlueScore + Data.RedScore;
+	BlueScoreShare = ScoreTotal > 0 ? static_cast<float>(Data.BlueScore) / ScoreTotal : 0.5f;
+	MatchSize = FText::Format(LOCTEXT("MatchSize", "{0}V{1} // MATCH FINALE"), IntegerText(Data.BluePlayers), IntegerText(Data.RedPlayers));
+
+	auto SetLeader = [LocalPlayerId](const FArenaMatchHighlight& Highlight, UTextBlock* Name, UTextBlock* Count)
+	{
+		SetTextIfChanged(Name, Highlight.Leaders.IsEmpty()
+			? LOCTEXT("NoHighlight", "NONE") : FText::AsCultureInvariant(Highlight.Leaders[0].Name));
+		SetTextIfChanged(Count, IntegerText(Highlight.Count));
+		return DescribeLeaders(Highlight, LocalPlayerId);
+	};
+
+	KillLeaders = SetLeader(Data.MostKills, KillsLeaderName, KillsLeaderCount);
+	DirectLeaders = SetLeader(Data.MostDirectHits, DirectLeaderName, DirectLeaderCount);
+	FriendlyLeaders = SetLeader(Data.MostTeamKills, FriendlyLeaderName, FriendlyLeaderCount);
+
+	// Only enemy eliminations and direct hits count towards the personal achievement summary.
+	const int32 Leads = int32(KillLeaders.bLocalLeader) + int32(DirectLeaders.bLocalLeader);
+	const int32 Ties = int32(KillLeaders.bLocalLeader && KillLeaders.bTied) + int32(DirectLeaders.bLocalLeader && DirectLeaders.bTied);
+	if (Leads == 0)
+	{
+		PersonalStanding = FText::GetEmpty();
+		HighlightStanding = FText::GetEmpty();
+	}
+	else if (Ties > 0)
+	{
+		PersonalStanding = FText::Format(LOCTEXT("LeadingTied", "LEADING {0} ({1} TIED)"), IntegerText(Leads), IntegerText(Ties));
+		HighlightStanding = FText::Format(LOCTEXT("MatchLeadingTied", "YOU LEAD {0} {0}|plural(one=CATEGORY,other=CATEGORIES) ({1} TIED)"), Leads, Ties);
+	}
+	else
+	{
+		PersonalStanding = FText::Format(LOCTEXT("Leading", "LEADING {0}"), IntegerText(Leads));
+		HighlightStanding = FText::Format(LOCTEXT("MatchLeading", "YOU LEAD {0} {0}|plural(one=CATEGORY,other=CATEGORIES)"), Leads);
+	}
+	OnHighlightsReady(Data.MostKills.TeamId, Data.MostDirectHits.TeamId, Data.MostTeamKills.TeamId);
+}
+
+void UArenaMatchFinaleWidget::RefreshContribution(int32 TeamId, int32 Kills, int32 TeamEliminations, int32 TeamKills)
+{
+	using namespace ArenaMatchFinaleWidget;
+
+	if (bContributionReady && ReportTeamId == TeamId && ReportKills == Kills
+		&& ReportTeamEliminations == TeamEliminations && ReportTeamKills == TeamKills)
+	{
+		return;
+	}
+
+	bContributionReady = true;
+	ReportTeamId = TeamId;
+	ReportKills = Kills;
+	ReportTeamEliminations = TeamEliminations;
+	ReportTeamKills = TeamKills;
+	const bool bHasTeam = TeamId == ArenaMatchFinale::BlueTeamId || TeamId == ArenaMatchFinale::RedTeamId;
+	const float Share = TeamEliminations > 0 ? static_cast<float>(Kills) / TeamEliminations : 0.0f;
+	const FText Contribution = bHasTeam
+		? FText::Format(LOCTEXT("PersonalEliminations", "{0} / {1}"), IntegerText(Kills), IntegerText(TeamEliminations))
+		: PlaceholderText();
+	const FText FriendlyStatus = TeamKills > 0 ? LOCTEXT("FriendlyFire", "FRIENDLY FIRE") : LOCTEXT("CleanPlay", "NO TEAMKILLS");
+	OnPersonalReportChanged(TeamId, Share, TeamEliminations, Contribution, TeamName(TeamId),
+		bHasTeam ? FriendlyStatus : FText::GetEmpty(), TeamKills > 0);
 }
 
 void UArenaMatchFinaleWidget::RefreshCountdowns()
@@ -379,22 +581,26 @@ void UArenaMatchFinaleWidget::RefreshCountdowns()
 	using namespace ArenaMatchFinaleWidget;
 
 	const AArenaGameState* GameState = FinaleGameState.Get();
-	const int32 RemainingSeconds = GameState != nullptr ? FMath::Max(0, FMath::CeilToInt(GameState->GetMatchFinaleStageRemainingSeconds())) : INDEX_NONE;
+	const float RemainingSeconds = GameState ? GameState->GetMatchFinaleStageRemainingSeconds() : 0.0f;
 
-	const int32 StatsSeconds = CurrentStage == EArenaMatchFinaleStage::PlayerStats ? RemainingSeconds : INDEX_NONE;
+	// Both stages share the same countdown row in the statistics screen.
+	const int32 StatsSeconds = GameState && CurrentStage == EArenaMatchFinaleStage::PlayerStats
+		? FMath::CeilToInt(RemainingSeconds + GameState->GetMatchFinaleData().LobbyReturnSeconds) : INDEX_NONE;
 	if (StatsSeconds != LastStatsSeconds)
 	{
 		LastStatsSeconds = StatsSeconds;
 		SetTextIfChanged(StatsCountdownText, StatsSeconds == INDEX_NONE ? PlaceholderText() : IntegerText(StatsSeconds));
 	}
 
-	const int32 NextMatchSeconds = CurrentStage == EArenaMatchFinaleStage::NextMatch ? RemainingSeconds : INDEX_NONE;
+	const int32 NextMatchSeconds = GameState && CurrentStage == EArenaMatchFinaleStage::NextMatch
+		? FMath::CeilToInt(RemainingSeconds) : INDEX_NONE;
 	if (NextMatchSeconds != LastNextMatchSeconds)
 	{
+		static const FNumberFormattingOptions SecondsFormat = FNumberFormattingOptions().SetMinimumIntegralDigits(2);
 		LastNextMatchSeconds = NextMatchSeconds;
 		SetTextIfChanged(NextMatchCountdownText, NextMatchSeconds == INDEX_NONE
 			? PlaceholderText()
-			: FText::FromString(FString::Printf(TEXT("%02d"), NextMatchSeconds)));
+			: FText::AsNumber(NextMatchSeconds, &SecondsFormat));
 	}
 }
 
@@ -494,6 +700,48 @@ void UArenaMatchFinaleWidget::RestoreSuppressedUI()
 	bUISuppressed = false;
 }
 
+void UArenaMatchFinaleWidget::UpdateReportBindings()
+{
+	const bool bReport = CurrentStage == EArenaMatchFinaleStage::PlayerStats || CurrentStage == EArenaMatchFinaleStage::NextMatch;
+	const bool bCanReview = bReport && bWidgetConstructed && !bExitConfirmationOpen;
+	auto Update = [this, bCanReview](FUIActionBindingHandle& Handle, FGameplayTag Tag, bool bHighlights)
+	{
+		// Rebuild on input mode changes as well as stage changes. The router only accepts matching bindings.
+		if (Handle.IsValid())
+		{
+			Handle.Unregister();
+			RemoveActionBinding(Handle);
+			Handle = FUIActionBindingHandle();
+		}
+
+		if (bCanReview)
+		{
+			FBindUIActionArgs Args(FUIActionTag::ConvertChecked(Tag), true,
+				FSimpleDelegate::CreateUObject(this, &ThisClass::SelectReportPage, bHighlights));
+			Args.bIsPersistent = true;
+			Args.InputMode = ArenaMatchFinaleWidget::BindingInputMode(*this);
+			Args.bConsumeInput = false;
+			Handle = RegisterUIActionBinding(Args);
+		}
+	};
+	Update(PersonalPageBinding, TAG_UI_ACTION_FINALE_PERSONAL, false);
+	Update(HighlightsPageBinding, TAG_UI_ACTION_FINALE_HIGHLIGHTS, true);
+}
+
+void UArenaMatchFinaleWidget::SelectReportPage(bool bHighlights)
+{
+	const UArenaRoomChatSubsystem* Chat = ULocalPlayer::GetSubsystem<UArenaRoomChatSubsystem>(GetOwningLocalPlayer());
+	if (!bWidgetConstructed || bExitConfirmationOpen || (Chat && Chat->IsEditing()))
+	{
+		return;
+	}
+
+	if (CurrentStage == EArenaMatchFinaleStage::PlayerStats || CurrentStage == EArenaMatchFinaleStage::NextMatch)
+	{
+		OnReportPageSelected(bHighlights);
+	}
+}
+
 void UArenaMatchFinaleWidget::RegisterEscapeBinding()
 {
 	if (EscapeBindingHandle.IsValid())
@@ -503,12 +751,9 @@ void UArenaMatchFinaleWidget::RegisterEscapeBinding()
 
 	// Persistent bindings are routed before the activatable tree, so ESC reaches the finale instead of
 	// opening the pause menu from the hidden HUD layout. Displayed persistent actions skip the reachability check.
-	const UCommonUIActionRouterBase* Router = UCommonUIActionRouterBase::Get(*this);
-	const ECommonInputMode InputMode = Router ? Router->GetActiveInputMode() : ECommonInputMode::All;
-	// All is the active router mode that accepts both binding types, not a wildcard on an individual binding.
 	FBindUIActionArgs BindArgs(FUIActionTag::ConvertChecked(TAG_UI_ACTION_ESCAPE_FINALE), true, FSimpleDelegate::CreateUObject(this, &ThisClass::HandleEscapeAction));
 	BindArgs.bIsPersistent = true;
-	BindArgs.InputMode = InputMode == ECommonInputMode::All ? ECommonInputMode::Menu : InputMode;
+	BindArgs.InputMode = ArenaMatchFinaleWidget::BindingInputMode(*this);
 	EscapeBindingHandle = RegisterUIActionBinding(BindArgs);
 }
 
@@ -529,6 +774,7 @@ void UArenaMatchFinaleWidget::HandleInputModeChanged(ECommonInputMode InputMode)
 	{
 		UnregisterEscapeBinding();
 		RegisterEscapeBinding();
+		UpdateReportBindings();
 	}
 }
 
@@ -550,6 +796,7 @@ void UArenaMatchFinaleWidget::HandleEscapeAction()
 
 	// Let the dialog receive ESC as its own back action while it is open.
 	bExitConfirmationOpen = true;
+	UpdateReportBindings();
 	UnregisterEscapeBinding();
 
 	UCommonGameDialogDescriptor* Descriptor = UCommonGameDialogDescriptor::CreateConfirmationYesNo(
@@ -580,6 +827,7 @@ void UArenaMatchFinaleWidget::HandleExitConfirmationResult(ECommonMessagingResul
 	if (Result != ECommonMessagingResult::Confirmed && bWidgetConstructed)
 	{
 		RegisterEscapeBinding();
+		UpdateReportBindings();
 	}
 }
 

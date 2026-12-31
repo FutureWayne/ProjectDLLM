@@ -15,6 +15,7 @@
 #include "Components/ScrollBox.h"
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
+#include "Components/WidgetSwitcher.h"
 #include "Development/ArenaDeveloperSettings.h"
 #include "Editor.h"
 #include "Engine/Engine.h"
@@ -320,17 +321,26 @@ namespace ArenaChatTests
 			return nullptr;
 		}
 
+		const UUserWidget* Finale() const
+		{
+			TArray<UUserWidget*> Results;
+			UWidgetBlueprintLibrary::GetAllWidgetsOfClass(World, Results, UArenaMatchFinaleWidget::StaticClass(), true);
+			return Results.Num() == 1 ? Results[0] : nullptr;
+		}
+
+		int32 ReportPage() const
+		{
+			const UUserWidget* Screen = Finale();
+			const UWidgetSwitcher* Pages = Screen ? Cast<UWidgetSwitcher>(Screen->GetWidgetFromName(TEXT("ReportPages"))) : nullptr;
+			return Pages ? Pages->GetActiveWidgetIndex() : INDEX_NONE;
+		}
+
 		const UArenaRoomChatHint* MatchShortcut(bool bFinale = false) const
 		{
 			const UUserWidget* Hints = nullptr;
 			if (bFinale)
 			{
-				TArray<UUserWidget*> Results;
-				UWidgetBlueprintLibrary::GetAllWidgetsOfClass(World, Results, UArenaMatchFinaleWidget::StaticClass(), true);
-				if (Results.Num() == 1)
-				{
-					Hints = Results[0];
-				}
+				Hints = Finale();
 			}
 			else if (const UArenaHUDLayout* HUD = Cast<UArenaHUDLayout>(GetLayer(TEXT("UI.Layer.Game"))))
 			{
@@ -1266,7 +1276,7 @@ bool FArenaChatInteractionTest::RunTest(const FString& Parameters)
 			{
 				if (FApp::CanEverRender())
 				{
-					// The server replaces the warmup loadout when the playing phase starts.
+					// Wait for the remote client to receive the start of combat.
 					Advance(EStep::Fire, 1.5);
 				}
 				else
@@ -1474,9 +1484,15 @@ bool FArenaChatInteractionTest::RunTest(const FString& Parameters)
 			TestTrue(TEXT("Finale shortcut appears beside Tab and Esc"), Guest.ShowsShortcut(true));
 			TestEqual(TEXT("Player lifecycle does not repeat arrivals"), Guest.JoinCount(), 1);
 			TestTrue(TEXT("Stats capture"), Guest.Capture(TEXT("Finale-Stats")));
+			Guest.FocusViewport();
+			Guest.Press(EKeys::Right);
+			TestEqual(TEXT("The guest can review highlights early"), Guest.ReportPage(), 1);
+			TestEqual(TEXT("Guest review leaves the host on personal statistics"), Host.ReportPage(), 0);
+			Guest.Press(EKeys::Left);
+			TestEqual(TEXT("The guest can return to personal statistics"), Guest.ReportPage(), 0);
+
 			if (FApp::CanEverRender())
 			{
-				Guest.FocusViewport();
 				CastChecked<AArenaPlayerController>(Guest.Controller)->Input_AbilityInputTagPressed(ScoreboardInput);
 				Advance(EStep::FinaleScores, 0.0);
 				break;
@@ -1528,13 +1544,19 @@ bool FArenaChatInteractionTest::RunTest(const FString& Parameters)
 			break;
 
 		case EStep::Leave:
-			TestTrue(TEXT("Next match message reaches host"), Host.HasMessage(TEXT("one more")));
-			TestTrue(TEXT("Next match input still usable"), Guest.Chat->IsEditing());
+			TestTrue(TEXT("Lobby return countdown message reaches host"), Host.HasMessage(TEXT("one more")));
+			TestTrue(TEXT("Chat remains usable before returning to the lobby"), Guest.Chat->IsEditing());
 			TestFalse(TEXT("Editing hides the finale shortcut"), Guest.ShowsShortcut(true));
-			TestTrue(TEXT("Next match capture"), Guest.Capture(TEXT("Finale-Countdown")));
+			Guest.Press(EKeys::Left);
+			TestEqual(TEXT("Arrow keys edit chat without changing the report page"), Guest.ReportPage(), 1);
+			TestTrue(TEXT("Lobby return countdown capture"), Guest.Capture(TEXT("Finale-Countdown")));
 			Guest.Press(EKeys::Escape);
 			TestFalse(TEXT("Cancel closes chat during finale"), Guest.Chat->IsEditing());
 			TestNull(TEXT("Cancel does not open the exit dialog"), Guest.GetLayer(TEXT("UI.Layer.Modal")));
+			Guest.FocusViewport();
+			Guest.Press(EKeys::Left);
+			TestEqual(TEXT("The guest can review statistics after closing chat"), Guest.ReportPage(), 0);
+			TestEqual(TEXT("The host remains on the highlights page"), Host.ReportPage(), 1);
 			Advance(EStep::Disconnect);
 			break;
 

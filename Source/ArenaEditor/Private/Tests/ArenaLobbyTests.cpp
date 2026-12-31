@@ -1416,7 +1416,7 @@ bool FArenaLobbyWidgetLifecycleAndVisualsTest::RunTest(const FString& Parameters
 	{
 		TestTrue(TEXT("Only the countdown is visible"),
 			Countdown->IsVisible() && !CountRow->IsVisible() && !VersusRow->IsVisible() && !Caption->IsVisible());
-		TestEqual(TEXT("Countdown starts at ten"), Countdown->GetText().ToString(), FText::AsNumber(10).ToString());
+		TestEqual(TEXT("Countdown starts at five"), Countdown->GetText().ToString(), FText::AsNumber(5).ToString());
 	}
 	ArenaLobbyTests::CapturePreviewIfRendering(LobbyWidget, TEXT("Lobby_Countdown_1080p.png"));
 	LobbyGameMode->FinishCountdownForTesting();

@@ -11,6 +11,7 @@
 #include "Character/ArenaHealthComponent.h"
 #include "Engine/World.h"
 #include "Inventory/ArenaInventoryItemInstance.h"
+#include "Inventory/InventoryFragment_LoadoutItemData.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
 #include "GameState/ArenaGameState.h"
@@ -235,6 +236,13 @@ void UArenaAbilitySystemComponent::AbilityInputTagPressed(const FGameplayTag& In
 		return;
 	}
 
+	// Do not queue a held attack across the opening of the spawn gates.
+	const AArenaGameState* Game = GetWorld() ? GetWorld()->GetGameState<AArenaGameState>() : nullptr;
+	if (Game && Game->IsPreparingForMatch() && UInventoryFragment_LoadoutItemData::IsCombatInput(InputTag))
+	{
+		return;
+	}
+
 	for (const FGameplayAbilitySpec& AbilitySpec : GetActivatableAbilities())
 	{
 		if (AbilitySpec.Ability && AbilitySpec.GetDynamicSpecSourceTags().HasTagExact(InputTag))
@@ -306,7 +314,8 @@ bool UArenaAbilitySystemComponent::CanUseCombatInput(const APawn* Pawn)
 		return false;
 	}
 	const auto* ASC = CastChecked<AArenaCharacter>(Pawn)->GetArenaAbilitySystemComponent();
-	return !ASC->HasMatchingGameplayTag(ArenaGameplayTags::Gameplay_CombatInputBlocked);
+	const AArenaGameState* Game = Pawn->GetWorld()->GetGameState<AArenaGameState>();
+	return (!Game || !Game->IsPreparingForMatch()) && !ASC->HasMatchingGameplayTag(ArenaGameplayTags::Gameplay_CombatInputBlocked);
 }
 
 bool UArenaAbilitySystemComponent::IsUsingItemAbility() const

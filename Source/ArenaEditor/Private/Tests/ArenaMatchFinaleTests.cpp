@@ -23,6 +23,7 @@ UArenaMatchFinaleTestAbility::UArenaMatchFinaleTestAbility()
 #include "Components/ActorComponent.h"
 #include "Components/DynamicEntryBox.h"
 #include "Components/TextBlock.h"
+#include "Components/WidgetSwitcher.h"
 #include "Editor.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
@@ -69,15 +70,28 @@ struct FArenaMatchFinaleWidgetTestAccess
 		Widget->NativeTick(FGeometry(), 0.1f);
 	}
 
+	// A standalone test world does not run Slate's post-tick sequence manager.
+	static void EvaluateAnimationFrame(UArenaMatchFinaleWidget* Widget)
+	{
+		Widget->TickActionsAndAnimation(1.0f / 60.0f);
+		Widget->FlushAnimations();
+	}
+
 	static FUIActionBindingHandle EscapeBinding(const UArenaMatchFinaleWidget* Widget)
 	{
 		return Widget->EscapeBindingHandle;
 	}
 
+	static bool HasPageBindings(const UArenaMatchFinaleWidget* Widget)
+	{
+		return Widget->PersonalPageBinding.IsValid() && Widget->HighlightsPageBinding.IsValid();
+	}
+
 	static bool IsReleased(const UArenaMatchFinaleWidget* Widget)
 	{
 		return !Widget->bWidgetConstructed && !Widget->bUISuppressed && !Widget->FinaleGameState.IsValid()
-			&& !Widget->EscapeBindingHandle.IsValid() && !Widget->InputModeChangedHandle.IsValid();
+			&& !Widget->EscapeBindingHandle.IsValid() && !Widget->InputModeChangedHandle.IsValid()
+			&& !Widget->PersonalPageBinding.IsValid() && !Widget->HighlightsPageBinding.IsValid();
 	}
 };
 
@@ -375,6 +389,84 @@ bool FArenaMatchFinaleStagesTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaFinaleHighlightsTest, "Arena.GameFlow.MatchFinale.Highlights",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FArenaFinaleHighlightsTest::RunTest(const FString& Parameters)
+{
+	using namespace ArenaMatchFinaleTests;
+	FStandaloneFixture Fixture;
+	if (!Fixture.Create(*this))
+	{
+		Fixture.Destroy();
+		return false;
+	}
+
+	const FGameplayTag Direct = FGameplayTag::RequestGameplayTag(TEXT("Score.DirectHit"));
+	const FGameplayTag Friendly = FGameplayTag::RequestGameplayTag(TEXT("Score.FriendlyKill"));
+	auto AddPlayer = [&Fixture](int32 TeamId, const TCHAR* Nickname)
+	{
+		AArenaPlayerState* State = Fixture.World->SpawnActor<AArenaPlayerState>();
+		State->SetPlayerId(Fixture.GameState->PlayerArray.Num());
+		State->SetGenericTeamId(FGenericTeamId(TeamId));
+		State->SetPlayerName(Nickname);
+		return State;
+	};
+
+	AArenaPlayerState* Cyan = AddPlayer(BlueTeamId, TEXT("KITE"));
+	AArenaPlayerState* Ally = AddPlayer(BlueTeamId, TEXT("NOVA"));
+	AArenaPlayerState* Orange = AddPlayer(RedTeamId, TEXT("RIVEN"));
+	FArenaMatchFinaleData Results;
+	Results.CaptureHighlights(*Fixture.GameState);
+	TestTrue(TEXT("No one wins a zero-value category"), Results.MostKills.Leaders.IsEmpty()
+		&& Results.MostDirectHits.Leaders.IsEmpty() && Results.MostTeamKills.Leaders.IsEmpty());
+
+	Cyan->AddStatTagStack(Fixture.EliminationTag, 8);
+	Ally->AddStatTagStack(Fixture.EliminationTag, 3);
+	Orange->AddStatTagStack(Fixture.EliminationTag, 8);
+	Cyan->AddStatTagStack(Direct, 2);
+	Ally->AddStatTagStack(Direct, 6);
+	Orange->AddStatTagStack(Friendly, 1);
+	AArenaPlayerState* Spectator = AddPlayer(RedTeamId, TEXT("OBSERVER"));
+	Spectator->SetIsOnlyASpectator(true);
+	Spectator->AddStatTagStack(Fixture.EliminationTag, 20);
+	Results.CaptureHighlights(*Fixture.GameState);
+	TestEqual(TEXT("Tied leading kill count"), Results.MostKills.Count, 8);
+	TestEqual(TEXT("Both tied players are recognized"), Results.MostKills.Leaders.Num(), 2);
+	TestTrue(TEXT("Team sizes exclude the spectator"), Results.BluePlayers == 2 && Results.RedPlayers == 1);
+	TestTrue(TEXT("Each tied player retains their own team and player id"),
+		Results.MostKills.Leaders.Num() == 2 && Results.MostKills.Leaders[0].PlayerId == Cyan->GetPlayerId()
+		&& Results.MostKills.Leaders[0].TeamId == BlueTeamId && Results.MostKills.Leaders[1].PlayerId == Orange->GetPlayerId()
+		&& Results.MostKills.Leaders[1].TeamId == RedTeamId);
+	TestEqual(TEXT("Mixed teams have no single leader color"), Results.MostKills.TeamId, int32(INDEX_NONE));
+	TestEqual(TEXT("Real eliminations on team two"), Results.BlueEliminations, 11);
+	TestEqual(TEXT("Ignore spectators"), Results.RedEliminations, 8);
+	TestTrue(TEXT("Non-kill statistic has its own leader"), Results.MostDirectHits.Count == 6
+		&& Results.MostDirectHits.Leaders.Num() == 1 && Results.MostDirectHits.Leaders[0].Name == TEXT("NOVA"));
+	TestTrue(TEXT("Team kills have their own leader"), Results.MostTeamKills.Count == 1
+		&& Results.MostTeamKills.Leaders.Num() == 1 && Results.MostTeamKills.Leaders[0].Name == TEXT("RIVEN"));
+
+	Cyan->AddStatTagStack(Fixture.EliminationTag, 1);
+	Orange->SetPlayerName(TEXT("Renamed"));
+	TestTrue(TEXT("Already captured results are independent of live PlayerStates"),
+		Results.MostKills.Count == 8 && Results.MostTeamKills.Leaders.Num() == 1 && Results.MostTeamKills.Leaders[0].Name == TEXT("RIVEN"));
+	Results.CaptureHighlights(*Fixture.GameState);
+	TestTrue(TEXT("New leading count replaces ties"), Results.MostKills.Count == 9 && Results.MostKills.TeamId == BlueTeamId
+		&& Results.MostKills.Leaders.Num() == 1 && Results.MostKills.Leaders[0].Name == TEXT("KITE"));
+
+	Orange->SetPlayerName(TEXT("KITE"));
+	Orange->AddStatTagStack(Fixture.EliminationTag, 1);
+	Ally->AddStatTagStack(Fixture.EliminationTag, 6);
+	Results.CaptureHighlights(*Fixture.GameState);
+	TestTrue(TEXT("Duplicate names retain distinct identities in a three-way tie"),
+		Results.MostKills.Leaders.Num() == 3 && Results.MostKills.Leaders[0].PlayerId == Cyan->GetPlayerId()
+		&& Results.MostKills.Leaders[1].PlayerId == Orange->GetPlayerId()
+		&& Results.MostKills.Leaders[2].PlayerId == Ally->GetPlayerId());
+	TestEqual(TEXT("Recapturing recomputes the team size"), Results.BluePlayers, 2);
+	Fixture.Destroy();
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaMatchFinaleConsoleCommandTest, "Arena.GameFlow.MatchFinale.ConsoleCommand",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
@@ -587,8 +679,26 @@ bool FArenaMatchFinaleWidgetSnapshotTest::RunTest(const FString& Parameters)
 	AArenaPlayerState* PlayerState = World->SpawnActor<AArenaPlayerState>();
 	Fixture.Controller->PlayerState = PlayerState;
 	PlayerState->SetGenericTeamId(FGenericTeamId(BlueTeamId));
+	PlayerState->SetPlayerId(17);
+	PlayerState->SetPlayerName(TEXT("KITE"));
 	PlayerState->AddStatTagStack(Fixture.EliminationTag, 24);
 	PlayerState->AddStatTagStack(Fixture.DeathTag, 12);
+	const FGameplayTag DirectHit = FGameplayTag::RequestGameplayTag(TEXT("Score.DirectHit"));
+	const FGameplayTag FriendlyKill = FGameplayTag::RequestGameplayTag(TEXT("Score.FriendlyKill"));
+	PlayerState->AddStatTagStack(DirectHit, 15);
+	PlayerState->AddStatTagStack(FriendlyKill, 1);
+	AArenaPlayerState* Ally = World->SpawnActor<AArenaPlayerState>();
+	Ally->SetPlayerId(18);
+	Ally->SetPlayerName(TEXT("FLINT"));
+	Ally->SetGenericTeamId(FGenericTeamId(BlueTeamId));
+	Ally->AddStatTagStack(Fixture.EliminationTag, 6);
+	Ally->AddStatTagStack(FriendlyKill, 2);
+	AArenaPlayerState* Opponent = World->SpawnActor<AArenaPlayerState>();
+	Opponent->SetPlayerId(19);
+	Opponent->SetPlayerName(TEXT("NOVA"));
+	Opponent->SetGenericTeamId(FGenericTeamId(RedTeamId));
+	Opponent->AddStatTagStack(Fixture.EliminationTag, 18);
+	Opponent->AddStatTagStack(DirectHit, 21);
 	Fixture.Teams->AddTeamTagStack(BlueTeamId, Fixture.EliminationTag, 30);
 	Fixture.Teams->AddTeamTagStack(RedTeamId, Fixture.EliminationTag, 18);
 
@@ -640,7 +750,19 @@ bool FArenaMatchFinaleWidgetSnapshotTest::RunTest(const FString& Parameters)
 	AdvanceRealTime(World, 1.2);
 	Tick(Widget);
 	TestTrue(TEXT("Screen follows PlayerStats"), Widget->GetCurrentStage() == EArenaMatchFinaleStage::PlayerStats);
-	TestEqual(TEXT("Stats countdown rounds the remaining time up"), TextOf(Widget->StatsCountdownText), FString(TEXT("4")));
+	const UWidgetSwitcher* Pages = Cast<UWidgetSwitcher>(Widget->GetWidgetFromName(TEXT("ReportPages")));
+	TestTrue(TEXT("Page one shows personal stats"), Pages && Pages->GetNumWidgets() == 2
+		&& Pages->GetActiveWidget() == Widget->GetWidgetFromName(TEXT("PersonalPage")));
+	TestEqual(TEXT("Personal report uses the local player"), NamedTextOf(Widget, TEXT("ReportPlayerName")), FString(TEXT("KITE")));
+	TestTrue(TEXT("The personal summary recognizes only the local category"), Widget->KillLeaders.bLocalFirst
+		&& !Widget->DirectLeaders.bLocalLeader && !Widget->FriendlyLeaders.bLocalLeader && !Widget->PersonalStanding.IsEmpty());
+	TestEqual(TEXT("Team share displays the raw contribution"), NamedTextOf(Widget, TEXT("ReportContribution")), FString(TEXT("24 / 30")));
+	TestEqual(TEXT("Personal direct hits"), NamedTextOf(Widget, TEXT("DirectHitsText")), FString(TEXT("15")));
+	TestEqual(TEXT("Personal team kills"), NamedTextOf(Widget, TEXT("TeamKillsText")), FString(TEXT("1")));
+	TestEqual(TEXT("Personal share of enemy eliminations"), NamedTextOf(Widget, TEXT("KillShareText")), FText::AsPercent(0.8).ToString());
+	TestEqual(TEXT("Report repeats the cyan score"), NamedTextOf(Widget, TEXT("ReportBlueScore")), FString(TEXT("30")));
+	TestEqual(TEXT("Report repeats the orange score"), NamedTextOf(Widget, TEXT("ReportRedScore")), FString(TEXT("18")));
+	TestEqual(TEXT("Stats countdown includes the last three seconds before the lobby"), TextOf(Widget->StatsCountdownText), FString(TEXT("7")));
 	TestEqual(TEXT("NextMatch countdown stays hidden during PlayerStats"), TextOf(Widget->NextMatchCountdownText), FString(TEXT("--")));
 
 	UArenaMatchFinaleWidget* LateWidget = CreateWidget<UArenaMatchFinaleWidget>(Fixture.Controller, WidgetClass);
@@ -675,6 +797,25 @@ bool FArenaMatchFinaleWidgetSnapshotTest::RunTest(const FString& Parameters)
 	AdvanceRealTime(World, 0.4);
 	Tick(Widget);
 	TestTrue(TEXT("Screen follows NextMatch"), Widget->GetCurrentStage() == EArenaMatchFinaleStage::NextMatch);
+	TestTrue(TEXT("Page two shows global highlights"), Pages && Pages->GetActiveWidget() == Widget->GetWidgetFromName(TEXT("HighlightsPage")));
+	TestEqual(TEXT("Kill leader"), NamedTextOf(Widget, TEXT("KillsLeaderName")), FString(TEXT("KITE")));
+	TestTrue(TEXT("The local leader is marked only on the matching row"), Widget->GetWidgetFromName(TEXT("KillsFirstYouBadge"))->IsVisible()
+		&& !Widget->GetWidgetFromName(TEXT("DirectFirstYouBadge"))->IsVisible()
+		&& !Widget->GetWidgetFromName(TEXT("KillsSecondRow"))->IsVisible());
+	TestTrue(TEXT("Only the leading statistic has a rank badge"), Widget->GetWidgetFromName(TEXT("KillRankBadge"))->IsVisible()
+		&& !Widget->GetWidgetFromName(TEXT("DirectRankBadge"))->IsVisible());
+	TestTrue(TEXT("Team size uses active participants"), NamedTextOf(Widget, TEXT("ReportMatchSize")).StartsWith(TEXT("2V1")));
+	TestTrue(TEXT("The score bar follows the two team scores"), FMath::IsNearlyEqual(Widget->BlueScoreShare, 30.f / 48.f));
+	TestEqual(TEXT("Highest kills"), NamedTextOf(Widget, TEXT("KillsLeaderCount")), FString(TEXT("24")));
+	TestEqual(TEXT("Direct hit leader from the other team"), NamedTextOf(Widget, TEXT("DirectLeaderName")), FString(TEXT("NOVA")));
+	TestEqual(TEXT("Highest direct hits"), NamedTextOf(Widget, TEXT("DirectLeaderCount")), FString(TEXT("21")));
+	TestEqual(TEXT("Team kill leader"), NamedTextOf(Widget, TEXT("FriendlyLeaderName")), FString(TEXT("FLINT")));
+	TestEqual(TEXT("Highest team kills"), NamedTextOf(Widget, TEXT("FriendlyLeaderCount")), FString(TEXT("2")));
+	UArenaMatchFinaleWidget* LateReport = CreateWidget<UArenaMatchFinaleWidget>(Fixture.Controller, WidgetClass);
+	TSharedRef<SWidget> LateReportSlate = LateReport->TakeWidget();
+	const UWidgetSwitcher* LatePages = Cast<UWidgetSwitcher>(LateReport->GetWidgetFromName(TEXT("ReportPages")));
+	TestTrue(TEXT("A late report immediately opens on highlights"), LatePages && LatePages->GetActiveWidgetIndex() == 1);
+	TestEqual(TEXT("Late report has the same leaders"), NamedTextOf(LateReport, TEXT("DirectLeaderName")), FString(TEXT("NOVA")));
 	TestEqual(TEXT("NextMatch countdown uses two digits"), TextOf(Widget->NextMatchCountdownText), FString(TEXT("03")));
 	TestEqual(TEXT("Stats countdown hides after PlayerStats"), TextOf(Widget->StatsCountdownText), FString(TEXT("--")));
 	Widget->HandleEscapeAction();
@@ -709,20 +850,42 @@ bool FArenaMatchFinaleWidgetSnapshotTest::RunTest(const FString& Parameters)
 	Ability = ActivateTestAbility(GameState);
 	if (TestNotNull(TEXT("A draw finale can start"), Ability))
 	{
+		Ally->AddStatTagStack(DirectHit, 21);
+		Ally->RemoveStatTagStack(FriendlyKill, 2);
+		PlayerState->RemoveStatTagStack(FriendlyKill, 1);
 		Ability->BeginForTest(0);
+		Ability->EnterForTest(EArenaMatchFinaleStage::NextMatch);
 		Tick(Widget);
+		TestEqual(TEXT("First name in a tied category"), NamedTextOf(Widget, TEXT("DirectLeaderName")), FString(TEXT("FLINT")));
+		TestEqual(TEXT("Second name appears on a separate row"), NamedTextOf(Widget, TEXT("DirectOtherName")), FString(TEXT("NOVA")));
+		TestTrue(TEXT("Cross-team tie displays each affiliation independently"), Widget->DirectLeaders.bCrossTeamTie
+			&& Widget->DirectLeaders.FirstTeamId == BlueTeamId && Widget->DirectLeaders.SecondTeamId == RedTeamId);
+		TestFalse(TEXT("An empty record is not awarded"), Widget->FriendlyLeaders.bHasRecord);
+		TestTrue(TEXT("An empty safety record has a clean-match caption instead of a warning"),
+			Widget->GetWidgetFromName(TEXT("FriendlyClean"))->IsVisible()
+			&& !Widget->GetWidgetFromName(TEXT("FriendlyKicker"))->IsVisible()
+			&& !Widget->GetWidgetFromName(TEXT("FriendlyFirstDot"))->IsVisible());
+		TestTrue(TEXT("A paired record has separate name and team indicators"), Widget->GetWidgetFromName(TEXT("DirectSecondRow"))->IsVisible()
+			&& Widget->GetWidgetFromName(TEXT("DirectSecondDot"))->IsVisible());
+		TestEqual(TEXT("No friendly eliminations leaves the counter at zero"), NamedTextOf(Widget, TEXT("FriendlyLeaderCount")), FString(TEXT("0")));
+		TestFalse(TEXT("Zero does not name a winner"), NamedTextOf(Widget, TEXT("FriendlyLeaderName")).Contains(TEXT("FLINT")));
 		TestEqual(TEXT("Replicated draw takes precedence over the cue winner"), Widget->GetWinningTeamId(), 0);
 		TestTrue(TEXT("A draw resolves the neutral variant"), Widget->GetOutcome() == EArenaMatchOutcome::Draw);
+
+		// Loss of the local player clears personal data without invalidating the frozen match leaders.
+		Fixture.Controller->PlayerState = nullptr;
+		Tick(Widget);
+		TestEqual(TEXT("Kills placeholder without a player state"), TextOf(Widget->KillsText), FString(TEXT("--")));
+		TestEqual(TEXT("K/D placeholder without a player state"), TextOf(Widget->KDText), FString(TEXT("--")));
+		TestEqual(TEXT("Direct hits placeholder without a player state"), NamedTextOf(Widget, TEXT("DirectHitsText")), FString(TEXT("--")));
+		TestEqual(TEXT("Share placeholder without a player state"), NamedTextOf(Widget, TEXT("KillShareText")), FString(TEXT("--")));
+		TestEqual(TEXT("Losing the local state preserves the match leader"), NamedTextOf(Widget, TEXT("KillsLeaderName")), FString(TEXT("KITE")));
 		Ability->EndForTest();
 	}
 
-	Fixture.Controller->PlayerState = nullptr;
-	Tick(Widget);
-	TestEqual(TEXT("Kills placeholder without a player state"), TextOf(Widget->KillsText), FString(TEXT("--")));
-	TestEqual(TEXT("K/D placeholder without a player state"), TextOf(Widget->KDText), FString(TEXT("--")));
-
 	Widget->NativeDestruct();
 	LateWidget->NativeDestruct();
+	LateReport->NativeDestruct();
 	TestFalse(TEXT("Destruct releases the GameState"), Widget->FinaleGameState.IsValid());
 	TestFalse(TEXT("Destruct releases the ESC binding"), Widget->EscapeBindingHandle.IsValid());
 	RootSlate.Reset();
@@ -824,6 +987,19 @@ bool FArenaMatchFinaleStageEntryTest::RunTest(const FString& Parameters)
 		FMath::IsNearlyEqual(ScoreWidget->GetAnimationCurrentTime(ScoreAnimation), 0.2f, 0.02f));
 	TestFalse(TEXT("Joining FinalScore cannot restart the result reveal"), ScoreWidget->IsAnimationPlaying(RevealAnimation));
 
+	Ability->EnterForTest(EArenaMatchFinaleStage::PlayerStats);
+	FArenaMatchFinaleWidgetTestAccess::EvaluateAnimationFrame(Widget);
+	Ability->EnterForTest(EArenaMatchFinaleStage::NextMatch);
+	FArenaMatchFinaleWidgetTestAccess::EvaluateAnimationFrame(Widget);
+	AdvanceRealTime(Fixture.World, 2.2);
+	FArenaMatchFinaleWidgetTestAccess::Tick(Widget);
+	FArenaMatchFinaleWidgetTestAccess::EvaluateAnimationFrame(Widget);
+	for (FName Award : { FName(TEXT("KillsAwardGroup")), FName(TEXT("DirectAwardGroup")), FName(TEXT("FriendlyAwardGroup")) })
+	{
+		const UWidget* Group = Widget->GetWidgetFromName(Award);
+		TestTrue(TEXT("Each award is visible after a render hitch on page two"), Group && Group->GetRenderOpacity() > 0.99f);
+	}
+
 	Ability->EndForTest();
 	Widget->RemoveFromParent();
 	LateWidget->RemoveFromParent();
@@ -902,7 +1078,7 @@ bool FArenaMatchFinaleLayersTest::RunTest(const FString& Parameters)
 	{
 		const FString StageName = UEnum::GetValueAsString(Stage);
 		// CommonUI registers newly constructed widgets and their input bindings on the next core tick.
-		ADD_LATENT_AUTOMATION_COMMAND(FDelayedFunctionLatentCommand([this, State, Ability, Stage, StageName, Finale, UIManager, HUD, RootLayout, GameLayerTag, GameMenuTag, ScoreboardClass]()
+		ADD_LATENT_AUTOMATION_COMMAND(FDelayedFunctionLatentCommand([this, State, Ability, Stage, StageName, Finale, UIManager, HUD, RootLayout, GameLayerTag]()
 		{
 			Ability->EnterForTest(Stage);
 			FArenaMatchFinaleWidgetTestAccess::Tick(Finale);
@@ -911,6 +1087,30 @@ bool FArenaMatchFinaleLayersTest::RunTest(const FString& Parameters)
 			TestTrue(StageName + TEXT(": the root remains visible"), RootLayout->IsVisible());
 			TestTrue(StageName + TEXT(": only the gameplay layer is collapsed"),
 				RootLayout->GetLayerWidget(GameLayerTag)->GetVisibility() == ESlateVisibility::Collapsed);
+		}));
+		ADD_LATENT_AUTOMATION_COMMAND(FDelayedFunctionLatentCommand([this, State, Stage, StageName, Router, Finale, RootLayout, GameMenuTag, ScoreboardClass]()
+		{
+			const bool bReport = Stage == EArenaMatchFinaleStage::PlayerStats || Stage == EArenaMatchFinaleStage::NextMatch;
+			TestEqual(StageName + TEXT(": page shortcuts only apply to reports"), FArenaMatchFinaleWidgetTestAccess::HasPageBindings(Finale), bReport);
+			const UWidgetSwitcher* Pages = Cast<UWidgetSwitcher>(Finale->GetWidgetFromName(TEXT("ReportPages")));
+			if (bReport && TestNotNull(TEXT("Production report pages"), Pages))
+			{
+				const int32 StagePage = Stage == EArenaMatchFinaleStage::PlayerStats ? 0 : 1;
+				const float Remaining = Finale->GetStageRemainingSeconds();
+				TestEqual(StageName + TEXT(": the server sets the initial page"), Pages->GetActiveWidgetIndex(), StagePage);
+				auto Review = [this, Router, Pages, StageName](const FKey& Key, int32 Index)
+				{
+					Router->ProcessInput(Key, IE_Pressed);
+					Router->ProcessInput(Key, IE_Released);
+					TestEqual(StageName + TEXT(": local page selection with ") + Key.ToString(), Pages->GetActiveWidgetIndex(), Index);
+				};
+				Review(EKeys::Right, 1);
+				Review(EKeys::Left, 0);
+				Review(EKeys::Gamepad_RightShoulder, 1);
+				Review(EKeys::Gamepad_LeftShoulder, 0);
+				TestEqual(StageName + TEXT(": review keeps the authoritative stage"), Finale->GetCurrentStage(), Stage);
+				TestEqual(StageName + TEXT(": review does not restart the clock"), Finale->GetStageRemainingSeconds(), Remaining);
+			}
 			TestNotNull(StageName + TEXT(": production scoreboard opens on GameMenu"),
 				RootLayout->PushWidgetToLayerStack(GameMenuTag, ScoreboardClass));
 		}));
@@ -938,6 +1138,7 @@ bool FArenaMatchFinaleLayersTest::RunTest(const FString& Parameters)
 				{
 					return;
 				}
+				TestFalse(StageName + TEXT(": a confirmation blocks report review"), FArenaMatchFinaleWidgetTestAccess::HasPageBindings(Finale));
 				TestTrue(StageName + TEXT(": confirmation is visible above the scoreboard"), Dialog->IsA<UArenaConfirmationScreen>()
 					&& Dialog->IsActivated() && Dialog->IsVisible() && RootLayout->GetLayerWidget(ModalTag)->IsVisible() && RootLayout->IsVisible());
 				UDynamicEntryBox* Buttons = Cast<UDynamicEntryBox>(Dialog->GetWidgetFromName(TEXT("EntryBox_Buttons")));
@@ -1225,6 +1426,8 @@ namespace ArenaMatchFinaleNetworkTests
 				AArenaPlayerState* PlayerState = CastChecked<AArenaPlayerState>(GameState->PlayerArray[Index]);
 				PlayerState->SetGenericTeamId(FGenericTeamId(Teams[Index]));
 				PlayerState->AddStatTagStack(EliminationTag, 5 + Index);
+				PlayerState->AddStatTagStack(FGameplayTag::RequestGameplayTag(TEXT("Score.DirectHit")), 4 - Index);
+				PlayerState->AddStatTagStack(FGameplayTag::RequestGameplayTag(TEXT("Score.FriendlyKill")), Index == 1 ? 1 : 0);
 				PlayerState->AddStatTagStack(DeathTag, 2);
 			}
 
@@ -1328,6 +1531,9 @@ namespace ArenaMatchFinaleNetworkTests
 			Test->TestTrue(TEXT("Client outcome follows its replicated team"), Widget->GetOutcome() == Expected);
 			const int32 ExpectedKills = LocalState->GetStatTagStackCount(FGameplayTag::RequestGameplayTag(TEXT("Score.Elimination")));
 			Test->TestEqual(TEXT("Client kills follow its replicated stats"), NamedTextOf(Widget, TEXT("KillsText")), FString::FromInt(ExpectedKills));
+			Test->TestEqual(TEXT("Client kill leader"), NamedTextOf(Widget, TEXT("KillsLeaderCount")), FString(TEXT("7")));
+			Test->TestEqual(TEXT("Client direct-hit leader"), NamedTextOf(Widget, TEXT("DirectLeaderCount")), FString(TEXT("4")));
+			Test->TestEqual(TEXT("Client team-kill leader"), NamedTextOf(Widget, TEXT("FriendlyLeaderCount")), FString(TEXT("1")));
 			Test->TestEqual(TEXT("Client score reads the replicated GameState data"),
 				NamedTextOf(Widget, TEXT("BlueScoreText")), FString::FromInt(ServerState->GetMatchFinaleData().BlueScore));
 			Test->TestTrue(FString::Printf(TEXT("Client countdown follows the stage (client %.3f, server %.3f)"),
@@ -1563,11 +1769,17 @@ namespace ArenaMatchFinaleNetworkTests
 				{
 					return true;
 				}
+				// The snapshot must survive both a rename and the fourth player's initial replication.
+				AArenaPlayerState* Leader = CastChecked<AArenaPlayerState>(ServerState->PlayerArray[0]);
+				Leader->SetGenericTeamId(FGenericTeamId(BlueTeamId));
+				Leader->SetPlayerName(TEXT("NOVA"));
+				Leader->AddStatTagStack(FGameplayTag::RequestGameplayTag(TEXT("Score.DirectHit")), 9);
 				FArenaMatchFinaleTiming Timing;
 				Timing.NextMatchSeconds = 12.0f;
 				Ability->SetTimingForTest(Timing);
 				Ability->BeginForTest(BlueTeamId);
 				Ability->EnterForTest(EArenaMatchFinaleStage::NextMatch);
+				Leader->SetPlayerName(TEXT("Renamed"));
 				JoinAtRealTime = Server->GetRealTimeSeconds() + 2.0;
 				return false;
 			}
@@ -1614,6 +1826,9 @@ namespace ArenaMatchFinaleNetworkTests
 
 			if (PreviousRemaining < 0.0f)
 			{
+				const FArenaMatchHighlight& Hits = LateState->GetMatchFinaleData().MostDirectHits;
+				Test->TestTrue(TEXT("Late join receives the original direct-hit leader and total"),
+					Hits.Count == 9 && Hits.TeamId == BlueTeamId && Hits.Leaders.Num() == 1 && Hits.Leaders[0].Name == TEXT("NOVA"));
 				PreviousRemaining = ClientRemaining;
 				FirstSampleRealTime = Server->GetRealTimeSeconds() + 0.75;
 				return false;

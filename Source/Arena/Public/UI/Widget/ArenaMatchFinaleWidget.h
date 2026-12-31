@@ -24,6 +24,49 @@ enum class EArenaMatchOutcome : uint8
 	Draw
 };
 
+/** Display data derived from one replicated leader list for this local player. */
+USTRUCT(BlueprintType)
+struct ARENA_API FArenaFinaleLeaders
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "Arena|Finale")
+	FText TeamLabel;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Arena|Finale")
+	FText OtherName;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Arena|Finale")
+	FText LocalRanking;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Arena|Finale")
+	int32 FirstTeamId = INDEX_NONE;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Arena|Finale")
+	int32 SecondTeamId = INDEX_NONE;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Arena|Finale")
+	bool bHasRecord = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Arena|Finale")
+	bool bTied = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Arena|Finale")
+	bool bCrossTeamTie = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Arena|Finale")
+	bool bPair = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Arena|Finale")
+	bool bLocalFirst = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Arena|Finale")
+	bool bLocalSecond = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Arena|Finale")
+	bool bLocalLeader = false;
+};
+
 /**
  * Post-match finale screen. Follows the stage AArenaGameState receives from the post-match phase's GameplayCues,
  * resolves the local outcome, pushes the replicated scores, personal stats and countdowns into bound text widgets,
@@ -115,7 +158,79 @@ protected:
 	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional))
 	TObjectPtr<UTextBlock> KDText;
 
-	/** Whole seconds left in PlayerStats, i.e. until the NextMatch countdown begins. */
+	/** A client may review either report without affecting the server's phase or return time. */
+	UFUNCTION(BlueprintImplementableEvent, Category = "Arena|Finale|Presentation")
+	void OnReportPageSelected(bool bHighlights);
+
+	UFUNCTION(BlueprintImplementableEvent, Category = "Arena|Finale|Presentation")
+	void OnPersonalReportChanged(int32 TeamId, float KillShare, int32 TeamEliminations, const FText& Contribution,
+		const FText& TeamName, const FText& FriendlyStatus, bool bHasTeamKills);
+
+	UPROPERTY(BlueprintReadOnly, Transient, Category = "Arena|Finale")
+	FArenaFinaleLeaders KillLeaders;
+
+	UPROPERTY(BlueprintReadOnly, Transient, Category = "Arena|Finale")
+	FArenaFinaleLeaders DirectLeaders;
+
+	UPROPERTY(BlueprintReadOnly, Transient, Category = "Arena|Finale")
+	FArenaFinaleLeaders FriendlyLeaders;
+
+	UPROPERTY(BlueprintReadOnly, Transient, Category = "Arena|Finale")
+	FText MatchSize;
+
+	UPROPERTY(BlueprintReadOnly, Transient, Category = "Arena|Finale")
+	float BlueScoreShare = 0.5f;
+
+	UPROPERTY(BlueprintReadOnly, Transient, Category = "Arena|Finale")
+	FText PersonalStanding;
+
+	UPROPERTY(BlueprintReadOnly, Transient, Category = "Arena|Finale")
+	FText HighlightStanding;
+
+	/** Leader affiliations are frozen with the names. A cross-team tie or empty category has no single team. */
+	UFUNCTION(BlueprintImplementableEvent, Category = "Arena|Finale|Presentation")
+	void OnHighlightsReady(int32 KillsTeamId, int32 DirectTeamId, int32 FriendlyTeamId);
+
+	UPROPERTY(BlueprintReadOnly, Category = "Arena|Finale", meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> ReportBlueScore;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Arena|Finale", meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> ReportRedScore;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Arena|Finale", meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> ReportOutcome;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Arena|Finale", meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> ReportPlayerName;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Arena|Finale", meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> DirectHitsText;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Arena|Finale", meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> TeamKillsText;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Arena|Finale", meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> KillShareText;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Arena|Finale", meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> KillsLeaderName;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Arena|Finale", meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> KillsLeaderCount;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Arena|Finale", meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> DirectLeaderName;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Arena|Finale", meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> DirectLeaderCount;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Arena|Finale", meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> FriendlyLeaderName;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Arena|Finale", meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> FriendlyLeaderCount;
+
+	/** Whole seconds remaining until the lobby, including the highlights page. */
 	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional))
 	TObjectPtr<UTextBlock> StatsCountdownText;
 
@@ -151,6 +266,10 @@ private:
 	void UpdateRevealSchedule();
 	void TryRevealResult(bool bSnap);
 	void RefreshTexts();
+	void RefreshHighlights(const FArenaMatchFinaleData& Data, int32 LocalPlayerId);
+	void RefreshContribution(int32 TeamId, int32 Kills, int32 TeamEliminations, int32 TeamKills);
+	void UpdateReportBindings();
+	void SelectReportPage(bool bHighlights);
 	void RefreshCountdowns();
 
 	void SuppressOtherUI();
@@ -171,6 +290,8 @@ private:
 
 	TWeakObjectPtr<AArenaGameState> FinaleGameState;
 	FDelegateHandle StageChangedHandle;
+	FUIActionBindingHandle PersonalPageBinding;
+	FUIActionBindingHandle HighlightsPageBinding;
 	FUIActionBindingHandle EscapeBindingHandle;
 	FDelegateHandle InputModeChangedHandle;
 
@@ -190,4 +311,11 @@ private:
 	bool bResultRevealed = false;
 	bool bExitConfirmationOpen = false;
 	bool bWidgetConstructed = false;
+	bool bHighlightsReady = false;
+	bool bContributionReady = false;
+	int32 ReportPlayerId = INDEX_NONE;
+	int32 ReportTeamId = INDEX_NONE;
+	int32 ReportKills = 0;
+	int32 ReportTeamEliminations = 0;
+	int32 ReportTeamKills = 0;
 };

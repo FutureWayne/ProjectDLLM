@@ -7,6 +7,7 @@
 #include "Engine/World.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameMode/ArenaCombatGymMode.h"
+#include "GameState/ArenaGameState.h"
 #include "Teams/ArenaTeamSubsystem.h"
 #include "UObject/UnrealType.h"
 
@@ -69,6 +70,8 @@ void UArenaTopBarWidget::RefreshSnapshot()
 
 	UWorld* World = GetWorld();
 	AGameStateBase* GameState = World ? World->GetGameState() : nullptr;
+	const AArenaGameState* Match = Cast<AArenaGameState>(GameState);
+	const bool bPreparing = Match && Match->IsPreparingForMatch();
 	const bool bGym = GameState && GameState->GameModeClass && GameState->GameModeClass->IsChildOf(AArenaCombatGymMode::StaticClass());
 	if (!GameState)
 	{
@@ -97,7 +100,7 @@ void UArenaTopBarWidget::RefreshSnapshot()
 		double CountdownTime = 0.0;
 		UArenaTeamSubsystem* TeamSubsystem = World->GetSubsystem<UArenaTeamSubsystem>();
 		const FGameplayTag EliminationTag = FGameplayTag::RequestGameplayTag(TEXT("Score.Elimination"), false);
-		bHasData = TeamSubsystem && EliminationTag.IsValid() && (bGym ||
+		bHasData = TeamSubsystem && EliminationTag.IsValid() && (bPreparing || bGym ||
 			(ReadTDMNumber(ScoringSource.Get(), TEXT("TargetScore"), TargetScore) &&
 				ReadTDMNumber(ScoringSource.Get(), TEXT("CountdownTime"), CountdownTime) && TargetScore > 0));
 		if (!bHasData)
@@ -106,9 +109,16 @@ void UArenaTopBarWidget::RefreshSnapshot()
 		}
 		else
 		{
-			TargetKills = bGym ? 0 : FMath::Clamp(int32(TargetScore), 1, MAX_int32);
-			Seconds = bGym ? FMath::Max(0, FMath::FloorToInt(GameState->GetServerWorldTimeSeconds())) :
-				FMath::Max(0, FMath::CeilToInt(CountdownTime));
+			TargetKills = (bGym || bPreparing) ? 0 : FMath::Clamp(int32(TargetScore), 1, MAX_int32);
+			if (bPreparing)
+			{
+				Seconds = Match->GetPreparationSecondsRemaining();
+			}
+			else
+			{
+				Seconds = bGym ? FMath::Max(0, FMath::FloorToInt(GameState->GetServerWorldTimeSeconds())) :
+					FMath::Max(0, FMath::CeilToInt(CountdownTime));
+			}
 			// Match GetTeamScore: blue is team 2, red is team 1. Read replicated team tags,
 			// not AttackerScore/DefenderScore caches which need not track each elimination.
 			const int32 NewKills[2] = {FMath::Max(0, TeamSubsystem->GetTeamTagStackCount(2, EliminationTag)), FMath::Max(0, TeamSubsystem->GetTeamTagStackCount(1, EliminationTag))};
@@ -147,7 +157,8 @@ void UArenaTopBarWidget::RefreshSnapshot()
 	EArenaTopBarClockState NewState = EArenaTopBarClockState::Syncing;
 	if (bHasData)
 	{
-		NewState = bGym ? EArenaTopBarClockState::Normal
+		NewState = bPreparing ? EArenaTopBarClockState::Preparing
+			: bGym ? EArenaTopBarClockState::Normal
 			: Seconds <= 0 ? EArenaTopBarClockState::Expired
 			: Seconds <= CriticalSeconds ? EArenaTopBarClockState::Critical
 			: Seconds <= WarningSeconds ? EArenaTopBarClockState::Warning
@@ -208,9 +219,21 @@ void UArenaTopBarWidget::NativeTick(const FGeometry& Geometry, float DeltaTime)
 	Super::NativeTick(Geometry, DeltaTime);
 
 	SampleClock -= DeltaTime;
-	if (SampleClock <= 0)
+	if (SampleClock > 0.0f)
 	{
-		RefreshSnapshot();
-		SampleClock = SnapshotInterval;
+		// Keep the score sampling interval, but never delay a preparation second past the center announcement.
+		if (ClockState != EArenaTopBarClockState::Preparing)
+		{
+			return;
+		}
+		const UWorld* World = GetWorld();
+		const AArenaGameState* Match = World ? World->GetGameState<AArenaGameState>() : nullptr;
+		if (Match && Match->IsPreparingForMatch() && Match->GetPreparationSecondsRemaining() == Seconds)
+		{
+			return;
+		}
 	}
+
+	RefreshSnapshot();
+	SampleClock = SnapshotInterval;
 }

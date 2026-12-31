@@ -41,7 +41,9 @@
 #include "GameFramework/HUD.h"
 #include "GameFramework/ProjectileMovementComponent.h"
 #include "GameplayEffect.h"
+#include "GameMode/ArenaLobbyGameMode.h"
 #include "GameState/ArenaGameState.h"
+#include "GameState/ArenaLobbyGameState.h"
 #include "HAL/IConsoleManager.h"
 #include "ImageUtils.h"
 #include "Input/ArenaInputConfig.h"
@@ -71,6 +73,7 @@
 #include "Tests/AutomationEditorCommon.h"
 #include "UI/ArenaConfirmationScreen.h"
 #include "UI/Widget/ArenaCombatHint.h"
+#include "UI/Widget/ArenaMatchFinaleWidget.h"
 #include "UI/Widget/ArenaTalentScreen.h"
 #include "UObject/UnrealType.h"
 #include "UserSettings/EnhancedInputUserSettings.h"
@@ -387,6 +390,7 @@ namespace ArenaProgressionNetwork
 				const UGameplayEffect* Damage = GetDefault<UGameplayEffect>(Contact->DirectHitGameplayEffect);
 				UAbilitySystemComponent* Source = Assistant->GetArenaAbilitySystemComponent();
 				FGameplayEffectSpec Chip(Damage, Source->MakeEffectContext(), 1.0f);
+				Chip.AddDynamicAssetTag(ArenaGameplayTags::DamageType_Grenade_DirectHit);
 				Source->ApplyGameplayEffectSpecToTarget(Chip, Victim->GetArenaAbilitySystemComponent());
 				Test->TestEqual(TEXT("Actual assist damage before the killing projectile"),
 					UArenaHealthComponent::FindHealthComponent(TargetShop->GetSnapshot().Avatar)->GetHealth(), 50.0f);
@@ -405,6 +409,9 @@ namespace ArenaProgressionNetwork
 				{
 					return false;
 				}
+				const FGameplayTag DirectHit = FGameplayTag::RequestGameplayTag(TEXT("Score.DirectHit"));
+				Test->TestEqual(TEXT("A nonlethal direct hit counts without a kill"), Assistant->GetStatTagStackCount(DirectHit), 1);
+				Test->TestEqual(TEXT("The direct blade hit counts once, excluding the teammate and explosion"), Killer->GetStatTagStackCount(DirectHit), 1);
 				Test->TestEqual(TEXT("Only the lethal projectile gets the kill"), ShooterShop->GetSnapshot().Balance, 2);
 				Test->TestEqual(TEXT("Assist does not earn points"), AllyShop->GetSnapshot().Balance, 0);
 				Test->TestEqual(TEXT("Only one normal victim point"), TargetShop->GetSnapshot().Balance, 1);
@@ -444,6 +451,20 @@ namespace ArenaProgressionNetwork
 				}
 				Test->TestEqual(TEXT("Both other players are visible"), Others, 2);
 			}
+
+			// Apply the same lethal effect to an ally and then to its owner through the live scoring component.
+			const FGameplayTag FriendlyKill = FGameplayTag::RequestGameplayTag(TEXT("Score.FriendlyKill"));
+			const FGameplayTag Death = FGameplayTag::RequestGameplayTag(TEXT("Score.Death"));
+			UAbilitySystemComponent* Source = Killer->GetArenaAbilitySystemComponent();
+			Test->TestEqual(TEXT("No friendly kill for the enemy hit"), Killer->GetStatTagStackCount(FriendlyKill), 0);
+			Eliminate(Source, Assistant->GetArenaAbilitySystemComponent());
+			Test->TestEqual(TEXT("The teammate actually died"), Assistant->GetStatTagStackCount(Death), 1);
+			Test->TestEqual(TEXT("A teammate death credits one friendly kill"), Killer->GetStatTagStackCount(FriendlyKill), 1);
+			Eliminate(Source, Source);
+			Test->TestEqual(TEXT("Self elimination still counts as a death"), Killer->GetStatTagStackCount(Death), 1);
+			Test->TestEqual(TEXT("Self elimination is not a second team kill"), Killer->GetStatTagStackCount(FriendlyKill), 1);
+			Test->TestEqual(TEXT("Neither elimination counts as another enemy kill"),
+				Killer->GetStatTagStackCount(FGameplayTag::RequestGameplayTag(TEXT("Score.Elimination"))), 1);
 			return true;
 		}
 
@@ -564,7 +585,7 @@ namespace ArenaProgressionNetwork
 
 		virtual bool Update() override
 		{
-			if (GetCurrentRunTime() - Since > (Stage == 0 || Stage == 16 || Stage == 31 ? 90.0 : 22.0))
+			if (GetCurrentRunTime() - Since > (Stage == 0 || Stage == 16 || Stage == 33 || Stage == 34 ? 90.0 : 22.0))
 			{
 				Test->AddError(FString::Printf(TEXT("TDM network progression timed out in stage %d. %s"), Stage, *Status));
 				return true;
@@ -589,6 +610,62 @@ namespace ArenaProgressionNetwork
 			if (!Server || !Client)
 			{
 				Status = TEXT("Waiting for both worlds");
+				return false;
+			}
+
+			if (bUpgrades && Stage == 33)
+			{
+				const AArenaGameState* Match = Client->GetGameState<AArenaGameState>();
+				if (!bCheckedHighlights && Match && Match->GetMatchFinaleStage() == EArenaMatchFinaleStage::NextMatch
+					&& Match->GetMatchFinaleStageElapsedSeconds() >= 2.0f)
+				{
+					int32 Screens = 0;
+					for (TObjectIterator<UArenaMatchFinaleWidget> It; It; ++It)
+					{
+						if ((It->GetWorld() == Client || It->GetWorld() == Server) && It->IsInViewport())
+						{
+							++Screens;
+							const UWidgetSwitcher* Pages = Cast<UWidgetSwitcher>(It->GetWidgetFromName(TEXT("ReportPages")));
+							const UTextBlock* Leader = Cast<UTextBlock>(It->GetWidgetFromName(TEXT("KillsLeaderCount")));
+							const UWidget* LocalBadge = It->GetWidgetFromName(TEXT("KillsFirstYouBadge"));
+							Test->TestTrue(TEXT("Only the winning player sees their own marker on the kill record"),
+								LocalBadge && LocalBadge->IsVisible() == (It->GetWorld() == Client));
+							Test->TestTrue(TEXT("Both teams see the highlights page with the winning kill"),
+								Pages && Pages->GetActiveWidgetIndex() == 1 && Leader && Leader->GetText().EqualTo(FText::AsNumber(10)));
+						}
+					}
+					Test->TestEqual(TEXT("Both teams see the match report"), Screens, 2);
+					Capture(Client, TEXT("Highlights"));
+					bCheckedHighlights = true;
+				}
+
+				// Follow the real score victory through the lobby before checking the next loadout.
+				AArenaLobbyGameState* Lobby = Server->GetGameState<AArenaLobbyGameState>();
+				AArenaLobbyGameState* GuestLobby = Client->GetGameState<AArenaLobbyGameState>();
+				AArenaLobbyGameMode* Mode = Server->GetAuthGameMode<AArenaLobbyGameMode>();
+				APlayerController* Controller = Client->GetFirstPlayerController();
+				AArenaPlayerState* Guest = Controller ? Controller->GetPlayerState<AArenaPlayerState>() : nullptr;
+				if (!Lobby || !GuestLobby || !Mode || !GuestLobby->HasLobbySlot(Guest) || !Lobby->GetHostPlayerState()
+					|| Lobby->GetOccupiedSeatCount() != 2 || GuestLobby->GetOccupiedSeatCount() != 2)
+				{
+					return false;
+				}
+				if (!bRequestedRematch)
+				{
+					Test->TestTrue(TEXT("Highlights are shown before returning to the lobby"), bCheckedHighlights);
+					Test->TestFalse(TEXT("The rematch requires fresh readiness"), Lobby->AreAllPlayersReady() || GuestLobby->IsPlayerReady(Guest));
+					Guest->RequestLobbyReady(true);
+					bRequestedRematch = true;
+				}
+				if (Lobby->AreAllPlayersReady())
+				{
+					if (!Test->TestTrue(TEXT("The host starts another match in the same room"),
+						Mode->TryStartGame(Lobby->GetHostPlayerState()->GetPlayerController())))
+					{
+						return true;
+					}
+					Next(34);
+				}
 				return false;
 			}
 
@@ -2496,16 +2573,21 @@ namespace ArenaProgressionNetwork
 				const FArenaMatchFinaleData& Result = Game->GetMatchFinaleData();
 				Test->TestTrue(TEXT("The normal target score still ends the two-player match at ten to nine"),
 					FMath::Max(Result.RedScore, Result.BlueScore) == 10 && FMath::Min(Result.RedScore, Result.BlueScore) == 9);
+				Test->TestEqual(TEXT("The kill leader includes the deciding elimination"), Result.MostKills.Count, 10);
+				Test->TestTrue(TEXT("The client receives the winning player's frozen name"),
+					Result.MostKills.Leaders.Num() == 1 && Result.MostKills.Leaders[0].Name == Remote->GetArenaPlayerState()->GetPlayerName()
+					&& Result.MostKills.Leaders[0].PlayerId == Remote->GetArenaPlayerState()->GetPlayerId());
+				Test->TestEqual(TEXT("Enemy eliminations remain distinct from team kills"), Result.MostTeamKills.Count, 0);
 				Test->TestEqual(TEXT("The client who made the tenth elimination wins"), Result.WinningTeamId,
 					Server->GetSubsystem<UArenaTeamSubsystem>()->FindTeamFromObject(Remote));
 				Test->TestTrue(TEXT("The deciding kill was credited before the finale"), Authority.Balance == 2 && Owner.Balance == 2 &&
 					HostShop->GetSnapshot().Balance == 1);
 				Test->TestTrue(TEXT("Neither side can shop during the finale"), !ServerShop->CanShop() && !ClientShop->CanShop() && !HostShop->CanShop());
 				Press(Local, TEXT("InputTag.OpenLoadoutMenu"));
-				Next(32);
+				Next(31);
 				return false;
 			}
-			if (Stage == 32)
+			if (Stage == 31)
 			{
 				if (Wait < 0.25)
 				{
@@ -2514,13 +2596,39 @@ namespace ArenaProgressionNetwork
 				Test->TestNull(TEXT("H cannot cover the result"), Active<UArenaTalentScreen>(Client));
 				Test->TestFalse(TEXT("H cannot activate the menu during the finale"), IsTalentTreeActive(Local->GetArenaAbilitySystemComponent()));
 				Capture(Client, TEXT("Finale"));
-				PreviousServer = Server;
-				Next(31);
+				Next(32);
 				return false;
 			}
-			if (Stage == 31)
+			if (Stage == 32)
 			{
-				// Wait for Phase_PostGame to invoke the production restart without a test-issued travel.
+				const AArenaGameState* Game = Client->GetGameState<AArenaGameState>();
+				if (!Game || Game->GetMatchFinaleStage() != EArenaMatchFinaleStage::PlayerStats || Game->GetMatchFinaleStageElapsedSeconds() < 2.0f)
+				{
+					return false;
+				}
+				int32 Screens = 0;
+				for (TObjectIterator<UArenaMatchFinaleWidget> It; It; ++It)
+				{
+					if ((It->GetWorld() == Client || It->GetWorld() == Server) && It->IsInViewport())
+					{
+						++Screens;
+						const bool bWon = It->GetWorld() == Client;
+						Test->TestEqual(TEXT("Local outcome on the stats screen"), It->GetOutcome(), bWon ? EArenaMatchOutcome::Victory : EArenaMatchOutcome::Defeat);
+						const UTextBlock* Kills = Cast<UTextBlock>(It->GetWidgetFromName(TEXT("KillsText")));
+						const UTextBlock* Deaths = Cast<UTextBlock>(It->GetWidgetFromName(TEXT("DeathsText")));
+						Test->TestTrue(TEXT("The stats page includes the decisive kill and death"),
+							Kills && Deaths && Kills->GetText().EqualTo(FText::AsNumber(bWon ? 10 : 9)) && Deaths->GetText().EqualTo(FText::AsNumber(bWon ? 9 : 10)));
+					}
+				}
+				Test->TestEqual(TEXT("Both players see their statistics"), Screens, 2);
+				Capture(Client, TEXT("VictoryStats"));
+				Capture(Server, TEXT("DefeatStats"));
+				PreviousServer = Server;
+				Next(33);
+				return false;
+			}
+			if (Stage == 34)
+			{
 				if (!bReady || Server == PreviousServer.Get() || Server->IsInSeamlessTravel() || Client->IsInSeamlessTravel() ||
 					!ServerShop->CanShop() || !ClientShop->CanShop() || !HostShop->CanShop() ||
 					CountInputs(Local->GetArenaAbilitySystemComponent(), TEXT("InputTag.Grenade.Primary")) != 1 || Wait < 4.0)
@@ -2529,12 +2637,12 @@ namespace ArenaProgressionNetwork
 				}
 				if (!HasStartingGrants(Local))
 				{
-					Status += TEXT(" waiting for both starting item sources after automatic restart");
+					Status += TEXT(" waiting for both starting item sources after lobby return");
 					return false;
 				}
 				Test->TestTrue(TEXT("The new round has only its own two grenade sources"),
 					HasStartingGrants(Host) && HasStartingGrants(Remote) && HasCurrentGrenades(Local, ClientShop));
-				Test->TestTrue(TEXT("Automatic restart clears both builds and wallets"),
+				Test->TestTrue(TEXT("New match clears both builds and wallets"),
 					Authority.Balance == 0 && Owner.Balance == 0 && HostShop->GetSnapshot().Balance == 0 &&
 					Authority.Owned.IsEmpty() && Owner.Owned.IsEmpty() && HostShop->GetSnapshot().Owned.IsEmpty());
 				CheckChamberEffect(RemoteASC);
@@ -3599,6 +3707,8 @@ namespace ArenaProgressionNetwork
 		double Since = 0.0;
 		double NextReport = 0.0;
 		bool bServerReturned = false;
+		bool bRequestedRematch = false;
+		bool bCheckedHighlights = false;
 		bool bCancelledOnce = false;
 		bool bMenuKeyDown = false;
 		TWeakObjectPtr<UArenaProgressionComponent> ObservedShop;
@@ -3656,7 +3766,15 @@ static bool StartProgressionMatch(FAutomationTestBase* Test, ArenaProgressionNet
 	int32 Port = Scenario == EMatchScenario::Cards ? 17959 : 17958;
 	FParse::Value(FCommandLine::Get(), TEXT("ArenaTestPort="), Port);
 	Settings->SetServerPort(Port);
-	Settings->SetClientWindowSize(!bThreePlayers && FParse::Param(FCommandLine::Get(), TEXT("ArenaTalentScreens")) ? FIntPoint(1920, 1080) : FIntPoint(960, 540));
+	const bool bCapture = !bThreePlayers && FParse::Param(FCommandLine::Get(), TEXT("ArenaTalentScreens"));
+	const FIntPoint Size = bCapture ? FIntPoint(1920, 1080) : FIntPoint(960, 540);
+	Settings->SetClientWindowSize(Size);
+	if (bCapture)
+	{
+		// PIE uses a separate, previously saved window size for the primary player.
+		Settings->NewWindowWidth = Size.X;
+		Settings->NewWindowHeight = Size.Y;
+	}
 	FRequestPlaySessionParams Request;
 	Request.EditorPlaySettings = Settings;
 	Request.bAllowOnlineSubsystem = false;

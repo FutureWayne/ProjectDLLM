@@ -97,7 +97,7 @@ private:
 	void ClearCountdown();
 
 	FTimerHandle CountdownTimer;
-	static constexpr int32 CountdownDurationSeconds = 10;
+	static constexpr int32 CountdownDurationSeconds = 5;
 
 	UFUNCTION()
 	void OnRep_StartState();

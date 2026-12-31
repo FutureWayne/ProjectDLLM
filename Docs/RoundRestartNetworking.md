@@ -1,6 +1,6 @@
 # 回合重开与玩家能力、网络映射生命周期
 
-回合结束的 `Phase_PostGame` 调用 `UArenaSystemStatics::PlayNextGame`，使用同图无缝切换重开。
+正式对局由大厅发起。全员在出生室准备 30 秒，开战后沿用团队死斗的胜负规则。结算结束由服务器无缝带回同一房间的[大厅](LobbyTeamAuthorityAndHandoff.md)。`UArenaSystemStatics::PlayNextGame` 仍供显式同图重开和网络回归使用。
 
 ## 团队死斗的局内成长
 
@@ -13,18 +13,14 @@ PlayerState 上可选的 `UArenaProgressionComponent` 订阅配装事件。同�
 ## 局末阶段与时间恢复
 
 `Phase_PostGame` 的 Authority 激活路径先给所有玩家施加局末伤害免疫，再保存原始全局时间倍率，
-设置 `bFinaleTimeApplied` 并应用 `FinaleTimeDilation`。等待时间由 `FinaleDurationSeconds` 乘以当前倍率后交给游戏时间的 `Delay`，
+设置 `bFinaleTimeApplied` 并应用 `FinaleTimeDilation`。等待时间由 `EnterFinaleStage` 将各阶段配置秒数乘以当前倍率后交给 `WaitDelay`，
 使局末阶段按配置的实际秒数结束；等待期间其他系统不应再次修改全局时间倍率，否则实际等待时间会变化。
 
-正常结束时先调用 `RestoreFinaleTime`，再调用 `PlayNextGame`。能力被取消或结束时也调用同一恢复函数；
+结果阶段结束后调用 `RestoreFinaleTime`，最终回厅前再次确认时间倍率已恢复。能力被取消或结束时也调用同一恢复函数；
 `bFinaleTimeApplied` 保证只恢复一次，并恢复到保存的倍率，不假定原倍率为 1。修改这条链路时必须保留取消和提前结束的恢复路径，
 避免慢动作残留到后续玩法或下一局。
 
-客户端 `W_MatchDecided_Message` 收到 GameplayCue 参数后启动结果界面：保存 HUD 的 `bShowHUD` 和同一世界内其他控件的原始可见性，
-在结果界面存续期间折叠这些控件，并持续捕获新出现的控件。该处理按世界收集控件，不按 OwningPlayer 区分，分屏场景需另行验证。
-`SlowMotionLeadinSeconds` 使用 `GetRealTimeSeconds` 确定揭示时刻，避免慢动作倍率改变客户端等待时长；
-随后播放 WBP 自身的结果动画及本地玩家对应的胜负音效。控件销毁时停止等待并恢复捕获的可见性与原来的 `bShowHUD`。
-胜负样式、材质和动画继续由 WBP 与材质资源维护；这条表现链路不改变 `PlayNextGame` 的无缝切换实现。
+客户端 `W_MatchDecided_Message` 根据阶段 Cue 接管 HUD，保留比分板、聊天和退出确认。结果揭示时间由 `ResultRevealDelaySeconds` 和阶段真实时钟决定。结算取消或控件销毁时恢复可见性与原来的 `bShowHUD`。阶段时长、数据展示及回厅入口见[比赛结算生命周期](MatchFinale.md)。
 
 ## 实际掉线日志
 
@@ -44,11 +40,15 @@ UE 5.8.3 的 `FNetGUIDCache::GetObjectFromNetGUID` 可以重新找到已加载�
 
 `Config/DefaultEngine.ini` 启用引擎现有的 `net.AllowClientRemapCacheObject=1`。客户端重新解析静态路径或重新使用已有对象时，可以恢复同一 NetGUID 并清除过期标记。该开关不让客户端成为 GUID 分配权威，不跳过网络校验，也不关闭超时或缓存清理。
 
-## 热身切换到正式对局
+## 出生室准备和开战
+
+`Phase_Warmup` 继承 `UArenaGamePhaseAbility_Preparation`。服务器启动一次定时器，向 GameState 写入 `PreparationEndServerTime`，经全局能力系统施加 `GE_PregameLobby`。晚加入者沿用同一截止时间。玩家可在舱内移动和观察，背包物品的战斗输入暂时停用。计时到期进入 `Phase_Playing`，退出准备阶段会清理定时器、截止时间和效果。快速 PIE 直接打开对局地图时仍可跳过准备，训练场继续独立启动。
+
+`B_ArenaDeathMatchScoring` 监听 `GamePhase.Playing` 才计算目标并启动战斗时钟，开门时保留原角色和位置。只有战斗阶段的击杀事件会计入比分。`B_RespawnWall` 的原生父类 `AArenaRespawnGate` 收到本地开战通知后，通知蓝图撤下内侧屏障，按玩家队伍更新角色胶囊体的移动忽略列表。对方和投射物仍受阻挡。门通过 GameState 的 `OnRosterChanged` 跟踪成员进出，监听 PlayerState 的 `OnPawnSet` 和队伍变更。重生时先撤销旧角色的通行权，再按当前队伍给新角色授权。
 
 `B_ArenaGameState.OnRep_MatchStartTime` 在启动战斗音乐前调用 `AArenaGameState::NotifyLocalPlayPhaseStarted`。每个 GameState 只广播一次。较晚登记到 `WhenLocalPlayPhaseStarts` 的回调会立即执行。该通知只转发已有时间字段的本地事件，不额外复制阶段或修改计时。
 
-热身结束可能替换角色，不能只依赖旧角色 GameplayCue 的移除事件。`GCNL_WaitingForPlayers` 创建等待控件后通过 `UArenaUIMessaging::ExpireAtPlayPhase` 弱绑定到本局通知。已移除的控件不再处理。新地图的 GameState 重新开始接收登记。可用 [两个独立游戏进程的测试](InMatchProgressionTechnicalDesign.md#两个独立本机游戏进程) 验证延迟和丢包时的显示、移除及后续技能使用。
+[顶部开赛时钟](TopBar.md)贯穿准备阶段。最后 10 秒在准星上方同步播报，归零即收起。中心播报的移除兼容 GameplayCue 与开战通知的不同到达顺序。`GCNL_WaitingForPlayers` 创建播报控件后通过 `UArenaUIMessaging::ExpireAtPlayPhase` 弱绑定到本局通知。已移除的控件不再处理。新地图的 GameState 重新开始接收登记。可用 [两个独立游戏进程的测试](InMatchProgressionTechnicalDesign.md#两个独立本机游戏进程) 验证延迟和丢包时的显示、移除及后续技能使用。
 
 ## 玩家能力生命周期保护
 
