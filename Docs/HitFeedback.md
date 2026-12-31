@@ -8,6 +8,8 @@
 
 击杀类型只使用本次伤害携带的标记。目标自身的标签、捕获的目标标签和 GE 的静态资产标签均不作为直击依据，避免后续燃烧或范围伤害继承直击分类。地面燃烧的致死伤害应报告 `Kill`。
 
+正式对战中，服务端在死亡回调前将实际造成敌方生命损失的直击记录为攻击者的 `Score.DirectHit`。非致死直击也会计入，计数不依赖准星或反馈消息到达。详见[结算高光统计](MatchFinale.md#战报和高光统计)。
+
 死亡后继续施加伤害不会再次发送击杀；免疫、零伤害和友方伤害不产生敌人反馈。通知只发送给攻击者所属客户端。
 
 `AArenaHUD` 将结果转交给 `UArenaReticleWidget`；该原生类只分发 `OnHitFeedback`、`OnKillFeedback`、`OnInstantKillFeedback` 三个蓝图事件。视觉和播放逻辑保存在 `/Game/UI/W_Reticle` 及其引用的 `/Game/UI/Hud/HitFeedback` 材质资源中，不由 C++ 绘制。

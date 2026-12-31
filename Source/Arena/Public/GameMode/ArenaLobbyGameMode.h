@@ -39,6 +39,7 @@ public:
 	virtual APlayerController* Login(UPlayer* NewPlayer, ENetRole InRemoteRole, const FString& Portal,
 		const FString& Options, const FUniqueNetIdRepl& UniqueId, FString& ErrorMessage) override;
 	virtual void PostLogin(APlayerController* NewPlayer) override;
+	virtual void HandleSeamlessTravelPlayer(AController*& Controller) override;
 	virtual void Logout(AController* Exiting) override;
 	//~ End AGameModeBase Interface
 
@@ -118,6 +119,7 @@ private:
 	void RejectPendingJoins();
 	void RejectConnection(UNetConnection* Connection, const FString& FailureMessage, ENetCloseResult CloseResult) const;
 	void SetPreserveTeamOnLobbyPlayers(bool bPreserve) const;
+	void RegisterLobbyPlayer(APlayerController* NewPlayer, bool bAnnounceJoin);
 	bool ServerAssignTeamForPlayer(AArenaPlayerState* ArenaPlayerState);
 	int32 ResolveMaxPlayerCount() const;
 	void CloseLobbyOnHostDeparture(bool bMarkVoluntarilyLeaving);

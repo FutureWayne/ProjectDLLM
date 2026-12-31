@@ -9,7 +9,8 @@ whose parent class is `UArenaTopBarWidget`.
 existing replicated `B_ArenaDeathMatchScoring` component at 20 Hz. The Blueprint schema
 adapter is restricted to `TargetScore` and `CountdownTime`, and the widget reads
 `Score.Elimination` through `UArenaTeamSubsystem`. The existing `Blue` and `Red` bindings
-map to team 2 (Cyan, 青队) and team 1 (Orange, 橙队).
+map to team 2 (Cyan, 青队) and team 1 (Orange, 橙队). The lobby, match HUD and
+results screen use the same player-facing names.
 `AttackerScore`/`DefenderScore` are Blueprint caches that can remain zero after a real
 elimination; they must not drive the HUD. Match rules remain authoritative in the
 existing scoring component. Missing state and an unconfigured target show `--` / `--:--`.

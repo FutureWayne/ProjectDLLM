@@ -22,7 +22,7 @@
 2. 各端 0 点开局。左键投出单枚手里剑，右键按下开始计时，松开投雷。Shift 和 Q 显示锁。正式开战后，首次出生在舱内就能按 H 查看四棵树。当前余额不足以购买任何节点。
 3. 离舱后按 H 无法打开。击杀一名敌人得到 2 点，直接回舱即可按 H 升级。也可和对手互换一次击杀，阵亡获得 1 点，重生后共计 3 点。助攻、友伤、自爆、坠亡都不发点。鼠标移入或切换键盘焦点查看说明，点击或按回车弹出确认框。可连续购买，离舱自动关闭，折返即可再开。
 4. 3 点可以先买翻滚，或者先花 2 点试「手动召回」。后者按左键投出，再按左键召回。升到「往返贯穿」后对敌人双向贯穿秒杀。三阶接住后可补投一枚。右键空爆线依次支持飞行中再按悬停、悬停后再按提前引爆。
-5. 下一次死亡验证余额、配装和技能保留。用正式再来一局流程验证清零。双人对局原有目标为 10 分，正常 9 比 9 互换时个人最多有 27 点可花。计分蓝图在热身结束时统计场上的角色，有至少 3 名角色时目标为 20 分。**35 点是四槽满配成本**，保留现有胜负目标和计时。要快速验证所有终阶组合可运行第 8 节的自动化，无需修改正式点数。
+5. 下一次死亡验证余额、配装和技能保留。结算回大厅后重新准备、开局，验证清零。双人对局原有目标为 10 分，正常 9 比 9 互换时个人最多有 27 点可花。计分蓝图在热身结束时统计场上的角色，有至少 3 名角色时目标为 20 分。**35 点是四槽满配成本**，保留现有胜负目标和计时。要快速验证所有终阶组合可运行第 8 节的自动化，无需修改正式点数。
 
 **三人满配试用。** 开始三人 PIE 前，在编辑器设置里搜索 `Test Full Game Flow in PIE` 并启用。对应 `UArenaDeveloperSettings::bTestFullGameFlowInPIE`。让两名客户端在 30 秒出生室准备期内连接并出生。默认的快速 PIE 会在远端接入前就执行 `B_ArenaDeathMatchScoring.CalculateTargetScoreAndTime`，即使最终来了三人也可能仍是 10 分局。正式游戏默认走完整热身。
 
@@ -275,7 +275,7 @@
 | 权限、结算与重生 | `Rules.ChamberEffectRequired`、`Network.RoomPurchaseAndRespawn`、`Network.ThreePlayerAttribution` | 撤销重生室效果后关闭菜单并拒绝购买。击杀、助攻、死亡分别得 2、0、1 点。同局重生恢复配装，换局清零。 |
 | 施放与外部配置 | `Combat.SkillRegrantInput`、`Combat.CookAndReplace`、`Combat.RefundDuringFlight` | 拒绝旧实例和旧版本输入。退点保留冷却和在飞弹体，不能重复获得补投。 |
 | 复制与双端输入 | `Network.InventoryCommands`、`Network.DedicatedInventoryCommands`、`Network.DelayedPassive` | 移除成长和外观后四槽命令仍有效，旁观者收不到对手授予。核对[延迟激活](RoundRestartNetworking.md#玩家能力生命周期保护)。 |
-| 实战与满配 | `Network.PurchasedCombat`、`Network.FullKitByPurchase` | 双方不同升级互不干扰，终局能重开。三人完整热身后目标为 20 分，远端可满配并在重生后恢复。 |
+| 实战与满配 | `Network.PurchasedCombat`、`Network.FullKitByPurchase` | 双方不同升级互不干扰，终局回大厅后可再次开局。三人完整热身后目标为 20 分，远端可满配并在重生后恢复。 |
 | 训练场 | `Arena.CombatGym` | 真人训练权限、外部改装保护、RESET 和晚加入，见[训练场测试条件](CombatGym.md#实现边界与回归)。 |
 | 主副雷与部署物 | `Combat.PosthumousBlade`、`Combat.CookCancellation`、`Combat.SpiderControllerLifetime`、`Combat.DelayedPayloadTeam`、`Arena.Grenade.Tactical.LateRelevance` | 施放者阵亡后的命中与归属、取消蓄雷、控制器回收、晚同步弹体的运动与碰撞。 |
 | 界面和改键 | `Network.RemappedTalentMenu`、`Arena.Grenade.Cooldown.InventoryCardLifecycle` | 改键后用新键开关菜单，释放输入阻断。空槽显示锁，重新授予沿用当前冷却。 |

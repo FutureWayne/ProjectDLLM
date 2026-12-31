@@ -31,6 +31,10 @@ protected:
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Arena|Finale")
 	float EnterFinaleStage(EArenaMatchFinaleStage Stage);
 
+	/** Only the completed final countdown may send the room back to the lobby. */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Arena|Finale")
+	void ReturnToLobby();
+
 	virtual void EndAbility(const FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo, const FGameplayAbilityActivationInfo ActivationInfo, bool bReplicateEndAbility, bool bWasCancelled) override;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Arena|Finale")

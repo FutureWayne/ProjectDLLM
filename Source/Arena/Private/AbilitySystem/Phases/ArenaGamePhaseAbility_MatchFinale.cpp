@@ -27,6 +27,8 @@ void UArenaGamePhaseAbility_MatchFinale::BeginMatchFinale(int32 WinningTeamId)
 	FArenaMatchFinaleData Data;
 	Data.bActive = true;
 	Data.WinningTeamId = WinningTeamId;
+	Data.CaptureHighlights(*GameState);
+	Data.LobbyReturnSeconds = FMath::Max(0.0f, FinaleTiming.NextMatchSeconds);
 
 	const FGameplayTag EliminationTag = FGameplayTag::RequestGameplayTag(TEXT("Score.Elimination"), false);
 	const UArenaTeamSubsystem* TeamSubsystem = GetWorld() ? GetWorld()->GetSubsystem<UArenaTeamSubsystem>() : nullptr;
@@ -77,6 +79,25 @@ float UArenaGamePhaseAbility_MatchFinale::EnterFinaleStage(EArenaMatchFinaleStag
 	const UWorld* World = GetWorld();
 	const AWorldSettings* WorldSettings = World ? World->GetWorldSettings() : nullptr;
 	return RealSeconds * (WorldSettings ? WorldSettings->GetEffectiveTimeDilation() : 1.0f);
+}
+
+void UArenaGamePhaseAbility_MatchFinale::ReturnToLobby()
+{
+	AArenaGameState* Game = Cast<AArenaGameState>(GetOwningActorFromActorInfo());
+	UWorld* World = GetWorld();
+	if (!Game || !Game->HasAuthority() || !Game->GetMatchFinaleData().bActive
+		|| Game->GetMatchFinaleData().TimingStage != EArenaMatchFinaleStage::NextMatch
+		|| !World || World->bIsTearingDown || World->IsInSeamlessTravel() || !World->NextURL.IsEmpty())
+	{
+		return;
+	}
+
+	// Absolute travel drops the match's game-mode and launch options while retaining the room driver.
+	if (!World->ServerTravel(TEXT("/Game/Maps/Lobby?SeamlessTravel"), true)
+		|| (!World->IsInSeamlessTravel() && World->NextURL.IsEmpty()))
+	{
+		UE_LOG(LogArena, Error, TEXT("Server refused to return the match to the lobby"));
+	}
 }
 
 void UArenaGamePhaseAbility_MatchFinale::EndAbility(const FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo, const FGameplayAbilityActivationInfo ActivationInfo, bool bReplicateEndAbility, bool bWasCancelled)

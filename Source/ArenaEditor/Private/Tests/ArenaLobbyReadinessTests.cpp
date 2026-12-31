@@ -48,6 +48,8 @@
 #include "Tests/ArenaSpawnGateTests.h"
 #include "Tests/AutomationEditorCommon.h"
 #include "TimerManager.h"
+#include "UI/ArenaLobbyWidget.h"
+#include "UI/Widget/ArenaMatchFinaleWidget.h"
 #include "UI/Widget/ArenaPreparationWidget.h"
 #include "UI/Widget/ArenaTopBarWidget.h"
 #include "UObject/UObjectIterator.h"
@@ -372,22 +374,26 @@ namespace ArenaLobbyFlow
 		Test.TestEqual(TEXT("No personal death outside combat"), Target->GetStatTagStackCount(FGameplayTag::RequestGameplayTag(TEXT("Score.Death"))), 0);
 	}
 
-	void CheckCombatClock(FAutomationTestBase& Test, const AArenaGameState* Game)
+	bool ShortenMatch(FAutomationTestBase& Test, AArenaGameState* Game)
 	{
-		for (const UActorComponent* Component : Game->GetComponents())
+		for (UActorComponent* Component : Game->GetComponents())
 		{
 			if (Component && Component->GetClass()->GetFName() == TEXT("B_ArenaDeathMatchScoring_C"))
 			{
-				const FNumericProperty* Clock = FindFProperty<FNumericProperty>(Component->GetClass(), TEXT("CountdownTime"));
-				if (Test.TestTrue(TEXT("Found live battle clock"), Clock && Clock->IsFloatingPoint()))
+				FNumericProperty* Clock = FindFProperty<FNumericProperty>(Component->GetClass(), TEXT("CountdownTime"));
+				if (!Test.TestTrue(TEXT("Found live battle clock"), Clock && Clock->IsFloatingPoint()))
 				{
-					const void* Data = Clock->ContainerPtrToValuePtr<void>(Component);
-					Test.TestTrue(TEXT("Preparation did not consume match time"), Clock->GetFloatingPointPropertyValue(Data) >= 147.0);
+					return false;
 				}
-				return;
+				void* Data = Clock->ContainerPtrToValuePtr<void>(Component);
+				Test.TestTrue(TEXT("Preparation did not consume match time"), Clock->GetFloatingPointPropertyValue(Data) >= 147.0);
+				// Leave the normal scoring timer, tie resolution, ability waits and server travel in control.
+				Clock->SetFloatingPointPropertyValue(Data, 2.0);
+				return true;
 			}
 		}
 		Test.AddError(TEXT("Missing TDM scoring component"));
+		return false;
 	}
 
 	template <typename WidgetType>
@@ -445,7 +451,7 @@ namespace ArenaLobbyFlow
 		}
 	}
 
-	void CheckLanguageSwitch(FAutomationTestBase& Test, const UWorld* World)
+	void CheckLanguageSwitch(FAutomationTestBase& Test, const UWorld* World, bool bResults)
 	{
 		FTextLocalizationManager& Localization = FTextLocalizationManager::Get();
 		if (!FApp::CanEverRender() || Localization.IsGameLocalizationPreviewEnabled())
@@ -453,19 +459,39 @@ namespace ArenaLobbyFlow
 			return;
 		}
 
-		// Keep the same live label throughout the preview switch.
-		const UTextBlock* Label = FindLabel<UArenaTopBarWidget>(World, TEXT("ClockLabel"));
-		if (!Test.TestNotNull(TEXT("Live match clock label"), Label))
+		// Check the same, already displayed widgets before and after changing languages.
+		const UTextBlock* Message = bResults ? FindLabel<UArenaMatchFinaleWidget>(World, TEXT("StatsCountdownLabel")) : nullptr;
+		const UTextBlock* Label = bResults ? FindLabel<UArenaMatchFinaleWidget>(World, TEXT("ReportOrangeTeam"))
+			: FindLabel<UArenaTopBarWidget>(World, TEXT("ClockLabel"));
+		if (!Test.TestNotNull(TEXT("Live match label"), Label) || (bResults && !Test.TestNotNull(TEXT("Live results prompt"), Message)))
 		{
 			return;
 		}
+		const UTextBlock* Personal = bResults ? FindLabel<UArenaMatchFinaleWidget>(World, TEXT("PersonalTitle")) : nullptr;
+		const UTextBlock* Highlights = bResults ? FindLabel<UArenaMatchFinaleWidget>(World, TEXT("HighlightsTitle")) : nullptr;
 		Localization.EnableGameLocalizationPreview(TEXT("zh-Hans"));
 		Localization.WaitForAsyncTasks();
-		Test.TestEqual(TEXT("Label switches to Chinese"), Label->GetText().ToString(), FString(TEXT("\u5f00\u8d5b\u5012\u8ba1\u65f6")));
+		if (bResults)
+		{
+			Test.TestTrue(TEXT("Both report titles switch to Chinese"), Personal && Highlights
+				&& Personal->GetText().ToString() == TEXT("\u4e2a\u4eba\u6218\u62a5") && Highlights->GetText().ToString() == TEXT("\u5168\u573a\u9ad8\u5149"));
+			Test.TestEqual(TEXT("Prompt switches to Chinese"), Message->GetText().ToString().TrimStartAndEnd(),
+				FString(TEXT("\u8fd4\u56de\u5927\u5385\u8fd8\u5269")));
+		}
+		Test.TestEqual(TEXT("Label switches to Chinese"), Label->GetText().ToString(),
+			FString(bResults ? TEXT("\u6a59\u961f") : TEXT("\u5f00\u8d5b\u5012\u8ba1\u65f6")));
 
 		Localization.DisableGameLocalizationPreview();
 		Localization.WaitForAsyncTasks();
-		Test.TestEqual(TEXT("Label switches back to English"), Label->GetText().ToString(), FString(TEXT("STARTS IN")));
+		if (bResults)
+		{
+			Test.TestTrue(TEXT("Both report titles switch back to English"), Personal && Highlights
+				&& Personal->GetText().ToString() == TEXT("PERSONAL REPORT") && Highlights->GetText().ToString() == TEXT("MATCH HIGHLIGHTS"));
+			Test.TestEqual(TEXT("Prompt switches back to English"), Message->GetText().ToString().TrimStartAndEnd(),
+				FString(TEXT("BACK TO LOBBY IN")));
+		}
+		Test.TestEqual(TEXT("Label switches back to English"), Label->GetText().ToString(),
+			FString(bResults ? TEXT("ORANGE") : TEXT("STARTS IN")));
 	}
 
 	void Capture(FAutomationTestBase& Test, UWorld* World, const FString& Name)
@@ -544,11 +570,11 @@ bool FArenaLobbyReadyNetworkTest::RunTest(const FString& Parameters)
 	Request.bAllowOnlineSubsystem = false;
 	GEditor->RequestPlaySession(Request);
 
-	enum class EStage : uint8 { Join, Ready, Cancel, ReadyAgain, Countdown, Locked, Travel, Warmup, AtGate, Open };
+	enum class EStage : uint8 { Join, Ready, Cancel, ReadyAgain, Countdown, Locked, Travel, Warmup, AtGate, Open, Finale, Return };
 	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(
 		[this, Stage = EStage::Join, Deadline = FPlatformTime::Seconds() + 190.0, HostTeam = 0, GuestTeam = 0,
 			Started = 0.0, WaitingHost = TWeakObjectPtr<AArenaCharacter>(), WaitingGuest = TWeakObjectPtr<AArenaCharacter>(),
-			NextClockCheck = 11]() mutable
+			NextClockCheck = 11, SeenStage = EArenaMatchFinaleStage::None]() mutable
 		{
 			if (FPlatformTime::Seconds() > Deadline)
 			{
@@ -592,7 +618,36 @@ bool FArenaLobbyReadyNetworkTest::RunTest(const FString& Parameters)
 				}
 			};
 			using namespace ArenaLobbyFlow;
-			if (Stage >= EStage::Travel)
+			if (Stage == EStage::Finale)
+			{
+				AArenaGameState* Game = ClientWorld->GetGameState<AArenaGameState>();
+				if (Game && Game->GetMatchFinaleStage() > SeenStage && Game->GetMatchFinaleStageElapsedSeconds() > 2.8f)
+				{
+					TestEqual(TEXT("Every results stage is shown in order"), static_cast<int32>(Game->GetMatchFinaleStage()),
+						static_cast<int32>(SeenStage) + 1);
+					SeenStage = Game->GetMatchFinaleStage();
+					TestTrue(TEXT("Time expiry resolves the scoreless match as a draw"),
+						Game->GetMatchFinaleData().bActive && Game->GetMatchFinaleData().WinningTeamId == 0);
+					Capture(*this, ClientWorld, UEnum::GetValueAsString(SeenStage).Replace(TEXT("EArenaMatchFinaleStage::"), TEXT("")));
+					if (SeenStage == EArenaMatchFinaleStage::PlayerStats)
+					{
+						const float StatsDuration = Game->GetMatchFinaleStageElapsedSeconds() + Game->GetMatchFinaleStageRemainingSeconds();
+						TestEqual(TEXT("The personal report lasts ten seconds"), StatsDuration, 10.0f, 0.01f);
+						TestEqual(TEXT("The two report pages share a continuous twenty-second countdown"),
+							StatsDuration + Game->GetMatchFinaleData().LobbyReturnSeconds, 20.0f, 0.01f);
+						CheckLanguageSwitch(*this, ClientWorld, true);
+					}
+					else if (SeenStage == EArenaMatchFinaleStage::NextMatch)
+					{
+						TestEqual(TEXT("Match highlights fill the last ten seconds before returning to the lobby"),
+							Game->GetMatchFinaleStageElapsedSeconds() + Game->GetMatchFinaleStageRemainingSeconds(), 10.0f, 0.01f);
+						CheckIgnoredElimination(*this, ServerWorld);
+						Stage = EStage::Return;
+					}
+				}
+				return false;
+			}
+			if (Stage >= EStage::Travel && Stage <= EStage::Open)
 			{
 				const UArenaGamePhaseSubsystem* Phases = ServerWorld->GetSubsystem<UArenaGamePhaseSubsystem>();
 				AArenaGameState* Match = ServerWorld->GetGameState<AArenaGameState>();
@@ -631,7 +686,7 @@ bool FArenaLobbyReadyNetworkTest::RunTest(const FString& Parameters)
 					}
 					Capture(*this, ServerWorld, TEXT("PrepareHost"));
 					Capture(*this, ClientWorld, TEXT("PrepareGuest"));
-					CheckLanguageSwitch(*this, ClientWorld);
+					CheckLanguageSwitch(*this, ClientWorld, false);
 					CheckIgnoredElimination(*this, ServerWorld);
 					GuestPawn->GetArenaAbilitySystemComponent()->AbilityInputTagPressed(FGameplayTag::RequestGameplayTag(TEXT("InputTag.Grenade.Primary")));
 					WaitingHost = HostPawn;
@@ -707,8 +762,8 @@ bool FArenaLobbyReadyNetworkTest::RunTest(const FString& Parameters)
 				};
 				CheckMatchPlayer(ServerWorld, HostTeam);
 				CheckMatchPlayer(ClientWorld, GuestTeam);
-				CheckCombatClock(*this, Match);
-				return true;
+				Stage = EStage::Finale;
+				return !ShortenMatch(*this, Match);
 			}
 			AArenaLobbyGameState* Server = ServerWorld->GetGameState<AArenaLobbyGameState>();
 			AArenaLobbyGameState* Client = ClientWorld->GetGameState<AArenaLobbyGameState>();
@@ -723,6 +778,31 @@ bool FArenaLobbyReadyNetworkTest::RunTest(const FString& Parameters)
 			if (!Guest || !Client->HasLobbySlot(Guest) || !Mode)
 			{
 				return false;
+			}
+			if (Stage == EStage::Return)
+			{
+				if (ClientWorld->GetTimeSeconds() < 2.0 || ServerWorld->IsInSeamlessTravel() || ClientWorld->IsInSeamlessTravel())
+				{
+					return false;
+				}
+				TestEqual(TEXT("The host keeps the lobby"), Server->GetHostPlayerState(), ServerWorld->GetFirstPlayerController()->PlayerState.Get());
+				TestTrue(TEXT("Lobby teams survive both trips"),
+					Guest->GetTeamId() == GuestTeam && CastChecked<AArenaPlayerState>(Server->GetHostPlayerState())->GetTeamId() == HostTeam);
+				TestFalse(TEXT("Lobby comes back idle"), Server->AreAllPlayersReady() || Client->IsPlayerReady(Guest) || Client->IsCountingDown());
+				for (UWorld* World : {ServerWorld, ClientWorld})
+				{
+					int32 LobbyCount = 0;
+					for (TObjectIterator<UArenaLobbyWidget> Widget; Widget; ++Widget)
+					{
+						if (Widget->GetWorld() == World && Widget->IsActivated())
+						{
+							++LobbyCount;
+						}
+					}
+					TestEqual(TEXT("Lobby UI reopens once per player"), LobbyCount, 1);
+				}
+				Capture(*this, ClientWorld, TEXT("Lobby"));
+				return true;
 			}
 			if (Stage == EStage::Join)
 			{

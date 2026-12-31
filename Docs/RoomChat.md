@@ -2,7 +2,7 @@
 
 ## 入口与按键
 
-`W_OverallUILayout` 在菜单上方、模态层下方持有一个 `/Game/UI/Chat/W_ArenaRoomChat`。聊天不依赖 Pawn 或战斗 HUD。大厅倒计时、热身、死亡等待、结算和下一局倒计时均可收发。主菜单、控制台、加载、操作说明、暂停、天赋树和确认弹窗保留自己的输入。按住 Tab 查看比分板时，Enter 可切到聊天并释放比分板输入。
+`W_OverallUILayout` 在菜单上方、模态层下方持有一个 `/Game/UI/Chat/W_ArenaRoomChat`。聊天不依赖 Pawn 或战斗 HUD。大厅倒计时、热身、死亡等待、结算和返回大厅倒计时均可收发。主菜单、控制台、加载、操作说明、暂停、天赋树和确认弹窗保留自己的输入。按住 Tab 查看比分板时，Enter 可切到聊天并释放比分板输入。
 
 - 聊天可用且收起时，键鼠玩家可以在当前页面的按键区看到“Enter 打开聊天”。大厅里的提示位于底栏 F1 和 Esc 之间，可以点击。对局里的提示和其他操作提示一起显示在右下角技能栏上方，结算时与 Tab、Esc 共用底栏。输入期间、切换手柄或其他界面接管输入时隐藏聊天提示。
 - Enter 展开并聚焦输入框，再按 Enter 发送并关闭。空消息只关闭，Esc 或失去输入焦点取消。大厅的准备、开始和换位保留空格、鼠标及手柄操作。
@@ -34,6 +34,6 @@
 - `Rules` 检查 Unicode、空消息、非法输入和滚动限频窗口。
 - `Membership` 检查直接进入对局时的通知、独立世界的频道隔离、真人名额、离场和补位。
 - `Network` 使用两名玩家开房，访客离开并重新连接后，再逐个加入四名玩家。检查每次入房的通知范围、本人回显、重连及新加入不补发旧记录、跨队互通、大厅倒计时、进入对局、连续三次重开，以及每人收满 120 条新消息后只保留最近 100 条。
-- `Interaction` 用两名玩家实际聚焦准备、空位和开始按钮，检查首次加载后的通知、大厅底栏点击、键鼠与手柄模式切换、对局和结算按键区的提示显隐、Enter、Esc、空格、焦点恢复、输入拦截和结算。使用 `-NonRealtimeAudio` 运行完整的结算和下一局倒计时检查。`-NoSound` 模式下，测试跳过这两个阶段，仍检查对局发送与离房清理。使用 `-RenderOffscreen` 启用淡出、长消息排版、滚动位置、开火中断、计分板收起与死亡等待检查，这些场景需要渲染。加上 `-ArenaChatScreens` 可在 `Saved/Automation/RoomChat` 下生成截图。`-ArenaChatChinese` 开启简中游戏预览，`-ArenaChatWidth` 和 `-ArenaChatHeight` 指定 PIE 窗口大小。
+- `Interaction` 用两名玩家实际聚焦准备、空位和开始按钮，检查首次加载后的通知、大厅底栏点击、键鼠与手柄模式切换、对局和结算按键区的提示显隐、Enter、Esc、空格、焦点恢复、输入拦截和结算。使用 `-NonRealtimeAudio` 运行完整的结算和返回大厅倒计时检查。`-NoSound` 模式下，测试跳过这两个阶段，仍检查对局发送与离房清理。使用 `-RenderOffscreen` 启用淡出、长消息排版、滚动位置、开火中断、计分板收起与死亡等待检查，这些场景需要渲染。加上 `-ArenaChatScreens` 可在 `Saved/Automation/RoomChat` 下生成截图。`-ArenaChatChinese` 开启简中游戏预览，`-ArenaChatWidth` 和 `-ArenaChatHeight` 指定 PIE 窗口大小。
 
 相关回归包括 `Arena.UI.Lobby`、`Arena.UI.Hud.PauseMenuLifecycle`、`Arena.GameFlow.MatchFinale.Input`、`Arena.UI.MatchFinale.Layers`、`Arena.Network.RoundRestart`、`Arena.Camera.KillCamera`、`Arena.UI.Colors` 和 `Arena.UI.Localization.Resources`。正式 Steam 多账号仍需独立验收。手动测试时还应覆盖中文输入法选词、长按实体按键，以及使用手柄和鼠标操作大厅按钮。

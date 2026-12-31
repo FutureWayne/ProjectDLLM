@@ -61,7 +61,7 @@ namespace ArenaMatchFinaleDebug
 
 	FAutoConsoleCommandWithWorldAndArgs TriggerFinaleCommand(
 		TEXT("Arena.MatchFinale"),
-		TEXT("Trigger the full TDM match finale on the host/server. Arena.MatchFinale [WinningTeamId=2]: 0=draw, 1=red, 2=blue. Starts the normal next-match countdown."),
+		TEXT("Trigger the full TDM match finale on the host/server. Arena.MatchFinale [WinningTeamId=2]: 0=draw, 1=red, 2=blue. Returns the room to the lobby after the results."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&TriggerFinale),
 		ECVF_Cheat);
 }

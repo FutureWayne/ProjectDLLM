@@ -6,6 +6,8 @@
 #include "GameplayTagContainer.h"
 #include "ArenaMatchFinaleTypes.generated.h"
 
+class AGameStateBase;
+
 /** Ordered stages of the post-match finale. None means no finale is running. */
 UENUM(BlueprintType)
 enum class EArenaMatchFinaleStage : uint8
@@ -39,6 +41,40 @@ struct ARENA_API FArenaMatchFinaleTiming
 	float GetStageSeconds(EArenaMatchFinaleStage Stage) const;
 };
 
+/** The match player id is unique for this session even when two nicknames are identical. */
+USTRUCT()
+struct ARENA_API FArenaMatchLeader
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	FString Name;
+
+	UPROPERTY()
+	int32 PlayerId = INDEX_NONE;
+
+	UPROPERTY()
+	int32 TeamId = INDEX_NONE;
+};
+
+/** Frozen server result. Names survive disconnects. Zero means there is no leader. */
+USTRUCT()
+struct ARENA_API FArenaMatchHighlight
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	int32 Count = 0;
+
+	UPROPERTY()
+	int32 TeamId = INDEX_NONE;
+
+	UPROPERTY()
+	TArray<FArenaMatchLeader> Leaders;
+
+	void Consider(const FArenaMatchLeader& Player, int32 Value);
+};
+
 /**
  * Finale values every client reads from the GameState. Stages themselves arrive through GameplayCues.
  * A WinningTeamId of 0 or less is a draw, matching the match scoring Blueprint (1 = red, 2 = blue).
@@ -60,6 +96,35 @@ struct ARENA_API FArenaMatchFinaleData
 
 	UPROPERTY(BlueprintReadOnly, Category = "Arena|Finale")
 	int32 RedScore = 0;
+
+	/** Active participants at match end, excluding observers and empty lobby slots. */
+	UPROPERTY()
+	int32 BluePlayers = 0;
+
+	UPROPERTY()
+	int32 RedPlayers = 0;
+
+	/** A friendly death or suicide can award a team point without awarding an enemy elimination. */
+	UPROPERTY()
+	int32 BlueEliminations = 0;
+
+	UPROPERTY()
+	int32 RedEliminations = 0;
+
+	UPROPERTY()
+	FArenaMatchHighlight MostKills;
+
+	UPROPERTY()
+	FArenaMatchHighlight MostDirectHits;
+
+	UPROPERTY()
+	FArenaMatchHighlight MostTeamKills;
+
+	void CaptureHighlights(const AGameStateBase& GameState);
+
+	/** Duration still to come after PlayerStats, so its countdown runs through the return to the lobby. */
+	UPROPERTY()
+	float LobbyReturnSeconds = 0.0f;
 
 	/** Server world time the current stage began; only used to place a player who joins mid-stage. */
 	UPROPERTY(BlueprintReadOnly, Category = "Arena|Finale")
