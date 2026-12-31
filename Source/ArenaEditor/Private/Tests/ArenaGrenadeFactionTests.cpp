@@ -3,6 +3,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "Character/ArenaCharacter.h"
+#include "Components/BoxComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/Engine.h"
@@ -23,6 +24,9 @@
 #include "Misc/PackageName.h"
 #include "Misc/ScopeExit.h"
 #include "NiagaraComponent.h"
+#include "NiagaraEmitter.h"
+#include "NiagaraEmitterHandle.h"
+#include "NiagaraMeshRendererProperties.h"
 #include "NiagaraSimCache.h"
 #include "NiagaraSimCacheFunctionLibrary.h"
 #include "NiagaraSystem.h"
@@ -30,6 +34,7 @@
 #include "Teams/ArenaTeamAgentInterface.h"
 #include "UI/ArenaUIColorLibrary.h"
 #include "UObject/SoftObjectPath.h"
+#include "UObject/UObjectIterator.h"
 #include "Weapon/ArenaGrenadeBase.h"
 #include "Weapon/ArenaGrenadeDefinitionData.h"
 
@@ -292,6 +297,129 @@ bool FArenaGrenadeFactionTest::RunTest(const FString& Parameters)
 				HasPointNear(Throw.Path[Sample]));
 		}
 	}
+
+	// Hit the same wall in three lanes after the owner loses its team. A shared tint or
+	// a lookup against the current pawn would give every burst the same color.
+	UArenaGrenadeDefinitionData* Blade = LoadObject<UArenaGrenadeDefinitionData>(nullptr,
+		TEXT("/Game/Blueprints/Weapon/Progression/DA_TDM_Blade.DA_TDM_Blade"));
+	UNiagaraSystem* Explosion = LoadObject<UNiagaraSystem>(nullptr,
+		TEXT("/Game/Effects/Particles/Explosion/NS_ShurikenGrenade_Explosion.NS_ShurikenGrenade_Explosion"));
+	if (!TestNotNull(TEXT("Starting blade loads"), Blade) || !TestNotNull(TEXT("Primary burst loads"), Explosion))
+	{
+		return false;
+	}
+	TestTrue(TEXT("Burst accepts the launch color"), Explosion->GetExposedParameters().IndexOf(Faction) != INDEX_NONE);
+	const FNiagaraVariable Radius(FNiagaraTypeDefinition::GetFloatDef(), TEXT("User.DetonationRadius"));
+	TestTrue(TEXT("Burst accepts the definition radius"), Explosion->GetExposedParameters().IndexOf(Radius) != INDEX_NONE);
+	TestEqual(TEXT("Standalone preview matches the opening blade radius"),
+		Explosion->GetExposedParameters().GetParameterValue<float>(Radius), Blade->DetonationRadius);
+
+	// Measure the actual boundary mesh instead of assuming a particular source diameter.
+	const FName Boundary(TEXT("Pressure"));
+	FVector MeshExtent = FVector::ZeroVector;
+	for (const FNiagaraEmitterHandle& Handle : Explosion->GetEmitterHandles())
+	{
+		if (Handle.GetName() != Boundary || !Handle.GetEmitterData())
+		{
+			continue;
+		}
+		for (const UNiagaraRendererProperties* Renderer : Handle.GetEmitterData()->GetRenderers())
+		{
+			const auto* MeshRenderer = Cast<UNiagaraMeshRendererProperties>(Renderer);
+			if (MeshRenderer && MeshRenderer->Meshes.Num() == 1 && MeshRenderer->Meshes[0].Mesh)
+			{
+				const FNiagaraMeshRendererMeshProperties& Shape = MeshRenderer->Meshes[0];
+				MeshExtent = Shape.Mesh->GetBounds().BoxExtent * Shape.Scale;
+			}
+		}
+	}
+	if (!TestTrue(TEXT("Burst has a range boundary"), MeshExtent.GetMin() > 0.0))
+	{
+		return false;
+	}
+
+	AActor* Wall = World->SpawnActor<AActor>();
+	if (!TestNotNull(TEXT("Impact wall spawns"), Wall))
+	{
+		return false;
+	}
+	UBoxComponent* Box = NewObject<UBoxComponent>(Wall);
+	Wall->SetRootComponent(Box);
+	Box->InitBoxExtent(FVector(5, 800, 250));
+	Box->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	Box->SetCollisionResponseToAllChannels(ECR_Block);
+	Wall->SetActorLocation(FVector(-1000, 0, 300));
+	Box->RegisterComponent();
+
+	// A different radius in one lane catches a constant Niagara default and shared per-system state.
+	UArenaGrenadeDefinitionData* WideBlade = DuplicateObject<UArenaGrenadeDefinitionData>(Blade, GetTransientPackage());
+	if (!TestNotNull(TEXT("Can create a blade variant"), WideBlade))
+	{
+		return false;
+	}
+	WideBlade->DetonationRadius *= 2.0f;
+	struct FExpectedBurst
+	{
+		FLinearColor Color;
+		float Radius;
+	};
+	TMap<int32, FExpectedBurst> ExpectedBursts;
+	const int32 LaunchTeams[] = {INDEX_NONE, 1, 2};
+	for (const int32 TeamId : LaunchTeams)
+	{
+		Agent->SetGenericTeamId(IntegerToGenericTeamId(TeamId));
+		const int32 Lane = 200 * TeamId;
+		const FTransform Launch(FVector(-1200, Lane, 300));
+		const UArenaGrenadeDefinitionData* Definition = TeamId == 2 ? WideBlade : Blade;
+		const FLinearColor Color = UArenaUIColorLibrary::GetTeamColor(TeamId, EArenaFactionColorRole::Primary);
+		ExpectedBursts.Add(Lane, FExpectedBurst{Color, Definition->DetonationRadius});
+		TestNotNull(TEXT("Blade launched at wall"),
+			UArenaSystemStatics::SpawnGrenadeByGrenadeDefinition(World, Launch, Definition, Wielder, Wielder));
+	}
+	Agent->SetGenericTeamId(FGenericTeamId::NoTeam);
+	for (int32 Step = 0; Step < 3; ++Step)
+	{
+		++GFrameCounter;
+		World->Tick(LEVELTICK_All, 1.f / 30.f);
+	}
+	for (TObjectIterator<UNiagaraComponent> It; It; ++It)
+	{
+		if (It->GetWorld() != World || It->GetAsset() != Explosion || !It->IsActive())
+		{
+			continue;
+		}
+		FExpectedBurst Expected;
+		const int32 Lane = FMath::RoundToInt(It->GetComponentLocation().Y);
+		if (!TestTrue(TEXT("One burst per impact"), ExpectedBursts.RemoveAndCopyValue(Lane, Expected)))
+		{
+			continue;
+		}
+		const FLinearColor Actual = It->GetOverrideParameters().GetParameterValueOrDefault(Faction, FLinearColor::Transparent);
+		TestTrue(TEXT("Burst uses the palette for its own launch team"), Actual.Equals(Expected.Color));
+		TestEqual(TEXT("Burst uses the radius of its own grenade"),
+			It->GetOverrideParameters().GetParameterValueOrDefault(Radius, -1.0f), Expected.Radius);
+
+		UNiagaraSimCache* Frame = nullptr;
+		const bool bCaptured = UNiagaraSimCacheFunctionLibrary::CaptureNiagaraSimCacheImmediate(
+			NewObject<UNiagaraSimCache>(), {}, *It, Frame);
+		if (TestTrue(TEXT("Can sample the live burst"), bCaptured && Frame))
+		{
+			TArray<FLinearColor> Colors;
+			TArray<FVector> Centers;
+			TArray<FVector> Scales;
+			Frame->ReadColorAttribute(Colors, TEXT("Color"), Boundary);
+			Frame->ReadPositionAttribute(Centers, TEXT("Position"), Boundary);
+			Frame->ReadVectorAttribute(Scales, TEXT("Scale"), Boundary);
+			if (TestTrue(TEXT("Each burst draws one boundary"), Colors.Num() == 1 && Centers.Num() == 1 && Scales.Num() == 1))
+			{
+				TestTrue(TEXT("The boundary uses the launch color"), Colors[0].Equals(Expected.Color));
+				TestTrue(TEXT("The boundary stays centered on the impact"), Centers[0].Equals(It->GetComponentLocation(), 0.01));
+				TestTrue(TEXT("The visible boundary spans the damage radius on every axis"),
+					(MeshExtent * Scales[0]).Equals(FVector(Expected.Radius), 0.01));
+			}
+		}
+	}
+	TestTrue(TEXT("All three terrain impacts played their bursts"), ExpectedBursts.IsEmpty());
 	return true;
 }
 

@@ -78,7 +78,7 @@
 1. 整批变更通过来源、角色、输入和唯一句柄校验并提交后，可选的 `UInventoryFragment_EquippableItem` 请求 Pawn 上的 `UArenaEquipmentManagerComponent` 挂接外观。两个 WID 使用普通 `UArenaEquipmentInstance`，只配置挂点和可向其他玩家复制的外观 Actor。缺少管理器或 WID、生成失败、单独卸下均不改变能力。旧物品如仅配置 WID，不能获得战斗技能。
 2. `UInventoryFragment_GrenadeDef` 只给出物品的基础定义。主雷为 `DA_TDM_Blade`，副雷为 `DA_TDM_Normal`。[物品实例](../Source/Arena/Private/Inventory/ArenaInventoryItemInstance.cpp) 创建时据此初始化 `CurrentGrenadeDef`，服务器在升级或恢复时按槽位设置该引用，仅复制给拥有者。正常投掷时 [UArenaGameplayAbility_FromGrenade](../Source/Arena/Private/AbilitySystem/Ability/ArenaGameplayAbility_FromGrenade.cpp) 将当前定义保存为 `CastDefinition`，瞄准、蓄力、连发、冷却和生成弹体共用它，技能结束时清除。
 3. 投掷蓝图复用 `AbilitySystem/Ability/ArenaGameplayAbility_GrenadeFire.cpp`。即时投掷按 BurstFireCount 和 SpreadFireCount 出手。蓄力投掷以按下时间为起点，等松手和投掷动画通知生成实体，剩余引信扣掉蓄力和动画时间。冷却用 `GameplayEffects/Cooldown/GE_Grenade_Cooldown`，SetByCaller 写入 `Cooldown.Grenade`，动态授予 `GrenadeSlot.Slot1` 或 `GrenadeSlot.Slot2`，两个槽独立。详见 [手雷冷却](GrenadeCooldown.md)。
-4. `UArenaSystemStatics::SpawnGrenadeByGrenadeDefinition` 生成定义指定的类。`Weapon/ArenaGrenadeBase.cpp` 复制定义和运动，初始化投射与装饰，处理命中、计时、引爆及子物体。权威端保留发射者的 ASC，用 DirectHitGameplayEffect 或 ExplosionGameplayEffect 结算。爆炸做范围查询和遮挡检测，距离比例作为效果等级。效果上下文保留来源定义，子雷和区域效果可以延续发射者归属。`EffectActorsToSpawn` 与 `SecondaryGrenadesToSpawn` 可按命中或引爆触发。
+4. `UArenaSystemStatics::SpawnGrenadeByGrenadeDefinition` 生成定义指定的类。`Weapon/ArenaGrenadeBase.cpp` 复制定义和运动，初始化投射与装饰，处理命中、计时、引爆及子物体。服务端调用 `Detonate()` 时通过 `MulticastDetonateAt` 可靠广播引爆坐标，客户端据此定位爆点，避免使用落后于碰撞的上一次同步位置。权威端保留发射者的 ASC，用 DirectHitGameplayEffect 或 ExplosionGameplayEffect 结算。爆炸做范围查询和遮挡检测，距离比例作为效果等级。效果上下文保留来源定义，子雷和区域效果可以延续发射者归属。`EffectActorsToSpawn` 与 `SecondaryGrenadesToSpawn` 可按命中或引爆触发。
 
 ### 2.3 位移与召唤
 
@@ -188,6 +188,8 @@
 [物品实例](../Source/Arena/Private/Inventory/ArenaInventoryItemInstance.cpp)将 `CurrentGrenadeDef`、`SkillSettings` 和 `ConfigurationRevision` 仅复制给拥有者。服务器修改定义或技能参数后推进版本，同步标记背包条目。条目、物品子对象和 ASC Spec 可能按不同顺序抵达。激活前背包核对 `GrantedPawn`、物品配置版本非零且与条目一致、物品实例与授予来源一致。客户端若仍持有完整旧版本，服务器会在收到输入事件时复核版本并拒绝过期请求。
 
 主雷开局用 `DA_TDM_Blade`，速度 5500、GravityScale 0.2、触碰即爆、无弹跳。终阶三连用 BurstFireCount 3、速度 2000、冷却 3。散射用 SpreadFireCount 4、速度 1500、冷却 2.5。即时投掷蓝图控制三次各自取瞄准的间隔 0.2 和四枚的 30° 扇形。
+
+基础主雷和 10 个升级定义均使用 `DetonationRadius = 200` 和 `GE_TDM_BladeBlast`。服务端将爆点到目标碰撞面的射线命中距离除以半径，限制在 0.1 到 1 之间，作为效果等级。`Curve_TDM_BladeDamage` 的 `DamageScale` 行按此比例缩放 100 点基础爆炸伤害。副雷沿用原有伤害曲线。
 
 [ASC](../Source/Arena/Private/AbilitySystem/ArenaAbilitySystemComponent.cpp) 将左键交给同一份 [UArenaGameplayAbility_GrenadeFire](../Source/Arena/Private/AbilitySystem/Ability/ArenaGameplayAbility_GrenadeFire.cpp)。主雷物品维护当前批次、在外列表和动作，向拥有者复制。每次按下只选下表中最先满足的一行。即使状态在本次操作中改变，也不会继续执行下一行。
 

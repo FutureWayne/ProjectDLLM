@@ -62,10 +62,13 @@ void AArenaShurikenTestGameMode::InitGame(const FString& MapName, const FString&
 #include "GameFramework/WorldSettings.h"
 #include "GameMapsSettings.h"
 #include "GameplayEffect.h"
+#include "Misc/App.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Misc/ScopeExit.h"
+#include "NiagaraComponent.h"
+#include "NiagaraSystem.h"
 #include "PlayInEditorDataTypes.h"
 #include "Player/ArenaProgressionComponent.h"
 #include "Settings/LevelEditorPlaySettings.h"
@@ -73,6 +76,7 @@ void AArenaShurikenTestGameMode::InitGame(const FString& MapName, const FString&
 #include "Tests/AutomationEditorCommon.h"
 #include "Tests/ArenaIncendiaryTestPawn.h"
 #include "UObject/Script.h"
+#include "UObject/UObjectIterator.h"
 #include "Weapon/ArenaGrenadeDefinitionData.h"
 #include "Weapon/ArenaReturningShuriken.h"
 
@@ -461,6 +465,19 @@ namespace
 				}
 
 				FReturningShurikenWorld::SpawnWall(Server, 1200.0f);
+				if (FApp::CanEverRender())
+				{
+					// Fire an ordinary blade alongside the recall blade. Only the server has the wall.
+					const auto* Starter = LoadObject<UArenaGrenadeDefinitionData>(nullptr,
+						TEXT("/Game/Blueprints/Weapon/Progression/DA_TDM_Blade.DA_TDM_Blade"));
+					const FTransform Launch(FVector(100, 0, 200));
+					if (!Test->TestNotNull(TEXT("Starting blade loads"), Starter) ||
+						!Test->TestNotNull(TEXT("Starting blade launches"), UArenaSystemStatics::SpawnGrenadeByGrenadeDefinition(
+							Server, Launch, Starter, ServerPawn.Get(), ServerPawn.Get())))
+					{
+						return true;
+					}
+				}
 				Primary->BeginBladeVolley();
 				ServerBlade = FReturningShurikenWorld::Throw(ServerPawn.Get());
 				Primary->TrackShuriken(ServerBlade.Get());
@@ -496,6 +513,22 @@ namespace
 			const FGameplayAbilityActorInfo* ServerInfo = ServerASC->AbilityActorInfo.Get();
 			if (Stage == 1)
 			{
+				if (FApp::CanEverRender() && !ClientImpactX.IsSet())
+				{
+					for (TObjectIterator<UNiagaraComponent> It; It; ++It)
+					{
+						if (It->GetWorld() == Client && It->IsActive() && It->GetAsset() &&
+							It->GetAsset()->GetFName() == TEXT("NS_ShurikenGrenade_Explosion"))
+						{
+							ClientImpactX = It->GetComponentLocation().X;
+							break;
+						}
+					}
+					if (!ClientImpactX.IsSet())
+					{
+						return false;
+					}
+				}
 				ClientBlade = Primary->GetActiveShuriken();
 				if (!ServerBlade.IsValid() || !ClientBlade.IsValid() || ServerBlade->IsActorTickEnabled() ||
 					!ClientBlade->GetActorLocation().Equals(ServerBlade->GetActorLocation(), 2.0) ||
@@ -510,6 +543,11 @@ namespace
 					return false;
 				}
 
+				if (ClientImpactX.IsSet())
+				{
+					Test->TestEqual(TEXT("Remote burst reaches the same wall as the lodged blade"),
+						ClientImpactX.GetValue(), ServerBlade->GetActorLocation().X, 0.2);
+				}
 				Test->TestTrue(TEXT("Remote blade follows the authoritative wall stop"), ClientBlade->GetActorLocation().X > 1100.0);
 				Test->TestTrue(TEXT("Stopped flight also clears the remote velocity"), ClientBlade->GetVelocity().IsNearlyZero());
 				Test->TestFalse(TEXT("Client cannot change the projectile directly"), ClientBlade->RequestRecall());
@@ -611,6 +649,7 @@ namespace
 		TWeakObjectPtr<AArenaCharacter> ServerPawn;
 		TWeakObjectPtr<AArenaReturningShuriken> ServerBlade;
 		TWeakObjectPtr<AArenaReturningShuriken> ClientBlade;
+		TOptional<double> ClientImpactX;
 		FGameplayEventData FirstRecall;
 		FGameplayEventData FirstBonus;
 		int32 Stage = 0;

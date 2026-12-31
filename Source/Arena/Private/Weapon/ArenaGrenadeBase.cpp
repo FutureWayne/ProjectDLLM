@@ -171,7 +171,12 @@ void AArenaGrenadeBase::BeginPlay()
 	}
 }
 
-void AArenaGrenadeBase::Detonate_Implementation()
+void AArenaGrenadeBase::Detonate()
+{
+	MulticastDetonateAt(GetActorLocation());
+}
+
+void AArenaGrenadeBase::MulticastDetonateAt_Implementation(FVector_NetQuantize10 Origin)
 {
 	if (bDetonationFired || GrenadeDefinitionData == nullptr)
 	{
@@ -183,7 +188,7 @@ void AArenaGrenadeBase::Detonate_Implementation()
 
 	// VFX
 	FGameplayCueParameters GameplayCueParameters;
-	GameplayCueParameters.Location = GetActorLocation();
+	GameplayCueParameters.Location = Origin;
 	if (GrenadeDefinitionData->ExplosionCueTag.IsValid() && GetNetMode() != NM_DedicatedServer && FApp::CanEverRender())
 	{
 		// The grenade is destroyed below; its burst cannot wait for a missing cue class to load asynchronously.

@@ -4,6 +4,7 @@
 
 #include "GameFramework/Actor.h"
 #include "GenericTeamAgentInterface.h"
+#include "Engine/NetSerialization.h"
 #include "Engine/TimerHandle.h"
 #include "ArenaGrenadeBase.generated.h"
 
@@ -47,6 +48,7 @@ public:
 	void SetSourceAbilitySystem(UAbilitySystemComponent* InSourceAbilitySystem);
 
 	/** Immutable launch team, available even when the thrower's Pawn is no longer relevant. */
+	UFUNCTION(BlueprintPure, Category = "Arena|Grenade")
 	int32 GetThrowerTeamId() const;
 
 	UAbilitySystemComponent* GetSourceAbilitySystem() const;
@@ -73,7 +75,7 @@ protected:
 	UFUNCTION(BlueprintCallable)
 	void SetupVFX();
 
-	UFUNCTION(NetMulticast, Reliable, BlueprintCallable)
+	UFUNCTION(BlueprintCallable)
 	virtual void Detonate();
 
 	UFUNCTION(BlueprintNativeEvent, BlueprintCallable, Category = "Grenade Override")
@@ -96,6 +98,10 @@ private:
 
 	/** Dispatch SecondaryGrenadesToSpawn entries matching Policy to SpawnSecondaryGrenade. */
 	void ProcessSecondaryGrenadeEntries(const FTransform& SpawnTransform, ESpawnPolicy Policy);
+
+	/** The last movement update can predate the server's final collision sweep. */
+	UFUNCTION(NetMulticast, Reliable)
+	void MulticastDetonateAt(FVector_NetQuantize10 Origin);
 
 	void PrepareExplosionCue();
 
