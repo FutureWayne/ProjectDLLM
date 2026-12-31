@@ -824,7 +824,7 @@ bool FArenaChatInteractionTest::RunTest(const FString& Parameters)
 	{
 		Join, Arrival, Click, Edit, Preview, Faded, Review, Scroll, Controls, Seat, Help, Confirm, Gamepad, Keyboard, Ready, Countdown,
 		Travel, InMatch, OpenMatch, Pause, Resume, Playing, Fire, HoldFire, ReleaseFire, ShowScores, Scores, ReleaseScores,
-		Eliminate, DeathView, Respawn, Result, Stats, NextMatch, Verify, Leave, Disconnect, Clear
+		Eliminate, DeathView, Respawn, Result, Stats, NextMatch, FinaleScores, DismissFinaleScores, Verify, Leave, Disconnect, Clear
 	};
 	const FGameplayTag PrimaryInput = FGameplayTag::RequestGameplayTag(TEXT("InputTag.Grenade.Primary"));
 	const FGameplayTag ScoreboardInput = FGameplayTag::RequestGameplayTag(TEXT("InputTag.ShowScoreboard"));
@@ -1474,6 +1474,43 @@ bool FArenaChatInteractionTest::RunTest(const FString& Parameters)
 			TestTrue(TEXT("Finale shortcut appears beside Tab and Esc"), Guest.ShowsShortcut(true));
 			TestEqual(TEXT("Player lifecycle does not repeat arrivals"), Guest.JoinCount(), 1);
 			TestTrue(TEXT("Stats capture"), Guest.Capture(TEXT("Finale-Stats")));
+			if (FApp::CanEverRender())
+			{
+				Guest.FocusViewport();
+				CastChecked<AArenaPlayerController>(Guest.Controller)->Input_AbilityInputTagPressed(ScoreboardInput);
+				Advance(EStep::FinaleScores, 0.0);
+				break;
+			}
+			Advance(EStep::Verify);
+			break;
+
+		case EStep::FinaleScores:
+		{
+			if (!TestTrue(TEXT("Enter stays visible while opening the finale scoreboard"), Guest.ShowsShortcut(true)))
+			{
+				return true;
+			}
+			const UCommonActivatableWidget* Scores = Guest.GetLayer(TEXT("UI.Layer.GameMenu"));
+			if (!Scores || !Scores->IsActivated() || !Guest.IsPressed(ScoreboardInput) || Now < NextCheck + 0.5)
+			{
+				return false;
+			}
+			CastChecked<AArenaPlayerController>(Guest.Controller)->Input_AbilityInputTagReleased(ScoreboardInput);
+			Advance(EStep::DismissFinaleScores, 0.0);
+			break;
+		}
+
+		case EStep::DismissFinaleScores:
+			// Check every frame of the exit animation, including the first frame without the scoreboard.
+			if (!TestTrue(TEXT("Enter stays visible while closing the finale scoreboard"), Guest.ShowsShortcut(true)))
+			{
+				return true;
+			}
+			if (Guest.GetLayer(TEXT("UI.Layer.GameMenu")) || Guest.IsPressed(ScoreboardInput))
+			{
+				return false;
+			}
+			TestTrue(TEXT("Finale after Tab capture"), Guest.Capture(TEXT("Finale-AfterTab")));
 			Advance(EStep::Verify);
 			break;
 

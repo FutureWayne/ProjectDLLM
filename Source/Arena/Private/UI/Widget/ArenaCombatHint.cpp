@@ -189,7 +189,12 @@ void UArenaCombatHint::Refresh()
 		Message = GetHint(Avatar.Get());
 	}
 
-	if (Message.IsEmpty())
+	PresentHint(Message);
+}
+
+void UArenaCombatHint::PresentHint_Implementation(const FText& Text)
+{
+	if (Text.IsEmpty())
 	{
 		if (IsInViewport())
 		{
@@ -198,15 +203,10 @@ void UArenaCombatHint::Refresh()
 		return;
 	}
 
-	if (!IsInViewport() && !AddToPlayerScreen(-1))
+	if (!IsInViewport())
 	{
-		return;
+		AddToPlayerScreen(-1);
 	}
-	PresentHint(Message);
-}
-
-void UArenaCombatHint::PresentHint_Implementation(const FText& Text)
-{
 }
 
 FText UArenaCombatHint::GetHint(const AArenaCharacter* Character) const

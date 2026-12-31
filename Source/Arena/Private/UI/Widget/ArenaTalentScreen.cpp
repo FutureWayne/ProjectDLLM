@@ -28,6 +28,7 @@
 #include "Messaging/CommonGameDialog.h"
 #include "Player/ArenaPlayerState.h"
 #include "Player/ArenaProgressionComponent.h"
+#include "PrimaryGameLayout.h"
 #include "TimerManager.h"
 #include "UI/ArenaCombatInput.h"
 #include "UI/ArenaMenuNavButton.h"
@@ -269,6 +270,33 @@ namespace
 	}
 }
 
+void UArenaProgressionHint::NativeConstruct()
+{
+	Super::NativeConstruct();
+	// This widget sits directly in the viewport, outside the layout that follows ShowHUD.
+	RootLayout = UPrimaryGameLayout::GetPrimaryGameLayout(GetOwningPlayer());
+	if (RootLayout.IsValid())
+	{
+		RootLayout->OnNativeVisibilityChanged.AddWeakLambda(this, [this](ESlateVisibility)
+		{
+			SetHUDVisible(RootLayout->IsVisible());
+		});
+	}
+	SetHUDVisible(!RootLayout.IsValid() || RootLayout->IsVisible());
+	StartObserving();
+}
+
+void UArenaProgressionHint::NativeDestruct()
+{
+	if (RootLayout.IsValid())
+	{
+		RootLayout->OnNativeVisibilityChanged.RemoveAll(this);
+	}
+	RootLayout.Reset();
+	StopObserving();
+	Super::NativeDestruct();
+}
+
 void UArenaProgressionHint::SetPlayerState(AArenaPlayerState* Player)
 {
 	if (UWorld* World = GetWorld())
@@ -295,6 +323,7 @@ void UArenaProgressionHint::SetPlayerState(AArenaPlayerState* Player)
 		Source->OnChanged.AddWeakLambda(this, [this]() { Refresh(); });
 		ObservedASC = Player->GetArenaAbilitySystemComponent();
 		const auto RefreshHint = [this](FGameplayTag, int32) { Refresh(); };
+		// The owning client can receive the talent cue before the shop permission.
 		ShopHandle = ObservedASC->RegisterGameplayTagEvent(ArenaGameplayTags::Gameplay_Progression_CanShop).AddWeakLambda(this, RefreshHint);
 		RefundHandle = ObservedASC->RegisterGameplayTagEvent(ArenaGameplayTags::Gameplay_Progression_CanRefund).AddWeakLambda(this, RefreshHint);
 		ActivatedHandle = ObservedASC->AbilityActivatedCallbacks.AddWeakLambda(this, [this](UGameplayAbility*)
@@ -312,46 +341,33 @@ void UArenaProgressionHint::SetPlayerState(AArenaPlayerState* Player)
 
 FText UArenaProgressionHint::GetHint(const AArenaCharacter* Character) const
 {
-	FText Tip = Super::GetHint(Character);
 	if (!Source.IsValid() || !Source->GetDefinition() || Source->GetSnapshot().Avatar != Character)
 	{
-		return Tip;
+		return FText::GetEmpty();
 	}
 
-	if (Tip.IsEmpty())
-	{
-		if (Source->CanOpenTalentTree())
-		{
-			const FText Key = ArenaCombatInput::GetKeyLabel(GetOwningPlayer(), ArenaGameplayTags::InputTag_OpenLoadoutMenu);
-			if (Source->HasTrainingAccess())
-			{
-				if (Source->HasBlockedTrainingRefund())
-				{
-					return FText::Format(LOCTEXT("GymRefundBlocked", "CP {0} · {1} Talents · Respawn to refund"),
-						FText::AsNumber(Source->GetSnapshot().Balance), Key);
-				}
-				Tip = FText::Format(LOCTEXT("GymHint", "{0} Talents   ·   Touch orbs"), Key);
-			}
-			else
-			{
-				Tip = FText::Format(LOCTEXT("OpenMenu", "{0}  Open talents"), Key);
-			}
-		}
-		else if (ObservedASC.IsValid() && !ObservedASC->HasMatchingGameplayTag(ArenaGameplayTags::Gameplay_Progression_CanShop))
-		{
-			Tip = LOCTEXT("ShopLocation", "Upgrade in spawn");
-		}
-		else
-		{
-			return FText::Format(LOCTEXT("BalanceOnly", "Charge  {0}"), FText::AsNumber(Source->GetSnapshot().Balance));
-		}
-	}
-	return FText::Format(LOCTEXT("Hint", "Charge  {0}     /     {1}"), FText::AsNumber(Source->GetSnapshot().Balance), Tip);
+	return FText::Format(LOCTEXT("BalanceOnly", "Charge  {0}"), FText::AsNumber(Source->GetSnapshot().Balance));
 }
 
 void UArenaProgressionHint::PresentHint_Implementation(const FText& Text)
 {
-	ProgressionText->SetText(Text);
+	FText Key;
+	FText Action;
+	if (!Text.IsEmpty() && Source.IsValid() && Source->CanOpenTalentTree())
+	{
+		Key = ArenaCombatInput::GetKeyLabel(GetOwningPlayer(), ArenaGameplayTags::InputTag_OpenLoadoutMenu);
+		if (Source->HasTrainingAccess())
+		{
+			Action = Source->HasBlockedTrainingRefund()
+				? LOCTEXT("TalentRefundBlocked", "Talents   ·   Respawn to refund")
+				: LOCTEXT("TalentTraining", "Talents   ·   Touch orbs");
+		}
+		else
+		{
+			Action = LOCTEXT("TalentShortcut", "Open talents");
+		}
+	}
+	PresentTalentHint(Text, Key, Action);
 }
 
 UArenaTalentScreen::UArenaTalentScreen(const FObjectInitializer& ObjectInitializer)
