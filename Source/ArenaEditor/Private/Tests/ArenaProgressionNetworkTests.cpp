@@ -14,6 +14,7 @@
 #include "Character/ArenaCharacter.h"
 #include "CollisionQueryParams.h"
 #include "Character/ArenaHealthComponent.h"
+#include "CommonActionWidget.h"
 #include "CommonButtonBase.h"
 #include "Components/BoxComponent.h"
 #include "Components/CapsuleComponent.h"
@@ -21,6 +22,7 @@
 #include "Components/Image.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/TextBlock.h"
+#include "Components/WidgetSwitcher.h"
 #include "Development/ArenaDeveloperSettings.h"
 #include "Editor.h"
 #include "Engine/Engine.h"
@@ -145,18 +147,58 @@ namespace ArenaProgressionNetwork
 		return Widgets;
 	}
 
-	const UTextBlock* FindVisibleHint(const AArenaPlayerController* Local)
+	const UArenaProgressionHint* FindVisibleTalentPanel(const AArenaPlayerController* Local)
 	{
 		const auto Widgets = FindHintWidgets(Local);
-		const auto* Widget = Widgets.Num() == 1 ? Widgets[0] : nullptr;
-		return Widget && Widget->IsVisible() ? Cast<UTextBlock>(Widget->GetWidgetFromName(TEXT("ProgressionText"))) : nullptr;
+		return Widgets.Num() == 1 && Widgets[0]->IsVisible() ? Widgets[0] : nullptr;
+	}
+
+	const UTextBlock* FindChargeText(const AArenaPlayerController* Local)
+	{
+		const auto* Panel = FindVisibleTalentPanel(Local);
+		return Panel ? Cast<UTextBlock>(Panel->GetWidgetFromName(TEXT("ChargeText"))) : nullptr;
+	}
+
+	bool ShowsCharge(const AArenaPlayerController* Local, int32 Balance)
+	{
+		const auto* Label = FindChargeText(Local);
+		const auto Expected = FText::Format(NSLOCTEXT("ArenaTalentScreen", "BalanceOnly", "Charge  {0}"), FText::AsNumber(Balance));
+		return Label && Label->GetText().EqualTo(Expected);
+	}
+
+	const UTextBlock* FindCombatAction(const AArenaPlayerController* Local)
+	{
+		const UTextBlock* Result = nullptr;
+		for (const auto* Widget : FindHintWidgets<UArenaCombatHint>(Local))
+		{
+			if (Widget->IsVisible() && !Widget->IsA<UArenaProgressionHint>())
+			{
+				if (Result)
+				{
+					return nullptr;
+				}
+				Result = Cast<UTextBlock>(Widget->GetWidgetFromName(TEXT("CombatText")));
+			}
+		}
+		return Result;
 	}
 
 	bool ShowsTalentShortcut(const AArenaPlayerController* Local, const FKey& Key)
 	{
-		const UTextBlock* Hint = FindVisibleHint(Local);
-		const FText Shortcut = FText::Format(NSLOCTEXT("ArenaTalentScreen", "OpenMenu", "{0}  Open talents"), Key.GetDisplayName(false));
-		return Hint && Hint->GetText().ToString().Contains(Shortcut.ToString(), ESearchCase::CaseSensitive);
+		const auto* Panel = FindVisibleTalentPanel(Local);
+		const auto* Shortcut = Panel ? Panel->GetWidgetFromName(TEXT("Shortcut")) : nullptr;
+		if (!Shortcut || !Shortcut->IsVisible())
+		{
+			return false;
+		}
+		const auto* Action = Cast<UTextBlock>(Panel->GetWidgetFromName(TEXT("ActionText")));
+		const auto* KeyText = Cast<UTextBlock>(Panel->GetWidgetFromName(TEXT("KeyText")));
+		const auto* KeyChoice = Cast<UWidgetSwitcher>(Panel->GetWidgetFromName(TEXT("KeyChoice")));
+		const auto* Icon = Cast<UCommonActionWidget>(Panel->GetWidgetFromName(TEXT("InputActionWidget")));
+		return Action && Action->GetText().EqualTo(NSLOCTEXT("ArenaTalentScreen", "TalentShortcut", "Open talents")) &&
+			KeyText && KeyText->GetText().EqualTo(Key.GetDisplayName(false)) && KeyChoice &&
+			(Key == EKeys::H ? KeyChoice->GetActiveWidgetIndex() == 0 && Icon && Icon->GetIcon().GetResourceObject() :
+				KeyChoice->GetActiveWidgetIndex() == 1);
 	}
 
 	int32 CountInputs(const UAbilitySystemComponent* ASC, FName Input)
@@ -788,7 +830,8 @@ namespace ArenaProgressionNetwork
 					}
 					Test->TestTrue(TEXT("Second H restores combat and leaves the chamber effect intact"),
 						!Active<UArenaTalentScreen>(Client) && !IsTalentTreeActive(LocalASC) && ClientShop->CanShop());
-					Test->TestNotNull(TEXT("Closing the tree in the chamber restores the talent hint"), FindVisibleHint(Local));
+					Test->TestTrue(TEXT("Closing the tree shows the opening balance and shortcut"),
+						ShowsCharge(Local, 0) && ShowsTalentShortcut(Local, EKeys::H));
 					CheckCards(Local, LocalInventory, false, false);
 					Capture(Client, TEXT("Opening"));
 					// Record even a projectile which hits scenery and is destroyed in the same frame.
@@ -902,7 +945,7 @@ namespace ArenaProgressionNetwork
 					}
 					Test->TestTrue(TEXT("Respawn restores actual client room and wallet"), Owner.Balance == Authority.Balance && Owner.Owned.IsEmpty());
 					Test->TestTrue(TEXT("The chamber permits shopping again after a death"), bChamberTags && ClientShop->CanOpenTalentTree());
-					Test->TestNotNull(TEXT("Respawning in the chamber restores the talent hint"), FindVisibleHint(Local));
+					Test->TestTrue(TEXT("Respawning in the chamber shows the earned charge"), ShowsCharge(Local, Owner.Balance));
 					CheckChamberEffect(RemoteASC);
 					RoomPoint = Pawn->GetActorLocation();
 					// Exercise the project's real IMC_Default -> IA_OpenLoadoutMenu -> Enhanced Input binding.
@@ -1054,7 +1097,8 @@ namespace ArenaProgressionNetwork
 					CheckChamberEffect(RemoteASC);
 					Test->TestTrue(TEXT("Returning alive restores shopping on both peers"), ServerShop->CanShop() && ClientShop->CanShop());
 					Test->TestTrue(TEXT("Returning alive restores the owner's talent cue"), LocalASC->IsGameplayCueActive(HintCue));
-					Test->TestTrue(TEXT("Returning alive restores the talent shortcut"), ShowsTalentShortcut(Local, EKeys::H));
+					Test->TestTrue(TEXT("Returning alive restores the shortcut with the post-purchase balance"),
+						ShowsTalentShortcut(Local, EKeys::H) && ShowsCharge(Local, Owner.Balance));
 					Capture(Client, TEXT("BackInChamber"));
 					SetMenuKey(Local, IE_Pressed);
 					RequestBounce(ClientShop);
@@ -1305,11 +1349,11 @@ namespace ArenaProgressionNetwork
 					{
 						return false;
 					}
-					const UTextBlock* Hint = FindVisibleHint(Local);
-					CueLabel = Hint;
-					const FText Balance = FText::Format(NSLOCTEXT("ArenaTalentScreen", "BalanceOnly", "Charge  {0}"), FText::AsNumber(Owner.Balance));
+					CueLabel = FindChargeText(Local);
+					const auto* Panel = FindVisibleTalentPanel(Local);
+					const auto* Shortcut = Panel ? Panel->GetWidgetFromName(TEXT("Shortcut")) : nullptr;
 					Test->TestTrue(TEXT("The cue alone presents the balance without granting shop access"),
-						Hint && Hint->GetText().EqualTo(Balance) && !ClientShop->CanShop() && !ServerShop->CanShop());
+						ShowsCharge(Local, Owner.Balance) && Shortcut && !Shortcut->IsVisible() && !ClientShop->CanShop() && !ServerShop->CanShop());
 					Capture(Client, TEXT("TalentCueOnly"));
 					// The owning client can receive the cue before the shop tag.
 					RemoteASC->AddLooseGameplayTag(ShopTag, 1, EGameplayTagReplicationState::TagOnly);
@@ -1324,7 +1368,7 @@ namespace ArenaProgressionNetwork
 					}
 					Test->TestTrue(TEXT("Late shop permission adds the shortcut without replaying the cue"),
 						LocalASC->IsGameplayCueActive(HintCue) && ClientShop->CanOpenTalentTree() &&
-						CueLabel.Get() == FindVisibleHint(Local) && ShowsTalentShortcut(Local, EKeys::H));
+						CueLabel.Get() == FindChargeText(Local) && ShowsTalentShortcut(Local, EKeys::H));
 					Capture(Client, TEXT("TalentPermissionArrived"));
 					if (!Test->TestNotNull(TEXT("The owner has a HUD"), Local->GetHUD()))
 					{
@@ -1341,7 +1385,7 @@ namespace ArenaProgressionNetwork
 						return false;
 					}
 					Test->TestTrue(TEXT("Hiding the HUD suppresses the hint without removing the cue widget"),
-						FindHintWidgets(Local).Num() == 1 && !FindVisibleHint(Local));
+						FindHintWidgets(Local).Num() == 1 && !FindChargeText(Local));
 					Local->GetHUD()->bShowHUD = true;
 					Next();
 					return false;
@@ -1353,7 +1397,7 @@ namespace ArenaProgressionNetwork
 						return false;
 					}
 					Test->TestTrue(TEXT("Showing the HUD restores the same cue widget"),
-						CueLabel.IsValid() && CueLabel.Get() == FindVisibleHint(Local));
+						CueLabel.IsValid() && CueLabel.Get() == FindChargeText(Local));
 					RemoteASC->RemoveGameplayCue(HintCue);
 					Next(125);
 					return false;
@@ -1391,7 +1435,7 @@ namespace ArenaProgressionNetwork
 					CheckChamberEffect(RemoteASC);
 					Test->TestTrue(TEXT("The new opening chamber allows H without carrying over the old menu"),
 						ServerShop->CanOpenTalentTree() && ClientShop->CanOpenTalentTree() && !IsTalentTreeActive(LocalASC));
-					Test->TestNotNull(TEXT("The new HUD recovers the active chamber cue after travel"), FindVisibleHint(Local));
+					Test->TestTrue(TEXT("The next round shows the reset balance with the chamber cue"), ShowsCharge(Local, 0));
 					Test->TestEqual(TEXT("Old roll grant gone after restart"), CountInputs(RemoteASC, TEXT("InputTag.Mobility")), 0);
 					Test->TestEqual(TEXT("Two items after restart"), RemoteInventory->GetAllItems().Num(), 2);
 					Test->TestTrue(TEXT("The restarted avatars have exactly one new grant for each starting grenade"),
@@ -2611,10 +2655,8 @@ namespace ArenaProgressionNetwork
 					CheckCooldown(Client, TAG_GrenadeSlot_1);
 					Test->TestTrue(TEXT("Owner is prompted to recall"), OwnerPrimary->GetCommand().Action == EArenaBladeAction::Recall);
 					Test->TestTrue(TEXT("Recall outside the chamber needs no talent widget"), FindHintWidgets(Local).IsEmpty());
-					const auto Widgets = FindHintWidgets<UArenaCombatHint>(Local);
-					const auto* Label = Widgets.Num() == 1 ? Cast<UTextBlock>(Widgets[0]->GetWidgetFromName(TEXT("CombatText"))) : nullptr;
-					Test->TestTrue(TEXT("Recall still shows a combat hint outside the chamber"),
-						Label && Widgets[0]->IsVisible() && !Label->GetText().IsEmpty());
+					const auto* Label = FindCombatAction(Local);
+					Test->TestTrue(TEXT("Recall still shows a combat hint outside the chamber"), Label && !Label->GetText().IsEmpty());
 					Capture(Client, TEXT("Recall"));
 					Test->TestEqual(TEXT("Burst has exactly three blades"), Shots->Num(), 3);
 					for (const TWeakObjectPtr<AArenaGrenadeBase>& Shot : *Shots)
@@ -2627,8 +2669,44 @@ namespace ArenaProgressionNetwork
 					}
 					Test->TestTrue(TEXT("Later burst shots are independently aimed"),
 						FVector::DotProduct((*Shots)[0]->GetActorForwardVector(), (*Shots)[2]->GetActorForwardVector()) < 0.9);
-					Press(Local, TEXT("InputTag.Grenade.Primary"));
+					// Keep the blades parked while exercising the two independent prompts.
+					RemoteASC->AddGameplayCue(TalentHintCue());
+					RemoteASC->AddLooseGameplayTag(ArenaGameplayTags::Gameplay_Progression_CanShop, 1, EGameplayTagReplicationState::TagOnly);
+					Next(61);
+					return false;
+				}
+			case 61:
+				{
+					if (!ClientShop->CanShop() || Wait < 0.4)
+					{
+						return false;
+					}
+					const auto* Action = FindCombatAction(Local);
+					const auto* Balance = FindChargeText(Local);
+					Test->TestTrue(TEXT("A live recall and the talent balance are visible together"),
+						Action && !Action->GetText().IsEmpty() && ShowsCharge(Local, Owner.Balance) && ShowsTalentShortcut(Local, EKeys::H));
+					if (Action && Balance && FApp::CanEverRender())
+					{
+						const auto& Upper = Action->GetCachedGeometry();
+						Test->TestTrue(TEXT("Combat action stays above the talent panel"),
+							Upper.GetAbsolutePosition().Y + Upper.GetAbsoluteSize().Y < Balance->GetCachedGeometry().GetAbsolutePosition().Y);
+					}
+					Capture(Client, TEXT("RecallAndTalents"));
+					RemoteASC->RemoveGameplayCue(TalentHintCue());
+					RemoteASC->RemoveLooseGameplayTag(ArenaGameplayTags::Gameplay_Progression_CanShop, 1, EGameplayTagReplicationState::TagOnly);
 					Next();
+					return false;
+				}
+			case 62:
+				{
+					if (ClientShop->CanShop() || Wait < 0.3)
+					{
+						return false;
+					}
+					Test->TestTrue(TEXT("Removing the talent cue leaves the live recall intact"),
+						FindHintWidgets(Local).IsEmpty() && FindCombatAction(Local) && OwnerPrimary->GetCommand().Action == EArenaBladeAction::Recall);
+					Press(Local, TEXT("InputTag.Grenade.Primary"));
+					Next(7);
 					return false;
 				}
 			case 7:

@@ -33,10 +33,11 @@ protected:
 	virtual FText GetHint(const AArenaCharacter* Character) const override;
 	virtual void PresentHint_Implementation(const FText& Text) override;
 
-private:
-	UPROPERTY(meta = (BindWidget))
-	TObjectPtr<UTextBlock> ProgressionText;
+	/** Balance and shortcut are independent. Permission can arrive after the initial balance. */
+	UFUNCTION(BlueprintImplementableEvent, Category = "Arena|HUD")
+	void PresentTalentHint(const FText& Balance, const FText& Key, const FText& Action);
 
+private:
 	TWeakObjectPtr<UUserWidget> RootLayout;
 	TWeakObjectPtr<UArenaProgressionComponent> Source;
 	TWeakObjectPtr<UArenaAbilitySystemComponent> ObservedASC;

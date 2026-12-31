@@ -341,34 +341,33 @@ void UArenaProgressionHint::SetPlayerState(AArenaPlayerState* Player)
 
 FText UArenaProgressionHint::GetHint(const AArenaCharacter* Character) const
 {
-	// The HUD already presents time-sensitive combat actions in this slot.
-	if (!Source.IsValid() || !Source->GetDefinition() || Source->GetSnapshot().Avatar != Character ||
-		!Super::GetHint(Character).IsEmpty())
+	if (!Source.IsValid() || !Source->GetDefinition() || Source->GetSnapshot().Avatar != Character)
 	{
 		return FText::GetEmpty();
 	}
 
-	const FText Balance = FText::AsNumber(Source->GetSnapshot().Balance);
-	if (!Source->CanOpenTalentTree())
-	{
-		return FText::Format(LOCTEXT("BalanceOnly", "Charge  {0}"), Balance);
-	}
-
-	const FText Key = ArenaCombatInput::GetKeyLabel(GetOwningPlayer(), ArenaGameplayTags::InputTag_OpenLoadoutMenu);
-	const bool bTraining = Source->HasTrainingAccess();
-	if (bTraining && Source->HasBlockedTrainingRefund())
-	{
-		return FText::Format(LOCTEXT("GymRefundBlocked", "CP {0} · {1} Talents · Respawn to refund"), Balance, Key);
-	}
-	const FText Tip = bTraining
-		? FText::Format(LOCTEXT("GymHint", "{0} Talents   ·   Touch orbs"), Key)
-		: FText::Format(LOCTEXT("OpenMenu", "{0}  Open talents"), Key);
-	return FText::Format(LOCTEXT("Hint", "Charge  {0}     /     {1}"), Balance, Tip);
+	return FText::Format(LOCTEXT("BalanceOnly", "Charge  {0}"), FText::AsNumber(Source->GetSnapshot().Balance));
 }
 
 void UArenaProgressionHint::PresentHint_Implementation(const FText& Text)
 {
-	ProgressionText->SetText(Text);
+	FText Key;
+	FText Action;
+	if (!Text.IsEmpty() && Source.IsValid() && Source->CanOpenTalentTree())
+	{
+		Key = ArenaCombatInput::GetKeyLabel(GetOwningPlayer(), ArenaGameplayTags::InputTag_OpenLoadoutMenu);
+		if (Source->HasTrainingAccess())
+		{
+			Action = Source->HasBlockedTrainingRefund()
+				? LOCTEXT("TalentRefundBlocked", "Talents   ·   Respawn to refund")
+				: LOCTEXT("TalentTraining", "Talents   ·   Touch orbs");
+		}
+		else
+		{
+			Action = LOCTEXT("TalentShortcut", "Open talents");
+		}
+	}
+	PresentTalentHint(Text, Key, Action);
 }
 
 UArenaTalentScreen::UArenaTalentScreen(const FObjectInitializer& ObjectInitializer)
