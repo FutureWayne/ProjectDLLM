@@ -154,13 +154,14 @@ namespace
 				}
 			}
 
-			// Sample the flash after several render frames and before the smoke-only phase.
+			// Capture the fireball before the falling fuel separates from the burst.
 			if (!bBurstCaptured && World->GetTimeSeconds() - StartedAt > 0.35f)
 			{
+				const FName BurstName(TEXT("NS_IncendiaryGrenade_Explosion"));
 				int32 Bursts = 0;
 				for (TObjectIterator<UNiagaraComponent> It; It; ++It)
 				{
-					if (It->GetWorld() == World && It->GetAsset() && It->GetAsset()->GetName() == TEXT("NS_Grenade_Explosion"))
+					if (It->GetWorld() == World && It->GetAsset() && It->GetAsset()->GetFName() == BurstName)
 					{
 						++Bursts;
 						Test->AddInfo(FString::Printf(TEXT("Explosion Niagara active=%d complete=%d position=%s"),
@@ -170,13 +171,13 @@ namespace
 					}
 				}
 
-				Test->TestTrue(TEXT("Grenade executes its own explosion Niagara at altitude"), Bursts > 0);
+				Test->TestEqual(TEXT("Grenade executes one incendiary burst at altitude"), Bursts, 1);
 				SaveImage(World, TEXT("Airburst.png"));
 				bBurstCaptured = true;
 				// Isolate the next capture: lingering explosion sparks must not satisfy the falling-fire pixel check.
 				for (TObjectIterator<UNiagaraComponent> It; It; ++It)
 				{
-					if (It->GetWorld() == World && It->GetAsset() && It->GetAsset()->GetName() == TEXT("NS_Grenade_Explosion"))
+					if (It->GetWorld() == World && It->GetAsset() && It->GetAsset()->GetFName() == BurstName)
 					{
 						It->SetVisibility(false, true);
 					}

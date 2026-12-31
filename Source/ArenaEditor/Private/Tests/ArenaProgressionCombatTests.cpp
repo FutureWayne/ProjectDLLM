@@ -3208,6 +3208,56 @@ bool FArenaDelayedPayloadTeamTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaProgressionBladeBlastTest, "Arena.Progression.Combat.BladeBlastFalloff", ArenaProgressionCombat::Flags)
+
+bool FArenaProgressionBladeBlastTest::RunTest(const FString& Parameters)
+{
+	using namespace ArenaProgressionCombat;
+	FMatchScene Scene;
+	if (!Scene.Start(*this))
+	{
+		return false;
+	}
+
+	// Hit a narrow post head-on. Move the target sideways so only the blast can reach its capsule.
+	Scene.Box(FVector(410, 0, 100), FVector(10, 5, 100));
+	AArenaCharacter* Ally = Scene.SpawnPlayer(Scene.SpawnController(1), FVector(390, -100, 98));
+	if (!TestNotNull(TEXT("Friendly target in blast radius"), Ally))
+	{
+		return false;
+	}
+
+	UAbilitySystemComponent* Victim = Scene.Enemy->GetAbilitySystemComponent();
+	const FGameplayAttribute Health = UArenaHealthSet::GetHealthAttribute();
+	const float FullHealth = Victim->GetNumericAttribute(UArenaHealthSet::GetMaxHealthAttribute());
+	const float CapsuleRadius = Scene.Enemy->GetCapsuleComponent()->GetScaledCapsuleRadius();
+	const auto MeasureDamage = [&](FVector Target)
+	{
+		Scene.Enemy->SetActorLocation(Target);
+		Victim->SetNumericAttributeBase(Health, FullHealth);
+		AArenaGrenadeBase* Shot = Scene.Throw(S::Primary, FVector(0, 0, 98));
+		TestNotNull(TEXT("A production blade launches"), Shot);
+		Scene.Tick(8);
+		TestFalse(TEXT("The blade detonates against the post"), IsValid(Shot));
+		return FullHealth - Victim->GetNumericAttribute(Health);
+	};
+
+	TestEqual(TEXT("The post shields a target behind it"), MeasureDamage(FVector(510, 0, 98)), 0.0f);
+	const auto DamageAt = [&](float Distance)
+	{
+		return MeasureDamage(FVector(390, CapsuleRadius + Distance, 98));
+	};
+	TestEqual(TEXT("No splash beyond the radius"), DamageAt(210.0f), 0.0f);
+	TestEqual(TEXT("No damage on the outer edge"), DamageAt(200.0f), 0.0f);
+	TestEqual(TEXT("Only chip damage just inside the edge"), DamageAt(190.0f), 1.0f);
+	TestEqual(TEXT("Three-quarter radius damage"), DamageAt(150.0f), 6.0f);
+	TestEqual(TEXT("Half radius damage"), DamageAt(100.0f), 20.0f);
+	TestEqual(TEXT("Quarter radius damage"), DamageAt(50.0f), 50.0f);
+	TestEqual(TEXT("Point-blank splash retains full damage"), DamageAt(15.0f), 100.0f);
+	TestEqual(TEXT("Nearby allies ignore the blast"), Ally->GetAbilitySystemComponent()->GetNumericAttribute(Health), FullHealth);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaProgressionImpactCreditTest, "Arena.Progression.Combat.LethalContactOnce", ArenaProgressionCombat::Flags)
 
 bool FArenaProgressionImpactCreditTest::RunTest(const FString& Parameters)

@@ -296,6 +296,9 @@ bool FArenaProgressionAssetValidationTest::RunTest(const FString& Parameters)
 		if (Grenade->GrenadeSlotCooldownTag == TAG_GrenadeSlot_1)
 		{
 			++PrimaryCount;
+			TestTrue(FString::Printf(TEXT("%s inherits the primary blast radius and falloff"), *Grenade->GetName()),
+				Grenade->DetonationRadius == 200.0f && Grenade->ExplosionGameplayEffect == Blade->ExplosionGameplayEffect &&
+				Grenade->DamagePolicy == EArenaGrenadeDamagePolicy::Enemies);
 			TestTrue(FString::Printf(TEXT("%s retains the primary disc and faction trail"), *Grenade->GetName()),
 				Grenade->CosmeticActorClass == Blade->CosmeticActorClass && Grenade->TrailEffect == Blade->TrailEffect);
 		}
