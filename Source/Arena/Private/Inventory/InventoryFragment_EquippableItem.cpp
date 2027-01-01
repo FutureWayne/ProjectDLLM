@@ -8,6 +8,7 @@
 #include "GameFramework/Pawn.h"
 #include "Equipment/ArenaEquipmentDefinition.h"
 #include "Inventory/ArenaInventoryItemInstance.h"
+#include "Weapon/ArenaGrenadeDefinitionData.h"
 
 void UInventoryFragment_EquippableItem::EquipCosmetic(UArenaInventoryItemInstance* Instance, APawn* Pawn) const
 {
@@ -19,6 +20,11 @@ void UInventoryFragment_EquippableItem::EquipCosmetic(UArenaInventoryItemInstanc
 	if (auto* Gear = Pawn->FindComponentByClass<UArenaEquipmentManagerComponent>())
 	{
 		Instance->CosmeticInstance = Gear->EquipItem(EquipmentDefinition);
+		if (const UArenaGrenadeDefinitionData* Grenade = Instance->GetCurrentGrenadeDef())
+		{
+			// Regranting the item does not clear an existing slot cooldown.
+			Instance->NotifyGrenadeReleased(Grenade->GrenadeSlotCooldownTag);
+		}
 	}
 }
 

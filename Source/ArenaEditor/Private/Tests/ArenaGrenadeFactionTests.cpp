@@ -315,6 +315,7 @@ bool FArenaGrenadeFactionTest::RunTest(const FString& Parameters)
 
 	// Measure the actual boundary mesh instead of assuming a particular source diameter.
 	const FName Boundary(TEXT("Pressure"));
+	const FName Scar(TEXT("SurfaceScar"));
 	FVector MeshExtent = FVector::ZeroVector;
 	for (const FNiagaraEmitterHandle& Handle : Explosion->GetEmitterHandles())
 	{
@@ -416,9 +417,137 @@ bool FArenaGrenadeFactionTest::RunTest(const FString& Parameters)
 				TestTrue(TEXT("The visible boundary spans the damage radius on every axis"),
 					(MeshExtent * Scales[0]).Equals(FVector(Expected.Radius), 0.01));
 			}
+
+			TArray<FQuat> ScarOrientations;
+			TArray<FVector> ScarPositions;
+			TArray<FVector> ScarSizes;
+			Frame->ReadQuatAttribute(ScarOrientations, TEXT("DecalOrientation"), Scar);
+			Frame->ReadPositionAttribute(ScarPositions, TEXT("Position"), Scar);
+			Frame->ReadVectorAttribute(ScarSizes, TEXT("DecalSize"), Scar);
+			if (TestTrue(TEXT("Each wall impact draws one scar"), ScarOrientations.Num() == 1 && ScarPositions.Num() == 1 && ScarSizes.Num() == 1))
+			{
+				TestTrue(TEXT("The blade scar projects into the wall"), ScarOrientations[0].GetAxisX().Equals(FVector::ForwardVector, 0.01));
+				const double WallFaceX = Wall->GetActorLocation().X - Box->GetScaledBoxExtent().X;
+				TestTrue(TEXT("The wall lies within the blade scar projection depth"), FMath::Abs(ScarPositions[0].X - WallFaceX) < ScarSizes[0].X * 0.5);
+			}
 		}
 	}
 	TestTrue(TEXT("All three terrain impacts played their bursts"), ExpectedBursts.IsEmpty());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaNormalGrenadeWallScarTest, "Arena.Grenade.Secondary.WallScar",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FArenaNormalGrenadeWallScarTest::RunTest(const FString& Parameters)
+{
+	if (!FApp::CanEverRender())
+	{
+		AddInfo(TEXT("Wall scar simulation requires rendering."));
+		return true;
+	}
+
+	const uint64 InitialFrame = GFrameCounter;
+	UGameInstance* Instance = NewObject<UGameInstance>(GEngine);
+	Instance->InitializeStandalone();
+	UWorld* World = Instance->GetWorld();
+	World->InitializeActorsForPlay(FURL());
+	World->BeginPlay();
+	World->GetWorldSettings()->NotifyBeginPlay();
+	ON_SCOPE_EXIT
+	{
+		World->BeginTearingDown();
+		World->EndPlay(EEndPlayReason::Quit);
+		Instance->Shutdown();
+		World->DestroyWorld(false);
+		GEngine->DestroyWorldContext(World);
+		GFrameCounter = InitialFrame;
+	};
+
+	const UArenaGrenadeDefinitionData* Definition = LoadObject<UArenaGrenadeDefinitionData>(nullptr,
+		TEXT("/Game/Blueprints/Weapon/Progression/DA_TDM_Normal.DA_TDM_Normal"));
+	const UNiagaraSystem* Explosion = LoadObject<UNiagaraSystem>(nullptr,
+		TEXT("/Game/Effects/Particles/Explosion/NS_NormalGrenade_Explosion.NS_NormalGrenade_Explosion"));
+	AArenaCharacter* Wielder = World->SpawnActor<AArenaCharacter>();
+	AActor* Wall = World->SpawnActor<AActor>();
+	if (!TestNotNull(TEXT("Normal grenade definition loads"), Definition) || !TestNotNull(TEXT("Burst loads"), Explosion) ||
+		!TestNotNull(TEXT("Wielder spawns"), Wielder) || !TestNotNull(TEXT("Wall spawns"), Wall))
+	{
+		return false;
+	}
+
+	constexpr double WallX = -1000.0;
+	UBoxComponent* Box = NewObject<UBoxComponent>(Wall);
+	Wall->SetRootComponent(Box);
+	Box->InitBoxExtent(FVector(5.0, 500.0, 250.0));
+	Box->SetCollisionObjectType(ECC_WorldStatic);
+	Box->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	Box->SetCollisionResponseToAllChannels(ECR_Block);
+	Wall->SetActorLocation(FVector(WallX, 0.0, 300.0));
+	Box->RegisterComponent();
+
+	CastChecked<IArenaTeamAgentInterface>(Wielder)->SetGenericTeamId(IntegerToGenericTeamId(2));
+	AArenaGrenadeBase* Projectile = UArenaSystemStatics::SpawnGrenadeByGrenadeDefinition(World,
+		FTransform(FVector(WallX - 80.0, 0.0, 300.0)), Definition, Wielder, Wielder);
+	if (!TestNotNull(TEXT("Normal grenade uses the production throw path"), Projectile))
+	{
+		return false;
+	}
+	for (int32 Step = 0; Step < 120 && IsValid(Projectile) && Projectile->GetVelocity().X >= 0.0; ++Step)
+	{
+		++GFrameCounter;
+		World->Tick(LEVELTICK_All, 1.0f / 240.0f);
+	}
+	if (!TestTrue(TEXT("The grenade bounced off the wall"), IsValid(Projectile) && Projectile->GetVelocity().X < 0.0))
+	{
+		return false;
+	}
+	const FVector BurstOrigin = Projectile->GetActorLocation();
+	Projectile->SetGrenadeExplosionTimer(0.0f);
+	for (int32 Step = 0; Step < 3; ++Step)
+	{
+		++GFrameCounter;
+		World->Tick(LEVELTICK_All, 1.0f / 30.0f);
+	}
+
+	UNiagaraComponent* Burst = nullptr;
+	for (TObjectIterator<UNiagaraComponent> It; It; ++It)
+	{
+		if (It->GetWorld() == World && It->GetAsset() == Explosion && It->IsActive())
+		{
+			Burst = *It;
+			break;
+		}
+	}
+	if (!TestNotNull(TEXT("The normal grenade spawned its burst"), Burst))
+	{
+		return false;
+	}
+	TestTrue(TEXT("The burst stays centered on detonation"), Burst->GetComponentLocation().Equals(BurstOrigin, 0.1));
+	const FNiagaraVariable Faction(FNiagaraTypeDefinition::GetColorDef(), TEXT("User.FactionColor"));
+	TestEqual(TEXT("The normal grenade uses its launch faction"),
+		Burst->GetOverrideParameters().GetParameterValueOrDefault(Faction, FLinearColor::Transparent),
+		UArenaUIColorLibrary::GetTeamColor(2, EArenaFactionColorRole::Primary));
+
+	UNiagaraSimCache* Frame = nullptr;
+	if (!TestTrue(TEXT("The live decal can be sampled"),
+		UNiagaraSimCacheFunctionLibrary::CaptureNiagaraSimCacheImmediate(NewObject<UNiagaraSimCache>(), {}, Burst, Frame) && Frame))
+	{
+		return false;
+	}
+
+	const FName Scar(TEXT("SurfaceScar"));
+	TArray<FQuat> Orientations;
+	TArray<FVector> Positions;
+	TArray<FVector> Sizes;
+	Frame->ReadQuatAttribute(Orientations, TEXT("DecalOrientation"), Scar);
+	Frame->ReadPositionAttribute(Positions, TEXT("Position"), Scar);
+	Frame->ReadVectorAttribute(Sizes, TEXT("DecalSize"), Scar);
+	if (TestTrue(TEXT("One decal is projected"), Orientations.Num() == 1 && Positions.Num() == 1 && Sizes.Num() == 1))
+	{
+		TestTrue(TEXT("The decal projects into the wall"), Orientations[0].GetAxisX().Equals(FVector::ForwardVector, 0.01));
+		TestTrue(TEXT("The wall lies within the decal projection depth"), FMath::Abs(Positions[0].X - (WallX - 5.0)) < Sizes[0].X * 0.5);
+	}
 	return true;
 }
 

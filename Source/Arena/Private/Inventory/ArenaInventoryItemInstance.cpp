@@ -3,7 +3,9 @@
 
 #include "Inventory/ArenaInventoryItemInstance.h"
 
+#include "AbilitySystem/ArenaAbilitySystemComponent.h"
 #include "Actor/ArenaGroundAreaDefinition.h"
+#include "Equipment/ArenaEquipmentInstance.h"
 #include "GameFramework/Actor.h"
 #include "GameFramework/Controller.h"
 #include "GameFramework/Pawn.h"
@@ -14,6 +16,7 @@
 #include "Inventory/InventoryFragment_GrenadeDef.h"
 #include "Net/UnrealNetwork.h"
 #include "Weapon/ArenaGrenadeDefinitionData.h"
+#include "Weapon/ArenaHeldGrenadeComponent.h"
 
 
 UArenaInventoryItemInstance::UArenaInventoryItemInstance(const FObjectInitializer& ObjectInitializer) : Super(ObjectInitializer)
@@ -116,6 +119,20 @@ void UArenaInventoryItemInstance::MarkConfigurationChanged(AActor* Owner)
 		Inventory->NotifyItemConfigurationChanged(this);
 	}
 	Owner->ForceNetUpdate();
+}
+
+void UArenaInventoryItemInstance::NotifyGrenadeReleased(FGameplayTag CooldownSlot) const
+{
+	if (const UArenaEquipmentInstance* Equipment = CosmeticInstance.Get())
+	{
+		for (AActor* Actor : Equipment->GetSpawnedActors())
+		{
+			if (auto* Held = IsValid(Actor) ? Actor->FindComponentByClass<UArenaHeldGrenadeComponent>() : nullptr)
+			{
+				Held->TrackRelease(GrantAbilitySystem.Get(), CooldownSlot);
+			}
+		}
+	}
 }
 
 bool UArenaInventoryItemInstance::SetCurrentGrenadeDef(const UArenaGrenadeDefinitionData* Definition)
