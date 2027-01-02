@@ -159,7 +159,7 @@
 | 主雷 | `Burst` 或 `Fan` | 两个节点各有 Bounce3、Recall3 两个键，分别选择弹跳或召回版的连发与散射。 |
 | 副雷 | `Air1 → Air2 → Air3` | bSuspend、bRemoteDetonation、PullRadiusCm 300 |
 | 副雷 | `Trap1 → Trap2 → Trap3` | bStopOnGround、SensorRadiusCm 200、TripwireLengthCm 400 |
-| 副雷 | `Fire` 或 `Split` | 两个节点各有 Air3、Trap3 两个键。所选定义的 Tactical.GroundArea 指向 `DA_TDM_Fire`，或 Tactical.Submunition 指向 `DA_TDM_Shard` 且 SubmunitionCount 为 3。 |
+| 副雷 | `Fire` 或 `Split` | 两个节点各有 Air3、Trap3 两个键。所选定义的 Tactical.GroundArea 指向 `DA_TDM_GrenadeFire`，或 Tactical.Submunition 指向 `DA_TDM_Shard` 且 SubmunitionCount 为 3。 |
 | Shift | `Roll → Refresh / Kick` | RefreshPrimary 或 KickSpeedCmPerSec 1550 |
 | Shift | `Dash → WallJump / Return` | WallJumpSpeedCmPerSec 1150 或 ReturnWindowSeconds 1 |
 | Q | `Spider → SpiderFire / Ambush` | GroundArea 或 AmbushRadiusCm 500 |
@@ -213,7 +213,7 @@
 - `DA_TDM_Normal` 复用普通雷美术和投掷动作，半径 500，冷却 4.5，无碰撞引爆策略。按下右键开始 3.5 秒引信。`GA_GrenadeTossingWithADS` 把手中超时句柄交给 `TrackCookTimer`，服务端生成后清掉该句柄。投出只设置剩余时间，到期立即引爆，避免投出后又在手上生成一枚。
 - `B_TDM_TacticalGrenade` 继承 `Weapon/ArenaTacticalGrenade.cpp`。投掷 GA 调用来源物品的 `TrackGrenade` 登记可遥控弹体。仅有同一个发射者的弹体不能抢占遥控目标。服务端决定停止和爆炸。右键再次按下时，副雷 GA 复核物品命令，弹体校验原持有者并执行 `ExecuteAction`。空爆二阶起悬停后再按可手爆，三阶及其终阶悬停满 PullDelay 0.5 秒时从正下方地面中心牵引一次，地面与爆点两条路径均检查遮挡。
 - 设伏线保留墙面弹跳，首次碰到有效地面停下。布设 `B_TDM_Wire`，以投出方向的左右向量裁剪到障碍，检测脚下距离或胶囊触线。在蓝图构造出根组件后按实际线长设置缩放，初始网络同步即包含这一长度。报警用 `B_TDM_Alarm`，AlarmDelay 0.4 与原引信取先到者。踢雷撤销旧位置的线和感应，重新落地可再布设，已触发的倒计时继续。
-- `Fire` 用 `AArenaGroundAreaEffect` 创建 6 秒半径 300 的地火。绊线落地后改用实际线段的中点、朝向、半长与 StripHalfWidth 约束火带。详见 [地表区域效果](GroundAreaEffects.md)。`Split` 生成三枚独立触爆子雷，空中斜向下，地面向周围，报警后朝触发位置扇形射出。子雷和召唤载荷使用 `B_TDM_Impact`，不会递归继承玩家天赋。
+- `Fire` 的空爆和设伏副雷共用 `DA_TDM_GrenadeFire`。空爆时 `AArenaGroundAreaEffect` 从爆点垂直下落，接触地面后形成持续 6 秒、半径 300 厘米的火场。已经落地的设伏雷直接投影火区，并按实际绊线的中点、朝向、半长与 StripHalfWidth 铺出火带。详见 [地表区域效果](GroundAreaEffects.md)。`Split` 生成三枚独立触爆子雷，空中斜向下，地面向周围，报警后朝触发位置扇形射出。子雷和召唤载荷使用 `B_TDM_Impact`，不会递归继承玩家天赋。
 - `UArenaGrenadeDefinitionData::DamagePolicy` 默认为 Unrestricted，兼容原资产。死斗主雷、补投和召唤载荷使用 Enemies，副雷和分裂子雷使用 EnemiesAndSelf。友军由队伍子系统过滤。对带生命组件的角色，两种受限策略还要求生命值大于零、未进入死亡并且是 ASC 的当前 Avatar。致命直击后的同次爆炸会跳过死者，避免重复施加效果或将旧身体上的伤害转交新生命。离手副雷保留引信与来源，死亡后不能遥控。地火只影响敌人。
 - 战术手雷在客户端 `BeginPlay` 关闭本地运动与碰撞，即使客户端进入同步范围时已错过发射广播，仍只使用服务器复制的位姿。分裂子雷和部署载荷生成时优先取投掷角色的队伍，角色已失效或没有队伍时取 Owner 的队伍。客户端外观和尾迹使用首次复制的 `ThrowerTeamId`。
 

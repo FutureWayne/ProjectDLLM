@@ -4,6 +4,7 @@
 
 #include "GameFramework/Actor.h"
 #include "GenericTeamAgentInterface.h"
+#include "Engine/HitResult.h"
 #include "Engine/NetSerialization.h"
 #include "Engine/TimerHandle.h"
 #include "ArenaGrenadeBase.generated.h"
@@ -51,6 +52,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Arena|Grenade")
 	int32 GetThrowerTeamId() const;
 
+	/** Surface point and normal captured by the server at detonation. */
+	UFUNCTION(BlueprintPure, Category = "Arena|Grenade")
+	FHitResult GetDetonationSurfaceHit() const;
+
 	UAbilitySystemComponent* GetSourceAbilitySystem() const;
 
 	/**
@@ -72,6 +77,9 @@ protected:
 
 	/** Resolve the hit before normal impact handling. The caller owns the current flight velocity. */
 	bool TryTraversePortal(const FHitResult& Hit, FVector& FlightVelocity);
+
+	/** Records a blocking world contact from either projectile movement or a manual sweep. */
+	void RecordSurfaceHit(const FHitResult& Hit);
 
 	void ApplyDamageToTarget(const AActor* Target, const FHitResult& HitResult, bool bIsDirectHit) const;
 
@@ -106,9 +114,9 @@ private:
 	/** Dispatch SecondaryGrenadesToSpawn entries matching Policy to SpawnSecondaryGrenade. */
 	void ProcessSecondaryGrenadeEntries(const FTransform& SpawnTransform, ESpawnPolicy Policy);
 
-	/** The last movement update can predate the server's final collision sweep. */
+	/** Replicates the blast center and the nearby surface contacted in the server's collision sweep. */
 	UFUNCTION(NetMulticast, Reliable)
-	void MulticastDetonateAt(FVector_NetQuantize10 Origin);
+	void MulticastDetonateAt(FVector_NetQuantize10 Origin, FVector_NetQuantize10 SurfacePoint, FVector_NetQuantizeNormal SurfaceNormal);
 
 	void PrepareExplosionCue();
 
@@ -160,6 +168,7 @@ private:
 	TObjectPtr<const UArenaGrenadeDefinitionData> SourceGrenadeDefinition;
 
 	TWeakObjectPtr<AActor> DirectHitTarget;
+	FHitResult LastSurfaceHit;
 
 	FTimerHandle ExplosionCountdownTimerHandle;
 

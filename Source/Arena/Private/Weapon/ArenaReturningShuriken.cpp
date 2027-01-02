@@ -156,6 +156,7 @@ void AArenaReturningShuriken::Tick(float DeltaSeconds)
 		}
 		else if (bReturning)
 		{
+			RecordSurfaceHit(Hit);
 			Detonate();
 		}
 		else if (bRecallEnabled)
@@ -171,6 +172,7 @@ void AArenaReturningShuriken::Tick(float DeltaSeconds)
 		}
 		else
 		{
+			RecordSurfaceHit(Hit);
 			Detonate();
 		}
 		return;

@@ -56,9 +56,12 @@ namespace
 	class FCaptureGroundFire : public IAutomationLatentCommand
 	{
 	public:
-		FCaptureGroundFire(FAutomationTestBase* InTest, TSharedRef<FGroundFireCaptureFixture> InFixture)
+		FCaptureGroundFire(FAutomationTestBase* InTest, TSharedRef<FGroundFireCaptureFixture> InFixture,
+			const TCHAR* InDefinitionPath, const TCHAR* InCaptureDirectory)
 			: Test(InTest)
 			, Fixture(InFixture)
+			, DefinitionPath(InDefinitionPath)
+			, CaptureDirectory(InCaptureDirectory)
 		{
 		}
 
@@ -78,20 +81,13 @@ namespace
 
 			if (!bSpawned)
 			{
-				const UArenaGrenadeDefinitionData* Grenade = LoadObject<UArenaGrenadeDefinitionData>(nullptr,
-					TEXT("/Game/Blueprints/Weapon/Data/GrenadeData/SecondaryGrenade/DA_IncendiaryGrenadeDef.DA_IncendiaryGrenadeDef"));
+				const UArenaGrenadeDefinitionData* Grenade = LoadObject<UArenaGrenadeDefinitionData>(nullptr, DefinitionPath);
 				if (!Test->TestNotNull(TEXT("Production grenade loads for render test"), Grenade))
 				{
 					return true;
 				}
-
-				if (!Test->TestTrue(TEXT("Production area is configured"), Grenade->EffectActorsToSpawn.Num() > 0))
-				{
-					return true;
-				}
-
-				const UArenaGroundAreaDefinition* Area = Cast<UArenaGroundAreaDefinition>(Grenade->EffectActorsToSpawn[0].EffectDefinition);
-				if (!Test->TestNotNull(TEXT("Production ground-area definition loads"), Area))
+				if (!Test->TestTrue(TEXT("Production area is configured"), Grenade->Tactical.GroundArea ||
+					(!Grenade->EffectActorsToSpawn.IsEmpty() && Cast<UArenaGroundAreaDefinition>(Grenade->EffectActorsToSpawn[0].EffectDefinition))))
 				{
 					return true;
 				}
@@ -152,6 +148,7 @@ namespace
 				{
 					return false;
 				}
+				Test->TestTrue(TEXT("The airburst creates a falling field before ground fire"), Field->IsFalling());
 			}
 
 			// Capture the fireball before the falling fuel separates from the burst.
@@ -290,7 +287,7 @@ namespace
 
 			Test->TestTrue(TEXT("Sequence stage produces visible warm flame pixels: ") + Name, FlamePixels > 1000);
 			Test->AddInfo(FString::Printf(TEXT("%s visible flame pixels: %d"), *Name, FlamePixels));
-			const FString Directory = FPaths::ProjectSavedDir() / TEXT("Automation/IncendiaryVisual");
+			const FString Directory = FPaths::ProjectSavedDir() / TEXT("Automation") / CaptureDirectory;
 			IFileManager::Get().MakeDirectory(*Directory, true);
 			const FString Filename = Directory / Name;
 			IFileManager::Get().Delete(*Filename);
@@ -301,6 +298,8 @@ namespace
 
 		FAutomationTestBase* Test;
 		TSharedRef<FGroundFireCaptureFixture> Fixture;
+		const TCHAR* DefinitionPath;
+		const TCHAR* CaptureDirectory;
 		TWeakObjectPtr<AArenaGroundAreaEffect> Field;
 		TWeakObjectPtr<UNiagaraComponent> AirborneVisual;
 		TWeakObjectPtr<UTextureRenderTarget2D> RenderTarget;
@@ -313,51 +312,68 @@ namespace
 		bool bLingeringCaptured = false;
 	};
 
+	bool RunGroundFireCapture(FAutomationTestBase& Test, const TCHAR* DefinitionPath, const TCHAR* CaptureDirectory)
+	{
+		if (!FApp::CanEverRender())
+		{
+			Test.AddInfo(TEXT("Run with -RenderOffscreen instead of -NullRHI to capture ground-fire visuals."));
+			return true;
+		}
+
+		if (GEditor->PlayWorld)
+		{
+			Test.AddError(TEXT("Visual regression requires an isolated editor."));
+			return false;
+		}
+
+		TSharedRef<FGroundFireCaptureFixture> Fixture = MakeShared<FGroundFireCaptureFixture>();
+		GetMutableDefault<UGameMapsSettings>()->GameInstanceClass = FSoftClassPath(UGameInstance::StaticClass());
+		UWorld* World = FAutomationEditorCommonUtils::CreateNewMap();
+		World->GetWorldSettings()->DefaultGameMode = AGameModeBase::StaticClass();
+		AStaticMeshActor* Floor = World->SpawnActor<AStaticMeshActor>();
+		Floor->GetStaticMeshComponent()->SetMobility(EComponentMobility::Movable);
+		Floor->GetStaticMeshComponent()->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube")));
+		Floor->GetStaticMeshComponent()->SetMaterial(0, LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/EngineMaterials/WorldGridMaterial.WorldGridMaterial")));
+		Floor->SetActorScale3D(FVector(30, 30, 1));
+		Floor->SetActorLocation(FVector(0, 0, -50));
+		ADirectionalLight* Light = World->SpawnActor<ADirectionalLight>();
+		Light->GetLightComponent()->SetMobility(EComponentMobility::Movable);
+		Light->SetActorRotation(FRotator(-50, -20, 0));
+		Light->GetLightComponent()->SetIntensity(3.f);
+		World->SpawnActor<APlayerStart>(FVector(900, 900, 200), FRotator::ZeroRotator);
+		ULevelEditorPlaySettings* PlaySettings = NewObject<ULevelEditorPlaySettings>();
+		PlaySettings->SetPlayNetMode(PIE_Standalone);
+		PlaySettings->SetPlayNumberOfClients(1);
+		PlaySettings->SetRunUnderOneProcess(true);
+		PlaySettings->SetClientWindowSize(FIntPoint(1024, 768));
+		FRequestPlaySessionParams Params;
+		Params.EditorPlaySettings = PlaySettings;
+		Params.GameModeOverride = AGameModeBase::StaticClass();
+		Params.bAllowOnlineSubsystem = false;
+		GEditor->RequestPlaySession(Params);
+		ADD_LATENT_AUTOMATION_COMMAND(FCaptureGroundFire(&Test, Fixture, DefinitionPath, CaptureDirectory));
+		ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+		return true;
+	}
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFireVisualCaptureTest, "Arena.Incendiary.Visual.GroundFireCapture",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
 bool FFireVisualCaptureTest::RunTest(const FString&)
 {
-	if (!FApp::CanEverRender())
-	{
-		AddInfo(TEXT("Run with -RenderOffscreen instead of -NullRHI to capture ground-fire visuals."));
-		return true;
-	}
+	return RunGroundFireCapture(*this,
+		TEXT("/Game/Blueprints/Weapon/Data/GrenadeData/SecondaryGrenade/DA_IncendiaryGrenadeDef.DA_IncendiaryGrenadeDef"),
+		TEXT("IncendiaryVisual"));
+}
 
-	if (GEditor->PlayWorld)
-	{
-		AddError(TEXT("Visual regression requires an isolated editor."));
-		return false;
-	}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTacticalAirFireVisualCaptureTest, "Arena.Incendiary.Visual.TacticalAirFireCapture",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
-	TSharedRef<FGroundFireCaptureFixture> Fixture = MakeShared<FGroundFireCaptureFixture>();
-	GetMutableDefault<UGameMapsSettings>()->GameInstanceClass = FSoftClassPath(UGameInstance::StaticClass());
-	UWorld* World = FAutomationEditorCommonUtils::CreateNewMap();
-	World->GetWorldSettings()->DefaultGameMode = AGameModeBase::StaticClass();
-	AStaticMeshActor* Floor = World->SpawnActor<AStaticMeshActor>();
-	Floor->GetStaticMeshComponent()->SetMobility(EComponentMobility::Movable);
-	Floor->GetStaticMeshComponent()->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube")));
-	Floor->GetStaticMeshComponent()->SetMaterial(0, LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/EngineMaterials/WorldGridMaterial.WorldGridMaterial")));
-	Floor->SetActorScale3D(FVector(30, 30, 1));
-	Floor->SetActorLocation(FVector(0, 0, -50));
-	ADirectionalLight* Light = World->SpawnActor<ADirectionalLight>();
-	Light->GetLightComponent()->SetMobility(EComponentMobility::Movable);
-	Light->SetActorRotation(FRotator(-50, -20, 0));
-	Light->GetLightComponent()->SetIntensity(3.f);
-	World->SpawnActor<APlayerStart>(FVector(900, 900, 200), FRotator::ZeroRotator);
-	ULevelEditorPlaySettings* PlaySettings = NewObject<ULevelEditorPlaySettings>();
-	PlaySettings->SetPlayNetMode(PIE_Standalone);
-	PlaySettings->SetPlayNumberOfClients(1);
-	PlaySettings->SetRunUnderOneProcess(true);
-	PlaySettings->SetClientWindowSize(FIntPoint(1024, 768));
-	FRequestPlaySessionParams Params;
-	Params.EditorPlaySettings = PlaySettings;
-	Params.GameModeOverride = AGameModeBase::StaticClass();
-	Params.bAllowOnlineSubsystem = false;
-	GEditor->RequestPlaySession(Params);
-	ADD_LATENT_AUTOMATION_COMMAND(FCaptureGroundFire(this, Fixture));
-	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
-	return true;
+bool FTacticalAirFireVisualCaptureTest::RunTest(const FString&)
+{
+	return RunGroundFireCapture(*this,
+		TEXT("/Game/Blueprints/Weapon/Progression/DA_TDM_AirFire.DA_TDM_AirFire"),
+		TEXT("IncendiaryTacticalVisual"));
 }
 #endif

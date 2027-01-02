@@ -143,6 +143,11 @@ int32 AArenaGrenadeBase::GetThrowerTeamId() const
 	return GenericTeamIdToInteger(ThrowerTeamId);
 }
 
+FHitResult AArenaGrenadeBase::GetDetonationSurfaceHit() const
+{
+	return bDetonationFired ? LastSurfaceHit : FHitResult();
+}
+
 void AArenaGrenadeBase::BeginPlay()
 {
 	Super::BeginPlay();
@@ -175,10 +180,20 @@ void AArenaGrenadeBase::BeginPlay()
 
 void AArenaGrenadeBase::Detonate()
 {
-	MulticastDetonateAt(GetActorLocation());
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	const FVector Origin = GetActorLocation();
+	const bool bNearSurfaceHit = LastSurfaceHit.IsValidBlockingHit() &&
+		FVector::DistSquared(Origin, LastSurfaceHit.Location) <= CollisionComponent->GetScaledBoxExtent().SizeSquared();
+	MulticastDetonateAt(Origin, bNearSurfaceHit ? LastSurfaceHit.ImpactPoint : FVector::ZeroVector,
+		bNearSurfaceHit ? LastSurfaceHit.ImpactNormal : FVector::ZeroVector);
 }
 
-void AArenaGrenadeBase::MulticastDetonateAt_Implementation(FVector_NetQuantize10 Origin)
+void AArenaGrenadeBase::MulticastDetonateAt_Implementation(FVector_NetQuantize10 Origin,
+	FVector_NetQuantize10 SurfacePoint, FVector_NetQuantizeNormal SurfaceNormal)
 {
 	if (bDetonationFired || GrenadeDefinitionData == nullptr)
 	{
@@ -186,13 +201,16 @@ void AArenaGrenadeBase::MulticastDetonateAt_Implementation(FVector_NetQuantize10
 	}
 
 	bDetonationFired = true;
+	LastSurfaceHit.Reset();
+	LastSurfaceHit.bBlockingHit = !SurfaceNormal.IsNearlyZero();
+	LastSurfaceHit.ImpactPoint = SurfacePoint;
+	LastSurfaceHit.ImpactNormal = SurfaceNormal;
 	GetWorldTimerManager().ClearTimer(ExplosionCountdownTimerHandle);
 
-	// VFX
-	FGameplayCueParameters GameplayCueParameters;
-	GameplayCueParameters.Location = Origin;
 	if (GrenadeDefinitionData->ExplosionCueTag.IsValid() && GetNetMode() != NM_DedicatedServer && FApp::CanEverRender())
 	{
+		FGameplayCueParameters GameplayCueParameters;
+		GameplayCueParameters.Location = Origin;
 		// The grenade is destroyed below; its burst cannot wait for a missing cue class to load asynchronously.
 		PrepareExplosionCue();
 		UGameplayCueFunctionLibrary::ExecuteGameplayCueOnActor(this, GrenadeDefinitionData->ExplosionCueTag, GameplayCueParameters);
@@ -531,6 +549,7 @@ bool AArenaGrenadeBase::TryTraversePortal(const FHitResult& Hit, FVector& Flight
 	{
 		return false;
 	}
+	LastSurfaceHit.Reset();
 	FlightVelocity = ExitDirection * (0.5 * FlightVelocity.Size());
 	MulticastPortalExit(FRepMovement::RebaseOntoZeroOrigin(ExitLocation, this), FlightVelocity);
 	ForceNetUpdate();
@@ -558,6 +577,21 @@ void AArenaGrenadeBase::MulticastPortalExit_Implementation(FVector_NetQuantize10
 	}
 }
 
+void AArenaGrenadeBase::RecordSurfaceHit(const FHitResult& Hit)
+{
+	const UPrimitiveComponent* HitComponent = Hit.GetComponent();
+	if (!HasAuthority() || !HitComponent || !Hit.IsValidBlockingHit())
+	{
+		return;
+	}
+
+	const ECollisionChannel ObjectType = HitComponent->GetCollisionObjectType();
+	if (ObjectType == ECC_WorldStatic || ObjectType == ECC_WorldDynamic)
+	{
+		LastSurfaceHit = Hit;
+	}
+}
+
 void AArenaGrenadeBase::NotifyHit(UPrimitiveComponent* MyComp, AActor* Other, UPrimitiveComponent* OtherComp,
 	bool bSelfMoved, FVector HitLocation, FVector HitNormal, FVector NormalImpulse, const FHitResult& Hit)
 {
@@ -571,6 +605,8 @@ void AArenaGrenadeBase::NotifyHit(UPrimitiveComponent* MyComp, AActor* Other, UP
 		CastChecked<UArenaGrenadeMovementComponent>(ProjectileMovementComponent)->OnPortalPassed(Hit);
 		return;
 	}
+
+	RecordSurfaceHit(Hit);
 
 	if (ShouldDetonateOnImpact(Hit))
 	{

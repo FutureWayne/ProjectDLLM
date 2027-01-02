@@ -94,6 +94,7 @@ UArenaProgressionTestPlaying::UArenaProgressionTestPlaying()
 #include "Character/ArenaHealthComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/SkeletalMesh.h"
@@ -120,8 +121,10 @@ UArenaProgressionTestPlaying::UArenaProgressionTestPlaying()
 #include "Inventory/InventoryFragment_LoadoutItemData.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Messages/ArenaEliminationMessage.h"
+#include "Misc/App.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
+#include "NiagaraComponent.h"
 #include "Player/ArenaPlayerController.h"
 #include "Player/ArenaPlayerState.h"
 #include "Player/ArenaProgressionComponent.h"
@@ -1665,6 +1668,87 @@ bool FArenaCombatWithoutProgressionTest::RunTest(const FString& Parameters)
 	Scene.Player = Scene.SpawnPlayer(Scene.PC, Scene.Home);
 	Scene.Tick(3);
 	CheckBaseKit();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaHeldGrenadeTest, "Arena.Grenade.Cooldown.HeldRelease",
+	ArenaProgressionCombat::Flags)
+
+bool FArenaHeldGrenadeTest::RunTest(const FString& Parameters)
+{
+	using namespace ArenaProgressionCombat;
+	FMatchScene Scene;
+	if (!Scene.Start(*this, ESceneSetup::NoProgression))
+	{
+		return false;
+	}
+
+	Scene.Player->GetMesh()->SetAnimationMode(EAnimationMode::AnimationSingleNode);
+	Scene.ASC->RefreshAbilityActorInfo();
+	Scene.Player->SetActorLocation(FVector(0, 0, 4500));
+	Scene.Player->GetCharacterMovement()->SetMovementMode(MOVE_Flying);
+
+	TArray<AActor*> Attachments;
+	Scene.Player->GetAttachedActors(Attachments);
+	auto FindHand = [&Attachments](FName Socket) -> UStaticMeshComponent*
+	{
+		for (AActor* Actor : Attachments)
+		{
+			if (Actor->GetAttachParentSocketName() == Socket)
+			{
+				return Actor->FindComponentByClass<UStaticMeshComponent>();
+			}
+		}
+		return nullptr;
+	};
+	auto* Disc = FindHand(TEXT("Toss_l"));
+	auto* Grenade = FindHand(TEXT("Toss_r"));
+	if (!TestTrue(TEXT("Both hands are equipped before combat"), Disc && Grenade && !Disc->bHiddenInGame && !Grenade->bHiddenInGame))
+	{
+		return false;
+	}
+
+	Scene.Input(TEXT("InputTag.Grenade.Primary"));
+	Scene.Tick(6);
+	TestTrue(TEXT("The wind-up starts cooldown but keeps the disc in hand"), Scene.ASC->HasMatchingGameplayTag(TAG_GrenadeSlot_1) &&
+		!Disc->bHiddenInGame && !TActorIterator<AArenaGrenadeBase>(Scene.World));
+	for (int32 Frame = 0; Frame < 6 && !TActorIterator<AArenaGrenadeBase>(Scene.World); ++Frame)
+	{
+		TestFalse(TEXT("No early disappearance during the flick"), Disc->bHiddenInGame);
+		Scene.Tick(1);
+	}
+	TestTrue(TEXT("The release frame launches the disc and empties only its hand"),
+		TActorIterator<AArenaGrenadeBase>(Scene.World) && Disc->bHiddenInGame && !Grenade->bHiddenInGame);
+	Scene.Tick(25);
+	TestTrue(TEXT("Follow-through cannot restore the disc"), Disc->bHiddenInGame);
+
+	const FGameplayTag Special = ArenaGameplayTags::InputTag_GrenadeSpecial;
+	Scene.PC->Input_AbilityInputTagPressed(Special);
+	Scene.ASC->ProcessAbilityInput(0.02f, false);
+	Scene.Tick(14);
+	TestTrue(TEXT("Cooking keeps the grenade visible while both slots cool down"),
+		!Grenade->bHiddenInGame && Disc->bHiddenInGame && Scene.ASC->HasMatchingGameplayTag(TAG_GrenadeSlot_2));
+	Scene.PC->Input_AbilityInputTagReleased(Special);
+	Scene.ASC->ProcessAbilityInput(0.02f, false);
+	Scene.Tick(3);
+	TestFalse(TEXT("Release input alone does not hide the grenade"), Grenade->bHiddenInGame);
+	Scene.Tick(14);
+	TestTrue(TEXT("The grenade leaves on its own toss"), TActorIterator<AArenaTacticalGrenade>(Scene.World) &&
+		Grenade->bHiddenInGame && Disc->bHiddenInGame);
+
+	Scene.ASC->RemoveActiveEffectsWithGrantedTags(FGameplayTagContainer(TAG_GrenadeSlot_1));
+	TestTrue(TEXT("Early reload immediately restores only the disc"), !Disc->bHiddenInGame && Grenade->bHiddenInGame);
+	Scene.Tick(2);
+	if (FApp::CanEverRender())
+	{
+		const auto* Scan = Disc->GetOwner()->FindComponentByClass<UNiagaraComponent>();
+		TestTrue(TEXT("Restoring the disc starts a scan attached to its mesh"),
+			IsValid(Scan) && Scan->IsActive() && Scan->GetAttachParent() == Disc);
+	}
+	Scene.Tick(218);
+	TestNull(TEXT("The disc scan cleans itself up"), Disc->GetOwner()->FindComponentByClass<UNiagaraComponent>());
+	TestTrue(TEXT("Natural expiry restores the grenade"), !Scene.ASC->HasMatchingGameplayTag(TAG_GrenadeSlot_2) &&
+		!Disc->bHiddenInGame && !Grenade->bHiddenInGame);
 	return true;
 }
 

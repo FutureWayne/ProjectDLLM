@@ -297,6 +297,7 @@ void AArenaTacticalGrenade::SpawnArea() const
 	if (Field)
 	{
 		FArenaGroundAreaSettings Settings = Tactical.GroundArea->Settings;
+		Settings.bFallToGround = Settings.bFallToGround && !bGrounded;
 		if (bStrip)
 		{
 			Settings.StripHalfWidth = FireStripHalfWidth;

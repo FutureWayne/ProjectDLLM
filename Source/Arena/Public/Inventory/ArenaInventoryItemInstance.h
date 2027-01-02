@@ -61,6 +61,9 @@ public:
 	const UArenaGrenadeDefinitionData* GetCurrentGrenadeDef() const { return CurrentGrenadeDef; }
 	bool SetCurrentGrenadeDef(const UArenaGrenadeDefinitionData* Definition);
 
+	/** Forward a successful throw or an inherited cooldown to the optional hand attachment. */
+	void NotifyGrenadeReleased(FGameplayTag CooldownSlot) const;
+
 	/** A zero revision means the owner is still waiting for the initial item configuration. */
 	uint32 GetConfigurationRevision() const { return ConfigurationRevision; }
 

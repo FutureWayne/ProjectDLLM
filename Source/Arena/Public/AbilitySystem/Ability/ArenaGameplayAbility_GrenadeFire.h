@@ -67,6 +67,10 @@ protected:
 	UFUNCTION(BlueprintCallable, Category = "Grenade")
 	void TrackCookTimer(FTimerHandle Timer);
 
+	/** A montage can end before its release notify, or during an already started burst. */
+	UFUNCTION(BlueprintCallable, Category = "Grenade")
+	void EndIfAwaitingRelease();
+
 	UFUNCTION(BlueprintCallable, Category = "Grenade", meta = (DisplayName = "Spawn Grenade"))
 	AArenaGrenadeBase* SpawnGrenade(FVector SpawnLocation, FRotator SpawnRotation);
 
@@ -87,4 +91,5 @@ private:
 	void ClearCookTimer();
 
 	FTimerHandle CookTimer;
+	bool bHasReleased = false;
 };

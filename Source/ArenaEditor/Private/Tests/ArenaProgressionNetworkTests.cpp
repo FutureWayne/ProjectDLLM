@@ -21,6 +21,7 @@
 #include "Components/DynamicEntryBox.h"
 #include "Components/Image.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Components/TextBlock.h"
 #include "Components/WidgetSwitcher.h"
 #include "Development/ArenaDeveloperSettings.h"
@@ -789,7 +790,7 @@ namespace ArenaProgressionNetwork
 			}
 			if (MatchScenario == EMatchScenario::Cards)
 			{
-				return bReady && CheckCardLifecycle(Remote, Local);
+				return bReady && CheckCardLifecycle(Host, Remote, Local, Wait);
 			}
 			if (bUpgrades)
 			{
@@ -2371,7 +2372,7 @@ namespace ArenaProgressionNetwork
 			}
 		}
 
-		bool CheckCardLifecycle(AArenaPlayerController* Remote, AArenaPlayerController* Local)
+		bool CheckCardLifecycle(AArenaPlayerController* Host, AArenaPlayerController* Remote, AArenaPlayerController* Local, double Wait)
 		{
 			auto* Inventory = Remote->FindComponentByClass<UArenaInventoryManagerComponent>();
 			const auto* Replica = Local->FindComponentByClass<UArenaInventoryManagerComponent>();
@@ -2395,6 +2396,25 @@ namespace ArenaProgressionNetwork
 			auto* Secondary = Inventory->FindGrantedItem(TAG_LoadoutType_Grenade_SecondaryGrenade);
 			auto* First = Replica->FindGrantedItem(TAG_LoadoutType_Grenade_PrimaryGrenade);
 			auto* Second = Replica->FindGrantedItem(TAG_LoadoutType_Grenade_SecondaryGrenade);
+			const auto* Proxy = FindHostProxy(Local->GetWorld(), Host->GetArenaPlayerState()->GetPlayerId());
+			auto HandMatches = [](const APawn* Character, FName Socket, bool bHidden)
+			{
+				if (!IsValid(Character))
+				{
+					return false;
+				}
+				TArray<AActor*> Actors;
+				Character->GetAttachedActors(Actors);
+				for (const AActor* Actor : Actors)
+				{
+					if (Actor->GetAttachParentSocketName() == Socket)
+					{
+						const auto* Mesh = Actor->FindComponentByClass<UStaticMeshComponent>();
+						return Mesh && Mesh->bHiddenInGame == bHidden;
+					}
+				}
+				return false;
+			};
 			const bool bGranted = Primary && Secondary && First && Second;
 			const auto Cooldowns = ASC->GetActiveEffects(FGameplayEffectQuery::MakeQuery_MatchAnyOwningTags(FGameplayTagContainer(TAG_GrenadeSlot_1)));
 			Status += FString::Printf(TEXT(" server grants=%s/%s client grants=%s/%s equipment=%d cooldowns=%d"),
@@ -2462,19 +2482,54 @@ namespace ArenaProgressionNetwork
 				Next();
 				return false;
 			case 5:
-				if (!bGranted)
+				if (!bGranted || !HandMatches(Owner, TEXT("Toss_l"), true) || !HandMatches(Owner, TEXT("Toss_r"), false))
 				{
 					return false;
 				}
 				Next();
 				return false;
-			default:
+			case 6:
 				Test->TestTrue(TEXT("Fresh item sources keep the original cooldown"), bGranted && First != OriginalPrimary.Get() &&
 					Second != OriginalSecondary.Get() && Cooldowns.Num() == 1 && Cooldowns[0] == CardCooldown);
 				CheckCards(Local, Replica, false, true);
 				CheckCooldown(Local->GetWorld(), TAG_GrenadeSlot_1);
 				Capture(Local->GetWorld(), TEXT("CardsRegranted"));
-				return true;
+				Next();
+				return false;
+			case 7:
+				if (!Cooldowns.IsEmpty() || LocalASC->HasMatchingGameplayTag(TAG_GrenadeSlot_1) ||
+					!HandMatches(Owner, TEXT("Toss_l"), false) || !HandMatches(Proxy, TEXT("Toss_r"), false))
+				{
+					return false;
+				}
+				Press(Local, TEXT("InputTag.Grenade.Primary"));
+				Host->Input_AbilityInputTagPressed(ArenaGameplayTags::InputTag_GrenadeSpecial);
+				Next();
+				return false;
+			case 8:
+				if (Wait < 0.4 || !HandMatches(Owner, TEXT("Toss_l"), true))
+				{
+					return false;
+				}
+				Test->TestTrue(TEXT("The server and owner agree on the released hand"),
+					HandMatches(Pawn, TEXT("Toss_l"), true) && HandMatches(Pawn, TEXT("Toss_r"), false) &&
+					HandMatches(Owner, TEXT("Toss_r"), false));
+				Test->TestTrue(TEXT("The other player still holds a cooking grenade"),
+					Host->GetArenaAbilitySystemComponent()->HasMatchingGameplayTag(TAG_GrenadeSlot_2) && HandMatches(Proxy, TEXT("Toss_r"), false));
+				Host->Input_AbilityInputTagReleased(ArenaGameplayTags::InputTag_GrenadeSpecial);
+				Next();
+				return false;
+			case 9:
+				if (!HandMatches(Proxy, TEXT("Toss_r"), true))
+				{
+					return false;
+				}
+				Test->TestTrue(TEXT("The simulated proxy only loses its grenade"), HandMatches(Proxy, TEXT("Toss_l"), false));
+				Next();
+				return false;
+			default:
+				return !Host->GetArenaAbilitySystemComponent()->HasMatchingGameplayTag(TAG_GrenadeSlot_2) &&
+					HandMatches(Proxy, TEXT("Toss_r"), false) && HandMatches(Owner, TEXT("Toss_l"), false);
 			}
 		}
 

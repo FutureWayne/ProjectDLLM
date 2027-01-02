@@ -189,6 +189,7 @@ void UArenaGameplayAbility_GrenadeFire::ActivateAbility(const FGameplayAbilitySp
 		}
 	}
 
+	bHasReleased = false;
 	Super::ActivateAbility(Handle, ActorInfo, ActivationInfo, TriggerEventData);
 }
 
@@ -394,10 +395,18 @@ void UArenaGameplayAbility_GrenadeFire::ClearCookTimer()
 	}
 }
 
+void UArenaGameplayAbility_GrenadeFire::EndIfAwaitingRelease()
+{
+	if (IsActive() && CurrentActorInfo->IsNetAuthority() && !bHasReleased)
+	{
+		EndAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, true, true);
+	}
+}
+
 AArenaGrenadeBase* UArenaGameplayAbility_GrenadeFire::SpawnGrenade(const FVector SpawnLocation, const FRotator SpawnRotation)
 {
 	// A delayed montage notify must not throw after the item was revoked or the avatar changed.
-	if (!IsActive() || !HasGrantedSource(CurrentSpecHandle, CurrentActorInfo))
+	if (!IsActive() || !CurrentActorInfo->IsNetAuthority() || !HasGrantedSource(CurrentSpecHandle, CurrentActorInfo))
 	{
 		return nullptr;
 	}
@@ -408,7 +417,14 @@ AArenaGrenadeBase* UArenaGameplayAbility_GrenadeFire::SpawnGrenade(const FVector
 	// Only the projectile owns the remaining fuse after release, including during montage blend-out.
 	ClearCookTimer();
 
-	AArenaGrenadeBase* Grenade = UArenaSystemStatics::SpawnGrenadeByGrenadeDefinition(GetWorld(), SpawnTransform, GetGrenadeDefinitionData(), Owner, Instigator);
+	const UArenaGrenadeDefinitionData* Definition = GetGrenadeDefinitionData();
+	UArenaInventoryItemInstance* Item = GetAssociatedItem();
+	AArenaGrenadeBase* Grenade = UArenaSystemStatics::SpawnGrenadeByGrenadeDefinition(GetWorld(), SpawnTransform, Definition, Owner, Instigator);
+	if (Grenade && !bHasReleased && IsValid(Item))
+	{
+		bHasReleased = true;
+		Item->NotifyGrenadeReleased(Definition->GrenadeSlotCooldownTag);
+	}
 	if (auto* Blade = Cast<AArenaReturningShuriken>(Grenade))
 	{
 		if (auto* Primary = Cast<UArenaShurikenItemInstance>(GetAssociatedItem()))

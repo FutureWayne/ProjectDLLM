@@ -30,6 +30,12 @@
 - `GA_GrenadeTossingWithADS.SetTimeoutDetonationEvent` 把手内超时句柄交给 `TrackCookTimer`。松手后蒙太奇通知触发权威投掷。`SpawnGrenade`、技能结束（含中断和取消）及移除技能都会在各自实例上清除手内计时器，避免超时回调串到下一次蓄雷。清理不会取消已离手的弹体引信。`SetGrenadeExplosionTimer` 接收引信总长减去从按下到出手的时间，剩余时间小于等于零直接引爆。一直按住到期则在手中引爆。悬停、落地、踢雷和警报都不能延长原引信。
 - 升级保留已有物品、授予和剩余冷却。只有选择翻滚装填并成功施放翻滚时，服务器才移除授予 `GrenadeSlot.Slot1` 的效果。HUD 沿用 `Ability.Grenade.Duration.Message` 的时长和槽位，刷新时发主槽 0 秒。
 
+## 离手与恢复
+
+左手普通投掷在按下时提交冷却，`GA_GrenadeTossingInstant` 等待 `AM_DiscFlick_L` 的 `Events.Montage.DiscRelease` 通知后才在服务器发射首枚飞盘。连发从离手起逐发重新瞄准。右手沿用独立的 `Events.Montage.GrenadeToss`。两者不能共用事件，以免交替投掷时触发另一只手的技能。
+
+首次成功生成弹体时，来源物品通知当前装备的 `UArenaHeldGrenadeComponent`。该组件把离手状态同步给拥有者和其他客户端，监听本槽冷却标签移除。蓄雷、前摇和出手前取消都保留手持物。自然到期或翻滚刷新只恢复对应槽位。冷却中重新授予物品时，新外观继承该槽剩余冷却。替换手持外观时需保留 `BPC_HeldGrenade`，卸下外观仍可正常投掷。
+
 ## 左键如何选择动作
 
 `ID_ShurikenGrenade` 通过 `AddAbilitySet` 指定 `DA_GrenadePrimary`，授予一份绑定 `InputTag.Grenade.Primary` 的 `GA_GrenadeTossingInstant`。控制器把按下和释放都送往 ASC。按住期间不会自动触发第二次操作。
